@@ -129,11 +129,12 @@ fn greys(p: &Pal) -> (Hsla, Hsla) {
 
 // ---- Colours that change -------------------------------------------------------------------
 
+/// The colour it left, the one it goes to, and since when.
+type Fade = (Hsla, Hsla, Instant);
+
 thread_local! {
-    /// Per window and key: the colour it left, the one it goes to, and since when. A chat may
-    /// be open in one window and only listed in another.
-    static SHOWN: RefCell<HashMap<(WindowId, SharedString), (Hsla, Hsla, Instant)>> =
-        RefCell::default();
+    /// Per window: a chat may be open in one and only listed in another.
+    static SHOWN: RefCell<HashMap<(WindowId, SharedString), Fade>> = RefCell::default();
 }
 
 /// `key`'s colour on its way to `to` (`ms`, from wherever it got to), and whether it still moves.
