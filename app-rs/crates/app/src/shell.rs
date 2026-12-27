@@ -177,6 +177,10 @@ pub struct Shell {
     split_bounds: Rc<RefCell<HashMap<Vec<usize>, Bounds<Pixels>>>>,
     pane_bounds: Rc<RefCell<HashMap<String, Bounds<Pixels>>>>,
     drag: Option<DividerDrag>,
+    /// What every terminal is drawn with, besides its own state and the theme, as of the last
+    /// frame; and whether this frame has the same, so a terminal without news is drawn from it.
+    terms_looks: Option<(crate::terminal::Looks, bool)>,
+    terms_as_drawn: bool,
     /// Split, close and zoom animate (#209, `grid_motion.rs`).
     grid_motion: grid_motion::GridMotion,
     /// The rows of tabs over the panes.
@@ -275,6 +279,8 @@ impl Shell {
             split_bounds: Rc::default(),
             pane_bounds: Rc::default(),
             drag: None,
+            terms_looks: None,
+            terms_as_drawn: false,
             grid_motion: Default::default(),
             tabs: Default::default(),
             window_active: true,
@@ -3846,7 +3852,15 @@ impl Shell {
     }
 
     fn subscribe_terminal(&self, view: &Entity<TerminalView>, id: &str, cx: &mut Context<Self>) {
-        let redraw = cx.observe(view, |_, _, cx| cx.notify());
+        // Its output is its own to draw; the window shows its title and that it ended.
+        let mut shown = (view.read(cx).title(), view.read(cx).ended());
+        let redraw = cx.observe(view, move |_, view, cx| {
+            let now = (view.read(cx).title(), view.read(cx).ended());
+            if now != shown {
+                shown = now;
+                cx.notify();
+            }
+        });
         let submitted = id.to_string();
         let heard = cx.subscribe(
             view,
@@ -4235,6 +4249,9 @@ impl Shell {
         self.lay_tabs(layout.as_ref(), alone, boxes.as_ref());
         let held = self.drag.is_some() || motion.is_some() || self.drawer_drag.is_some();
         crate::terminal::hold_resizes(held);
+        let looks = (crate::terminal::looks(cx), held);
+        self.terms_as_drawn = self.terms_looks.as_ref() == Some(&looks);
+        self.terms_looks = Some(looks);
         let grid = match (motion, &zoomed, layout) {
             (Some(frame), _, _) => self.moving_grid(frame, &ws.panes, window, cx),
             (None, Some(p), _) => self.pane(p, window, cx),
@@ -5044,6 +5061,13 @@ impl Shell {
                 view.into_any_element()
             }
         };
+        let as_drawn = self.terms_as_drawn;
+        let terminal_of = move |view: Entity<TerminalView>| -> AnyElement {
+            match as_drawn {
+                true => (view.cached(StyleRefinement::default().size_full())).into_any_element(),
+                false => view.into_any_element(),
+            }
+        };
         let body: AnyElement = if preview {
             let view = self.preview(pane, window, cx);
             div().size_full().child(view).into_any_element()
@@ -5106,7 +5130,7 @@ impl Shell {
             div()
                 .size_full()
                 .when(dim, |d| d.opacity(0.4))
-                .child(body_of(view.into()))
+                .child(terminal_of(view))
                 .into_any_element()
         };
         let exited = ended_text.is_some();

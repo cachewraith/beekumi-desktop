@@ -286,6 +286,23 @@ pub fn hold_resizes(on: bool) {
     HOLD.store(on, Ordering::Relaxed);
 }
 
+/// What every terminal draws with beside its own state and the theme's colours, which redraw
+/// every view when they change.
+#[derive(Clone, PartialEq)]
+pub struct Looks {
+    style: Option<TerminalStyle>,
+    prefs: TermPrefs,
+    zoom: f32,
+}
+
+pub fn looks(cx: &App) -> Looks {
+    Looks {
+        style: cx.try_global::<TerminalStyle>().cloned(),
+        prefs: prefs(),
+        zoom: crate::tokens::zoom(),
+    }
+}
+
 /// `BEEKUMI_TERM_TIMING=1` is on.
 pub fn timing() -> bool {
     *TIMING
