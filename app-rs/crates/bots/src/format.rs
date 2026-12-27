@@ -154,7 +154,7 @@ impl Rich {
     fn split(&self, max: usize, most: usize, looks: usize) -> Vec<Part> {
         let text = &self.text;
         let end = text.trim_end().len();
-        let mut at = text.len() - text.trim_start().len();
+        let mut at = self.skip(0, end);
         let mut out = vec![];
         while at < end {
             if out.len() == most {
@@ -164,13 +164,22 @@ impl Rich {
             let to = self.end_of_part(at, end, max, looks);
             let shown = at + text[at..to].trim_end().len();
             out.push(self.part(at..shown));
-            // The next line of code keeps its indent.
-            let in_code = (self.marks.iter())
-                .any(|m| m.kind == Kind::Pre && m.at.start < to && to < m.at.end);
-            let skip: &[char] = if in_code { &['\n'] } else { &['\n', ' '] };
-            at = end - text[to..end].trim_start_matches(skip).len();
+            at = self.skip(to, end);
         }
         out
+    }
+
+    /// Where a message that begins at `from` has its first sign. Code keeps its indent.
+    fn skip(&self, from: usize, end: usize) -> usize {
+        let trim = |from: usize, signs: &[char]| {
+            end - self.text[from..end].trim_start_matches(signs).len()
+        };
+        let at = trim(from, &['\n', ' ', '\t']);
+        let code = (self.marks.iter()).find(|m| m.kind == Kind::Pre && m.at.end > from);
+        match code.filter(|m| m.at.start < at) {
+            Some(m) => trim(m.at.start.max(from), &['\n']),
+            None => at,
+        }
     }
 
     /// Where the message that starts at `at` ends.
@@ -755,6 +764,28 @@ mod tests {
             .flat_map(|p| p.text.lines())
             .filter(|l| l.contains("line"))
             .all(|l| l.starts_with("    line ")));
+    }
+
+    #[test]
+    fn code_keeps_its_first_indent_and_a_table_its_columns() {
+        let (text, c) = looks("```\n    a\n  b\n```");
+        assert_eq!(
+            (text.as_str(), c),
+            ("    a\n  b", vec![said(Kind::Pre, "    a\n  b")])
+        );
+        assert_eq!(
+            looks("| | Files |\n| --- | --- |\n| app | 12 |").0,
+            "     Files\n---  -----\napp  12"
+        );
+        // Also in the message it starts after a cut.
+        let md = format!(
+            "{}\n\n```\n    x\n{}```",
+            "a ".repeat(60),
+            "  y\n".repeat(30)
+        );
+        let parts = formatted("", &md, "", 180, 8);
+        assert!(parts[1].text.starts_with("    x\n  y"), "{parts:?}");
+        assert_eq!(looks("   plain").0, "plain");
     }
 
     #[test]
