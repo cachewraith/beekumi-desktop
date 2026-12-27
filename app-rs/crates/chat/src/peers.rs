@@ -9,8 +9,9 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::Path;
 use std::time::{Duration, UNIX_EPOCH};
 
+use beekumi_core::agent_cli::AgentCli;
 use beekumi_core::agent_tools::access::Caller;
-use beekumi_core::agent_tools::chats::{find, peers, Action, Peer, NOT_FOUND};
+use beekumi_core::agent_tools::chats::{find, id_in, peers, Action, Peer, NOT_FOUND};
 use beekumi_core::agent_tools::quote::{clean, marked, name};
 use beekumi_core::agent_tools::ToolReply;
 use beekumi_core::config::Config;
@@ -165,7 +166,7 @@ fn list(chats: &[Known]) -> String {
             row += &format!(", last active {}", time(k.used_at));
         }
         if !k.peer.readable() {
-            row += &format!(", can't be read: {IN_CLI}");
+            row += &format!(", can't be read: {IN_CLI}, and {}", why_unreadable(k));
         }
         row.push('\n');
         if !fits(&mut out, &row) {
@@ -177,12 +178,20 @@ fn list(chats: &[Known]) -> String {
     out.trim_end().into()
 }
 
+fn why_unreadable(k: &Known) -> &'static str {
+    match (&k.file, k.peer.cli) {
+        (None, _) => "Beekumi can't read that CLI's conversations",
+        (_, Some(AgentCli::Codex)) => {
+            "Beekumi has no record of which conversation is on it (codex doesn't say which one it \
+             began there)"
+        }
+        _ => "Beekumi has no record of which conversation is on it",
+    }
+}
+
 /// Why a chat in its CLI's own screen can't be read.
 fn unreadable(k: &Known) -> String {
-    let why = match k.file {
-        Some(_) => "Beekumi doesn't know which conversation that is",
-        None => "Beekumi can't read that CLI's conversations",
-    };
+    let why = why_unreadable(k);
     format!(
         "This chat can't be read: {IN_CLI}, and {why}. The user can say what it is about, or \
          paste from it."
@@ -402,16 +411,19 @@ fn search(chats: &[Known], words: &str, dir: &Path) -> String {
         let mut lines: Vec<Found> = vec![];
         if k.peer.terminal {
             match cli_items(k) {
-                Ok(items) => lines = lines_in(&items, &k.peer.views[0], words, LINES_PER_CHAT + 1),
+                Ok(items) => {
+                    lines = lines_in(&items, &k.peer.views[0], words, None, LINES_PER_CHAT + 1)
+                }
                 Err(_) => unread.push(k.peer.id.as_str()),
             }
         }
         let views = saved(k);
         index.read_some(dir, &views);
         for v in &views {
-            lines.extend(index.lines(v, words, LINES_PER_CHAT + 1));
+            // Not the answer it is still writing, which would take the place of finished ones.
+            let writing = k.writing.as_deref().filter(|_| *v == k.peer.views[0]);
+            lines.extend(index.lines(v, words, writing, LINES_PER_CHAT + 1));
         }
-        lines.retain(|f| f.view != k.peer.views[0] || Some(&f.item) != k.writing.as_ref());
         if lines.is_empty() && !matches(&k.peer.title, words) {
             continue;
         }
@@ -467,7 +479,12 @@ pub(crate) fn subject(tool: &str, args: &Value) -> String {
         "chats_search" => "words",
         _ => return String::new(),
     };
-    args[key].as_str().unwrap_or_default().to_string()
+    let about = args[key].as_str().unwrap_or_default();
+    match key {
+        // As the tool itself takes it.
+        "chat" => id_in(about).into(),
+        _ => about.into(),
+    }
 }
 
 /// The step `t` is, when it is one of these: a call of our own MCP server, or the very command
@@ -489,7 +506,7 @@ pub fn step(t: &ToolItem) -> Option<Step> {
             }
             return match (words.next()?, words.next()) {
                 ("list", None) => Some(Step::List),
-                ("read", Some(id)) if !id.starts_with('-') => Some(Step::Read(bare(id))),
+                ("read", Some(id)) if !id.starts_with('-') => Some(Step::Read(id_in(id).into())),
                 _ => None,
             };
         }
@@ -498,15 +515,10 @@ pub fn step(t: &ToolItem) -> Option<Step> {
     let about = t.subtitle.lines().next().unwrap_or_default().trim();
     match tool {
         "list" => Some(Step::List),
-        "read" => Some(Step::Read(bare(about))),
+        "read" if !about.is_empty() => Some(Step::Read(id_in(about).into())),
         "search" => Some(Step::Search(about.into())),
         _ => None,
     }
-}
-
-/// `@Backend#p-1` → `p-1`.
-fn bare(id: &str) -> String {
-    id.rsplit('#').next().unwrap_or_default().into()
 }
 
 #[cfg(test)]

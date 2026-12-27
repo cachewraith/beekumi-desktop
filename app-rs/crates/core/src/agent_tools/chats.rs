@@ -91,6 +91,11 @@ pub enum Action {
     Search(String),
 }
 
+/// The id a chat is asked for by, also as a message names it: `@Backend#p-1a2b`.
+pub fn id_in(chat: &str) -> &str {
+    chat.trim().rsplit('#').next().unwrap_or_default()
+}
+
 /// The action `tool` with `args` asks for, or what is wrong with it.
 pub fn parse(tool: &str, args: &Value) -> Result<Action, String> {
     let text = |k: &str| match args.get(k) {
@@ -98,6 +103,15 @@ pub fn parse(tool: &str, args: &Value) -> Result<Action, String> {
         Some(Value::String(s)) => Ok(Some(s.trim().to_string()).filter(|s| !s.is_empty())),
         Some(_) => Err(format!("{k} must be text.")),
     };
+    let known = TOOLS.iter().find(|t| t.name == tool);
+    let known = known.ok_or("chats has no such tool: it can list, read and search.")?;
+    // One it doesn't take is no harmless extra: the user could be shown that one.
+    if let Some(k) = args.as_object().and_then(|a| {
+        let takes = &(known.schema)()["properties"];
+        a.keys().find(|k| takes.get(k.as_str()).is_none()).cloned()
+    }) {
+        return Err(format!("{tool} does not take {}.", super::quote::name(&k)));
+    }
     let need = |k: &str| text(k)?.ok_or_else(|| format!("{tool} needs {k}."));
     match tool {
         "list" => Ok(Action::List),
@@ -116,8 +130,7 @@ pub fn parse(tool: &str, args: &Value) -> Result<Action, String> {
             };
             let chat = need("chat")?;
             Ok(Action::Read {
-                // Also as a message names it: `@Backend#p-1a2b`.
-                chat: chat.rsplit('#').next().unwrap_or_default().into(),
+                chat: id_in(&chat).into(),
                 from: text("from")?,
                 count,
                 steps,
@@ -265,7 +278,10 @@ pub fn by_project(config: &Config) -> HashMap<String, Vec<Peer>> {
             used_at: r.used_at,
             terminal: p.view == PaneView::Terminal,
             cwd: p.cwd.clone(),
-            session: p.chat_session_id.clone(),
+            // With "Continue conversation on restore" off a terminal begins a new one, which
+            // the app doesn't know: the recorded one may be off its screen.
+            session: (p.chat_session_id.clone())
+                .filter(|_| p.resume || p.view != PaneView::Terminal),
         });
     }
     out
@@ -358,6 +374,22 @@ mod tests {
         }
         let can: Vec<_> = all.iter().filter(|p| p.readable()).map(|p| &p.id).collect();
         assert_eq!(can, ["p-open", "p-term", "p-closed"]);
+    }
+
+    #[test]
+    fn a_terminal_that_begins_anew_is_not_read_as_its_old_conversation() {
+        let mut c = config();
+        let can = |c: &Config, id: &str| {
+            let all = peers(c, &caller(c, "p-me").unwrap());
+            find(&all, id).unwrap().readable()
+        };
+        assert!(can(&c, "p-term"));
+        for p in &mut c.workspaces[0].panes {
+            p.resume = false;
+        }
+        assert!(!can(&c, "p-term"));
+        // A chat of ours keeps its own messages either way.
+        assert!(can(&c, "p-open"));
     }
 
     #[test]
@@ -467,6 +499,9 @@ mod tests {
             ("search", json!({ "words": " " })),
             ("search", json!({ "words": "x".repeat(201) })),
             ("send", json!({ "chat": "p-1", "text": "hi" })),
+            ("read", json!({ "note": "p-2", "chat": "p-1" })),
+            ("search", json!({ "chat": "p-1", "words": "a" })),
+            ("list", json!({ "project": "b" })),
         ] {
             assert!(p(bad.0, bad.1.clone()).is_err(), "{bad:?}");
         }

@@ -169,7 +169,9 @@ beekumi chats read p-1a2b --count 20
 beekumi chats search "login token"
 ```
 
-A chat in its CLI's own screen can be read only for claude and codex.
+A chat in its CLI's own screen can be read only for claude and codex, and only when Beekumi knows
+which conversation is on it. It doesn't for a codex chat begun in codex's own screen, nor while
+**Continue conversation on restore** is off for that pane: such a chat is listed, not read.
 
 ## A team with a coordinator
 

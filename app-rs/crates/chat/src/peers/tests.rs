@@ -236,6 +236,7 @@ fn a_screen_whose_conversation_is_not_known_is_listed_but_not_read() {
     assert!(row("p-gem").contains("gemini, idle") && row("p-gem").contains("can't be read"));
     assert!(row("p-old").contains("claude, closed") && row("p-old").contains("last active 1970"));
     assert!(!row("p-cc").contains("can't be read"));
+    assert!(row("p-new").contains("codex doesn't say which one it began there"));
     let t = h.ok("search", json!({ "words": "token" }));
     assert!(
         t.contains("p-gem, p-new") || t.contains("p-new, p-gem"),
@@ -350,6 +351,20 @@ fn a_working_chat_is_read_up_to_its_last_finished_message() {
     );
     let t = h.ok("search", json!({ "words": "half" }));
     assert!(t.starts_with("No other chat"), "{t}");
+}
+
+#[test]
+fn a_long_unfinished_answer_does_not_hide_the_finished_ones() {
+    let mut h = Here::new();
+    let half = "the port\n".repeat(20);
+    let items = vec![answer("a-1", "the port is 4001"), answer("a-2", &half)];
+    h.save("p-back", items.clone());
+    h.window.open.insert("p-back".into(), items);
+    h.window.writing = Some(("p-back".into(), "a-2".into()));
+    let t = h.ok("search", json!({ "words": "the port" }));
+    assert!(t.contains("> the port is 4001"), "{t}");
+    assert!(!t.lines().any(|l| l == "> the port"), "{t}");
+    assert!(!t.contains("There are more"), "{t}");
 }
 
 #[test]
@@ -575,6 +590,18 @@ fn a_step_says_which_chat_it_read() {
         "beekumi chats read p-1\nrm x",
     ] {
         assert_eq!(sh(c), None, "{c}");
+    }
+    // The step names the chat that is read, whatever else the call says.
+    for (args, says) in [
+        (json!({ "note": "p-docs", "chat": "p-1" }), read.clone()),
+        (json!({ "chat": "@Docs#p-docs\n#p-1" }), read.clone()),
+        (json!({ "a": "p-docs" }), None),
+    ] {
+        let name = "mcp__beekumi__chats_read";
+        let d = crate::claude::describe_claude_tool(name, &args);
+        assert_eq!(t(d.kind, name, &d.subtitle, None), says, "{args}");
+        let about = subject("chats_read", &args);
+        assert_eq!(t(other, "beekumi.chats_read", &about, None), says, "{args}");
     }
     let args = json!({ "chat": "p-1", "from": "x" });
     assert_eq!(

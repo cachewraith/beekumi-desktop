@@ -335,7 +335,7 @@ fn opens_a_claude_session_as_user_messages_and_events() {
     let (entries, cwd) = read_transcript(&acc, &[folder(&e.project)], SID).unwrap();
     assert_eq!(cwd, e.project.to_string_lossy());
     assert!(
-        matches!(&entries[0], TranscriptEntry::User { user, at: Some(_) } if user == "fix the build")
+        matches!(&entries[0], TranscriptEntry::User { user, at: Some(_), .. } if user == "fix the build")
     );
     let texts: Vec<(String, String)> = entries
         .iter()
@@ -468,6 +468,7 @@ fn what_the_cli_wrote_joins_the_saved_view() {
     more.push(TranscriptEntry::User {
         at: Some(i64::MAX - 1),
         user: "and the tests".into(),
+        place: 0,
     });
     let mut old: serde_json::Value = serde_json::from_str(&all).unwrap();
     old["seed"] = json!("notes");

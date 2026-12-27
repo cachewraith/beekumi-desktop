@@ -220,11 +220,11 @@ impl Index {
         }
     }
 
-    /// The newest `max` lines with `query` in the messages of `view`, newest first.
-    pub fn lines(&self, view: &str, query: &str, max: usize) -> Vec<Found> {
+    /// The newest `max` lines with `query` in the messages of `view` but `skip`, newest first.
+    pub fn lines(&self, view: &str, query: &str, skip: Option<&str>, max: usize) -> Vec<Found> {
         let chat = lock(&self.chats).get(view).cloned();
         chat.zip(pattern(query))
-            .map_or_else(Vec::new, |(c, re)| lines_with(&c, view, &re, max))
+            .map_or_else(Vec::new, |(c, re)| lines_with(&c, view, &re, skip, max))
     }
 
     /// Reads one chat when its file changed; whether the index did.
@@ -383,10 +383,16 @@ fn found_at(chat: &ChatText, view: &str, m: Range<usize>) -> Found {
 }
 
 /// As [`Index::lines`], in a conversation that is no saved view.
-pub fn lines_in(items: &[ChatItem], view: &str, query: &str, max: usize) -> Vec<Found> {
+pub fn lines_in(
+    items: &[ChatItem],
+    view: &str,
+    query: &str,
+    skip: Option<&str>,
+    max: usize,
+) -> Vec<Found> {
     let mut chat = ChatText::default();
     chat.push_items(items);
-    pattern(query).map_or_else(Vec::new, |re| lines_with(&chat, view, &re, max))
+    pattern(query).map_or_else(Vec::new, |re| lines_with(&chat, view, &re, skip, max))
 }
 
 /// Whether `name` has `query` in it.
@@ -394,7 +400,13 @@ pub fn matches(name: &str, query: &str) -> bool {
     pattern(query).is_some_and(|re| re.is_match(name))
 }
 
-fn lines_with(chat: &ChatText, view: &str, re: &Regex, max: usize) -> Vec<Found> {
+fn lines_with(
+    chat: &ChatText,
+    view: &str,
+    re: &Regex,
+    skip: Option<&str>,
+    max: usize,
+) -> Vec<Found> {
     let mut newest: VecDeque<Range<usize>> = VecDeque::new();
     let mut line_end = 0;
     for m in re.find_iter(&chat.text) {
@@ -404,6 +416,9 @@ fn lines_with(chat: &ChatText, view: &str, re: &Regex, max: usize) -> Vec<Found>
         }
         let rest = &chat.text[m.end()..];
         line_end = m.end() + rest.find(['\n', '\r', SEP]).unwrap_or(rest.len());
+        if skip.is_some_and(|id| chat.id_at(m.start()) == id) {
+            continue;
+        }
         if newest.len() == max {
             newest.pop_front();
         }

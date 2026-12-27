@@ -107,8 +107,17 @@ pub struct CliSession {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum TranscriptEntry {
-    User { at: Option<i64>, user: String },
-    Event { at: Option<i64>, event: ChatEvent },
+    User {
+        at: Option<i64>,
+        user: String,
+        /// Where its line begins in the file.
+        #[serde(skip)]
+        place: u64,
+    },
+    Event {
+        at: Option<i64>,
+        event: ChatEvent,
+    },
 }
 
 // ---- small helpers ------------------------------------------------------------------------
@@ -168,23 +177,35 @@ pub fn read_head(p: &Path, max: u64) -> io::Result<(String, bool)> {
     Ok((String::from_utf8_lossy(&buf).into_owned(), whole))
 }
 
-/// The last `max` bytes from the start of a line, and whether older lines were left out.
-fn read_tail(p: &Path, max: u64) -> io::Result<(String, bool)> {
+/// The last `max` bytes from the start of a line, and where in the file that is.
+fn read_tail(p: &Path, max: u64) -> io::Result<(Vec<u8>, u64)> {
     let mut f = open_plain(p)?;
     let len = f.metadata()?.len();
     if len <= max {
         let mut buf = Vec::new();
         f.read_to_end(&mut buf)?;
-        return Ok((String::from_utf8_lossy(&buf).into_owned(), false));
+        return Ok((buf, 0));
     }
     f.seek(SeekFrom::Start(len - max))?;
     let mut buf = Vec::new();
-    f.take(max).read_to_end(&mut buf)?;
+    (&mut f).take(max).read_to_end(&mut buf)?;
     let start = buf
         .iter()
         .position(|&b| b == b'\n')
         .map_or(buf.len(), |i| i + 1);
-    Ok((String::from_utf8_lossy(&buf[start..]).into_owned(), true))
+    Ok((buf.split_off(start), len - max + start as u64))
+}
+
+/// The lines of a file's part that begins at byte `from`, each with the place it begins at: that
+/// stays the same while the file grows, also once its beginning is no longer read.
+fn placed_lines(part: &[u8], from: u64) -> impl Iterator<Item = (u64, Value)> + '_ {
+    let mut next = from;
+    part.split(|&b| b == b'\n').filter_map(move |l| {
+        let at = next;
+        next += l.len() as u64 + 1;
+        let v = serde_json::from_str::<Value>(&String::from_utf8_lossy(l)).ok()?;
+        v.is_object().then_some((at, v))
+    })
 }
 
 fn lines(text: &str) -> impl Iterator<Item = Value> + '_ {
@@ -447,10 +468,10 @@ fn find_claude(root: &Path, folders: &[ProjectFolder], id: &str) -> Option<(Path
         })
 }
 
-fn claude_entries(text: &str) -> Vec<TranscriptEntry> {
+fn claude_entries(part: &[u8], from: u64) -> Vec<TranscriptEntry> {
     let mut adapter = ClaudeAdapter::new();
     let mut out = Vec::new();
-    for (n, v) in lines(text).enumerate() {
+    for (place, v) in placed_lines(part, from) {
         if truthy(get(&v, "isSidechain")) || truthy(get(&v, "isMeta")) {
             continue;
         }
@@ -460,14 +481,18 @@ fn claude_entries(text: &str) -> Vec<TranscriptEntry> {
             continue;
         }
         if let Some(text) = claude_prompt(&v) {
-            out.push(TranscriptEntry::User { at, user: text });
+            out.push(TranscriptEntry::User {
+                at,
+                user: text,
+                place,
+            });
             continue;
         }
         for (k, e) in adapter.decode(&v).events.into_iter().enumerate() {
             // Each saved line holds one block, so the adapter's per-message text ids repeat.
             let event = match e {
                 ChatEvent::Text { delta, .. } => ChatEvent::Text {
-                    id: format!("cli-{n}-{k}"),
+                    id: format!("cli-b{place}-{k}"),
                     delta,
                 },
                 other => other,
@@ -696,33 +721,42 @@ fn codex_output(v: &Value) -> String {
     }
 }
 
-fn codex_entries(text: &str) -> Vec<TranscriptEntry> {
-    let parsed: Vec<Value> = lines(text).collect();
+fn codex_entries(part: &[u8], from: u64) -> Vec<TranscriptEntry> {
+    let parsed: Vec<(u64, Value)> = placed_lines(part, from).collect();
     // Newer rollouts log what was typed and answered as events; older ones only as items.
-    let has_events = parsed
-        .iter()
-        .any(|v| s(v, "type") == "event_msg" && s(get(v, "payload"), "type") == "user_message");
+    let has_events = parsed.iter().any(|(_, v)| {
+        s(v, "type") == "event_msg" && s(get(v, "payload"), "type") == "user_message"
+    });
     let mut out = Vec::new();
-    for (n, v) in parsed.iter().enumerate() {
+    for (place, v) in &parsed {
+        let place = *place;
         let at = parse_iso_ms(s(v, "timestamp"));
         let p = get(v, "payload");
         let event = |event| TranscriptEntry::Event { at, event };
         match (s(v, "type"), s(p, "type")) {
             ("event_msg", "user_message") => {
                 if let Some(text) = codex_user_text(get(p, "message")) {
-                    out.push(TranscriptEntry::User { at, user: text });
+                    out.push(TranscriptEntry::User {
+                        at,
+                        user: text,
+                        place,
+                    });
                 }
             }
             ("event_msg", "agent_message") if !s(p, "message").is_empty() => {
                 out.push(event(ChatEvent::Text {
-                    id: format!("cli-{n}"),
+                    id: format!("cli-b{place}"),
                     delta: s(p, "message").to_string(),
                 }));
             }
             ("response_item", "message") if !has_events => {
                 if s(p, "role") == "user" {
                     if let Some(text) = codex_user_text(get(p, "content")) {
-                        out.push(TranscriptEntry::User { at, user: text });
+                        out.push(TranscriptEntry::User {
+                            at,
+                            user: text,
+                            place,
+                        });
                     }
                 } else if s(p, "role") == "assistant" {
                     let text: Vec<&str> = objects(p, "content")
@@ -733,7 +767,7 @@ fn codex_entries(text: &str) -> Vec<TranscriptEntry> {
                     let text = text.join("\n");
                     if !text.trim().is_empty() {
                         out.push(event(ChatEvent::Text {
-                            id: format!("cli-{n}"),
+                            id: format!("cli-b{place}"),
                             delta: text,
                         }));
                     }
@@ -841,11 +875,8 @@ pub fn read_transcript(
         SessionCli::Codex => find_codex(&root, folders, id),
     };
     let (path, folder) = found.ok_or(tr(NOT_FOUND))?;
-    let (text, cut) = read_tail(&path, TRANSCRIPT_BYTES).map_err(|_| tr(UNREADABLE).to_string())?;
-    let mut entries = match account.cli {
-        SessionCli::Claude => claude_entries(&text),
-        SessionCli::Codex => codex_entries(&text),
-    };
+    let read = entries_of(account.cli, &path, TRANSCRIPT_BYTES);
+    let (mut entries, cut) = read.map_err(|_| tr(UNREADABLE).to_string())?;
     if cut || entries.len() > TRANSCRIPT_ENTRIES_MAX {
         let drop = entries.len().saturating_sub(TRANSCRIPT_ENTRIES_MAX);
         entries.drain(..drop);
@@ -863,6 +894,16 @@ pub fn read_transcript(
     Ok((entries, folders[folder].configured.clone()))
 }
 
+/// What the last `max` bytes of a transcript say, and whether older lines were left out.
+fn entries_of(cli: SessionCli, path: &Path, max: u64) -> io::Result<(Vec<TranscriptEntry>, bool)> {
+    let (part, from) = read_tail(path, max)?;
+    let entries = match cli {
+        SessionCli::Claude => claude_entries(&part, from),
+        SessionCli::Codex => codex_entries(&part, from),
+    };
+    Ok((entries, from > 0))
+}
+
 /// Whether claude has saved session `id` in this config dir (it does with the first message):
 /// it can be resumed then, and not begun again.
 pub fn claude_session_saved(config_dir: &Path, id: &str) -> bool {
@@ -872,17 +913,17 @@ pub fn claude_session_saved(config_dir: &Path, id: &str) -> bool {
             .is_ok_and(|dirs| dirs.flatten().any(|d| d.path().join(&name).is_file()))
 }
 
-/// A conversation's entries as a chat's items. What the user typed is known by when, so its id
-/// stays the same while the conversation grows past what is read of it.
+/// A conversation's entries as a chat's items, each with an id that stays the same while the
+/// conversation grows past what is read of it.
 pub fn items_of(entries: &[TranscriptEntry]) -> Vec<ChatItem> {
     let mut thread = ChatThread::default();
     let mut last = 0;
     for e in entries {
         last = fold(&mut thread, e, last);
-        if let (TranscriptEntry::User { .. }, Some(ChatItem::User { id, .. })) =
+        if let (TranscriptEntry::User { place, .. }, Some(ChatItem::User { id, .. })) =
             (e, thread.items.last_mut())
         {
-            *id = format!("cli-u-{last}");
+            *id = format!("cli-b{place}");
         }
     }
     thread.items
@@ -891,7 +932,7 @@ pub fn items_of(entries: &[TranscriptEntry]) -> Vec<ChatItem> {
 /// Adds one entry; `last` is when the one before was, for one that doesn't say. Gives its own.
 fn fold(thread: &mut ChatThread, e: &TranscriptEntry, last: i64) -> i64 {
     match e {
-        TranscriptEntry::User { at, user } => {
+        TranscriptEntry::User { at, user, .. } => {
             let at = at.unwrap_or(last);
             thread.add_user_message(user, 0, at);
             at
@@ -1034,6 +1075,53 @@ mod tests {
         // One dash per UTF-16 unit, like the JS regex.
         assert_eq!(claude_dir_name(Path::new("/a/é")), "-a--");
         assert_eq!(claude_dir_name(Path::new("/a/😀")), "-a---");
+    }
+
+    #[test]
+    fn a_messages_id_holds_while_the_file_grows_past_what_is_read() {
+        let user = |n: usize| match n % 3 {
+            // Two typed at once, and one with no time.
+            0 => {
+                serde_json::json!({ "type": "user", "message": { "role": "user", "content": format!("ខ្មែរ {n}") } })
+            }
+            _ => {
+                serde_json::json!({ "type": "user", "timestamp": "2026-12-01T10:00:00Z", "message": { "role": "user", "content": format!("ខ្មែរ {n}") } })
+            }
+        };
+        let says = |n: usize| serde_json::json!({ "type": "assistant", "message": { "id": "m", "role": "assistant", "content": [{ "type": "text", "text": format!("answer {n}") }] } });
+        let typed = |n: usize| serde_json::json!({ "type": "event_msg", "payload": { "type": "user_message", "message": format!("typed {n}") } });
+        let agent = |n: usize| serde_json::json!({ "type": "event_msg", "payload": { "type": "agent_message", "message": format!("answer {n}") } });
+        let dir = tempfile::tempdir().unwrap();
+        for cli in [SessionCli::Claude, SessionCli::Codex] {
+            let path = dir.path().join("t.jsonl");
+            let turn = |n: usize| match cli {
+                SessionCli::Claude => format!("{}\n{}\n", user(n), says(n)),
+                SessionCli::Codex => format!("{}\n{}\n", typed(n), agent(n)),
+            };
+            // Bytes that are no UTF-8 take their own place, not the one they are shown with.
+            let mut file = b"{\"broken\": \"\xff\xfe\n\n".to_vec();
+            let mut ids = std::collections::HashMap::new();
+            let mut cuts = 0;
+            for n in 0..30 {
+                file.extend(turn(n).as_bytes());
+                fs::write(&path, &file).unwrap();
+                let (entries, cut) = entries_of(cli, &path, 1500).unwrap();
+                cuts += usize::from(cut);
+                let items = items_of(&entries);
+                assert!(items.len() >= 2);
+                for i in items {
+                    let (ChatItem::User { id, text, .. } | ChatItem::Assistant { id, text, .. }) =
+                        i
+                    else {
+                        continue;
+                    };
+                    assert_eq!(ids.entry(text.clone()).or_insert(id.clone()), &id, "{text}");
+                }
+            }
+            assert!(cuts > 10);
+            let apart: HashSet<&String> = ids.values().collect();
+            assert_eq!((ids.len(), apart.len()), (60, 60));
+        }
     }
 
     #[test]
