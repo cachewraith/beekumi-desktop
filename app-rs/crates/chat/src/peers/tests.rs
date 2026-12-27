@@ -12,6 +12,9 @@ use super::*;
 use crate::thread::ToolItem;
 use crate::types::ToolPreview;
 
+/// The project's folder: a full path on this system, as the CLIs write it in their files.
+const FOLDER: &str = if cfg!(windows) { r"C:\p\app" } else { "/p/app" };
+
 /// A window with some chats open, that notes what it was asked for.
 #[derive(Default)]
 struct Window {
@@ -58,7 +61,7 @@ fn answer(id: &str, text: &str) -> ChatItem {
 }
 
 fn pane(id: &str, title: &str, more: Value) -> Value {
-    let mut p = json!({ "id": id, "title": title, "cwd": "/p/app", "accountId": "c1", "args": [],
+    let mut p = json!({ "id": id, "title": title, "cwd": FOLDER, "accountId": "c1", "args": [],
         "shell": false, "resume": true, "view": "chat" });
     for (k, v) in more.as_object().unwrap() {
         p[k] = v.clone();
@@ -82,7 +85,7 @@ impl Here {
                 "color": "#7c5cff", "signedIn": true })
         };
         let ws = |id: &str, panes: Value, closed: Value| {
-            json!({ "id": id, "name": id, "layout": null, "folder": "/p/app", "chatsRead": true,
+            json!({ "id": id, "name": id, "layout": null, "folder": FOLDER, "chatsRead": true,
                 "panes": panes, "history": closed })
         };
         let term = |account: &str, session: Value| json!({ "view": "terminal", "accountId": account, "chatSessionId": session });
@@ -140,13 +143,14 @@ impl Here {
     }
 
     fn claude_file(&self, id: &str, says: &str) {
-        let dir = self.dir.path().join("c1/projects/-p-app");
+        let name = crate::cli_sessions::claude_dir_name(Path::new(FOLDER));
+        let dir = self.dir.path().join("c1/projects").join(name);
         fs::create_dir_all(&dir).unwrap();
         let at = "2026-12-01T10:00:00.000Z";
         let lines = [
-            json!({ "type": "user", "cwd": "/p/app", "timestamp": at,
+            json!({ "type": "user", "cwd": FOLDER, "timestamp": at,
                 "message": { "role": "user", "content": "in the CLI" } }),
-            json!({ "type": "assistant", "cwd": "/p/app", "timestamp": at, "message": {
+            json!({ "type": "assistant", "cwd": FOLDER, "timestamp": at, "message": {
                 "id": "m1", "role": "assistant", "content": [{ "type": "text", "text": says }] } }),
         ];
         let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
@@ -159,7 +163,7 @@ impl Here {
         let at = "2026-12-01T10:00:00.000Z";
         let lines = [
             json!({ "type": "session_meta", "timestamp": at,
-                "payload": { "id": id, "cwd": "/p/app", "timestamp": at } }),
+                "payload": { "id": id, "cwd": FOLDER, "timestamp": at } }),
             json!({ "type": "event_msg", "timestamp": at,
                 "payload": { "type": "user_message", "message": "in codex" } }),
             json!({ "type": "event_msg", "timestamp": at,
