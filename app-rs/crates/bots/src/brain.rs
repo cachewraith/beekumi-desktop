@@ -17,7 +17,7 @@ use crate::text::{line, quoted, random_id};
 use crate::{files, Button, Desk, Look, Platform, Press, Refused, Want};
 
 /// One answer in at most this many messages; the rest stays in Beekumi.
-const PARTS_MAX: usize = 8;
+pub(crate) const PARTS_MAX: usize = 8;
 /// A text file up to this size goes into the message itself, so the agent needs no permission to
 /// read it; a larger one, or another kind, is named by its path.
 const INLINE_MAX: u64 = 48 * 1024;
@@ -138,7 +138,7 @@ impl<'a> Brain<'a> {
             for l in lost {
                 let text = format!(
                     "Beekumi was closed while it gave this message to the agent: \u{201c}{}\u{201d}. It may not have arrived, and isn\u{2019}t sent again by itself. Look at {}status, and send it again if nothing came of it.",
-                    line(&l.text, 200),
+                    line(&[l.text.as_str(), &l.spoken()].join(" "), 200),
                     self.platform.bang()
                 );
                 self.say_in(s, &l.place, &text, vec![]);
@@ -421,17 +421,31 @@ impl<'a> Brain<'a> {
     /// Hands a message to the conversation's chat, opening one first when there is none.
     /// `new`: the text of `/new`, which always opens one. False: it waits.
     fn message(&self, l: &Letter, new: Option<String>) -> Result<bool, Later> {
-        if l.files
-            .iter()
-            .any(|f| f.path.is_none() && f.problem.is_none())
-        {
+        if !l.files.iter().all(|f| f.settled()) {
             return Ok(false);
+        }
+        // Without it, what was written with it would say something else.
+        if let Some(why) = l
+            .files
+            .iter()
+            .find_map(|f| f.problem.as_ref().filter(|_| f.voice))
+        {
+            self.done(
+                l,
+                &format!("The voice message was not sent to the agent: {why}"),
+            )?;
+            return Ok(true);
         }
         let talk = self.talk(l);
         let words = new.as_deref().unwrap_or(&l.text).trim().to_string();
-        if new.is_none() && l.files.is_empty() && !l.forwarded {
+        if new.is_none() && l.files.iter().all(|f| f.voice) && !l.forwarded {
             if let Some(ask) = talk.ask.as_ref().filter(|a| !a.questions.is_empty()) {
-                return self.answer(l, &talk, ask, &words);
+                let said = match (words.is_empty(), l.files.is_empty()) {
+                    (_, true) => words,
+                    (true, _) => spoken_pick(ask, &l.spoken()),
+                    _ => format!("{words}\n{}", l.spoken()),
+                };
+                return self.answer(l, &talk, ask, &said);
             }
         }
         let failed: Vec<String> = (l.files.iter())
@@ -842,7 +856,7 @@ impl<'a> Brain<'a> {
 }
 
 /// The conversation of a letter, made when it is the first.
-fn talk_of<'s>(s: &'s mut Saved, l: &Letter) -> &'s mut Talk {
+pub(crate) fn talk_of<'s>(s: &'s mut Saved, l: &Letter) -> &'s mut Talk {
     let t = s.talks.entry(l.place.clone()).or_default();
     t.private = l.private;
     if l.private {
@@ -904,6 +918,21 @@ fn question(ask: &Ask) -> (String, Vec<Button>) {
     (text, buttons)
 }
 
+/// What someone said to a question: "yes." is the option "Yes", and "2." or "1, 3." are numbers.
+fn spoken_pick(ask: &Ask, said: &str) -> String {
+    let end = |c: char| c.is_whitespace() || ".,!?\u{3002}\u{17d4}".contains(c);
+    let short = said.trim_end_matches(end);
+    let same = |label: &str| label.trim().to_lowercase() == short.to_lowercase();
+    let options = ask.questions.get(ask.answers.len()).map(|q| &q.options);
+    if let Some(o) = options.and_then(|all| all.iter().find(|o| same(&o.label))) {
+        return o.label.clone();
+    }
+    match short.split(',').all(|n| n.trim().parse::<usize>().is_ok()) {
+        true => short.into(),
+        false => said.into(),
+    }
+}
+
 /// The message for the agent and the files to go with it.
 fn compose(l: &Letter, words: &str) -> (String, Vec<std::path::PathBuf>) {
     let mut text = if l.forwarded && !words.is_empty() {
@@ -914,8 +943,20 @@ fn compose(l: &Letter, words: &str) -> (String, Vec<std::path::PathBuf>) {
     } else {
         words.to_string()
     };
+    let spoken = l.spoken();
+    if !spoken.is_empty() {
+        // Said to be one: a word may be misheard, and what is spoken is no command of the
+        // agent's either (`/compact`).
+        text += &match l.forwarded {
+            true => format!(
+                "\n\nA voice message I was sent, forwarded to you as it is:\n\n{}",
+                quoted(&spoken)
+            ),
+            false => format!("\n\nVoice message: {spoken}"),
+        };
+    }
     let mut paths = vec![];
-    for f in &l.files {
+    for f in l.files.iter().filter(|f| !f.voice) {
         let Some(path) = &f.path else { continue };
         match small_text(path) {
             Some(body) => {

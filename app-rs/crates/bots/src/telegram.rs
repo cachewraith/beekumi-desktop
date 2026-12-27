@@ -13,7 +13,9 @@ use serde_json::{json, Value};
 use crate::book::{Arrived, Attached, Book, Heard};
 use crate::net::{time_for, Body, Fail, Http, NoAnswer, Request};
 use crate::text::{line, scrub};
-use crate::{Button, Entity, Messenger, Place, Platform, Press, Stop, Who, FILE_MAX};
+use crate::{
+    Button, Entity, Messenger, Place, Platform, Press, Stop, Unheard, Who, FILE_MAX, VOICE_MAX_S,
+};
 
 pub const API: &str = "https://api.telegram.org";
 /// How long the server holds a `getUpdates` that has nothing.
@@ -77,23 +79,31 @@ fn files(m: &Value) -> Vec<Attached> {
                 120,
             ),
             size,
-            path: None,
-            problem: None,
+            ..Attached::default()
         })
     };
     let photo = m["photo"]
         .as_array()
         .and_then(|sizes| sizes.last())
         .and_then(|p| one(p, "photo.jpg"));
+    // Only what was recorded as a message: `audio` is music and the like.
+    let voice = one(&m["voice"], "voice.ogg").map(|f| Attached {
+        voice: true,
+        // Not even fetched then.
+        problem: (m["voice"]["duration"].as_u64())
+            .filter(|s| *s > VOICE_MAX_S)
+            .map(|_| crate::voice::why(&Unheard::TooLong)),
+        ..f
+    });
     let rest = [
         ("document", "file"),
-        ("voice", "voice.ogg"),
         ("audio", "audio.mp3"),
         ("video", "video.mp4"),
         ("video_note", "video.mp4"),
     ];
     photo
         .into_iter()
+        .chain(voice)
         .chain(rest.iter().filter_map(|(k, name)| one(&m[*k], name)))
         .collect()
 }
@@ -418,6 +428,17 @@ mod tests {
         let ids: Vec<&str> = m.files.iter().map(|f| f.id.as_str()).collect();
         assert_eq!(ids, ["big", "d"]);
         assert_eq!(m.files[0].size, Some(5));
+    }
+
+    #[test]
+    fn a_voice_message_is_told_from_music() {
+        let files = |m: Value| files(&m);
+        let v = files(json!({ "voice": { "file_id": "v", "duration": 300 } }));
+        assert!(v[0].voice && v[0].problem.is_none() && !v[0].settled());
+        let v = files(json!({ "voice": { "file_id": "v", "duration": 301 } }));
+        assert!(v[0].problem.as_ref().unwrap().contains("5 minutes"));
+        let v = files(json!({ "audio": { "file_id": "a", "duration": 301 } }));
+        assert!(!v[0].voice && v[0].problem.is_none());
     }
 
     #[test]

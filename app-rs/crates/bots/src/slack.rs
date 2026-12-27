@@ -137,6 +137,7 @@ fn files(m: &Value) -> Vec<Attached> {
             size: f["size"].as_u64(),
             path: None,
             problem: (!here).then(|| "Slack doesn\u{2019}t have the file itself".into()),
+            ..Attached::default()
         }
     };
     list.iter().map(one).collect()

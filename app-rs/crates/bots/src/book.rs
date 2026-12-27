@@ -106,8 +106,25 @@ pub struct Attached {
     pub size: Option<u64>,
     /// Where it was saved.
     pub path: Option<PathBuf>,
-    /// Why it could not be.
+    /// Why it could not be, or why a voice message is no text.
     pub problem: Option<String>,
+    /// A voice message: the agent gets what is said in it, not the file.
+    pub voice: bool,
+    /// What is said in it.
+    pub said: Option<String>,
+    /// How often it was tried to be turned into text.
+    pub tries: u8,
+}
+
+impl Attached {
+    /// It is all there, or never will be.
+    pub(crate) fn settled(&self) -> bool {
+        self.problem.is_some()
+            || match self.voice {
+                true => self.said.is_some(),
+                false => self.path.is_some(),
+            }
+    }
 }
 
 /// Something that came from the messenger.
@@ -160,6 +177,14 @@ pub(crate) struct Letter {
     pub step: Step,
     /// The sender knows it waits for the turn to end.
     pub told: bool,
+}
+
+impl Letter {
+    /// What is said in its voice messages.
+    pub fn spoken(&self) -> String {
+        let said = self.files.iter().filter_map(|f| f.said.as_deref());
+        said.collect::<Vec<_>>().join("\n")
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

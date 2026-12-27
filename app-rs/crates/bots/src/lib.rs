@@ -14,7 +14,7 @@
 //! under another account or CLI.
 
 use beekumi_i18n::t;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use beekumi_chat::ChatItem;
@@ -32,6 +32,7 @@ mod slack;
 mod stop;
 mod telegram;
 mod text;
+mod voice;
 
 pub use book::{
     Approvals, Arrived, Attached, Attempt, AttemptKind, Book, Group, Heard, Person, Setup,
@@ -42,6 +43,9 @@ pub use net::{ureq_http, Body, Fail, Http, NoAnswer, Request, Response};
 pub use slack::{new_app_url, Slack};
 pub use stop::Stop;
 pub use telegram::Telegram;
+
+/// The longest voice message that is turned into text, in seconds: as voice typing.
+pub const VOICE_MAX_S: u64 = 300;
 
 /// The largest file taken from or sent to a messenger (Telegram gives bots no larger one).
 pub const FILE_MAX: u64 = 20 * 1024 * 1024;
@@ -180,6 +184,24 @@ pub enum Refused {
     No(String),
 }
 
+/// Why a voice message did not become text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Unheard {
+    /// The window can't be asked now: try again later.
+    NotNow,
+    /// The speech model isn't on this computer yet.
+    NoModel,
+    /// This computer's processor can't run it.
+    Processor,
+    /// Longer than `VOICE_MAX_S`.
+    TooLong,
+    /// Not a recording that can be played.
+    Damaged,
+    /// Nobody speaks in it.
+    Silent,
+    Failed(String),
+}
+
 /// A chat as it is now, with what is new in it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Look {
@@ -258,6 +280,9 @@ pub trait Desk: Send + Sync {
     ) -> Result<(), Refused>;
     /// Answers the agent's questions of the tool item `ask` (question, answer).
     fn answer(&self, chat: &str, ask: &str, answers: Vec<(String, String)>) -> Result<(), Refused>;
+    /// The words of the voice message in the file `note`. Takes as long as that takes, and only
+    /// one is asked for at a time. The recording never leaves this computer.
+    fn hear(&self, note: &Path) -> Result<String, Unheard>;
     /// Someone not on the list wrote to the bot: the user should see it.
     fn stranger(&self, platform: Platform, who: &Attempt);
 }

@@ -1,6 +1,7 @@
 //! The connected bots: made from their files and tokens at a start, connected and disconnected
-//! in Settings. Each has four threads of its own: one listens, one sends, one fetches files,
-//! one is the `Brain`. The network's troubles stay out of that one.
+//! in Settings. Each has five threads of its own: one listens, one sends, one fetches files,
+//! one turns voice messages into text, one is the `Brain`. The network's troubles stay out of
+//! that one.
 
 use beekumi_i18n::t;
 use std::collections::{BTreeMap, BTreeSet};
@@ -362,6 +363,20 @@ impl Bots {
                 });
             }),
         );
+        // Nor does a long voice message.
+        let (book, stop, ears) = (r.book.clone(), r.stop.clone(), desk.clone());
+        thread(
+            "voice",
+            Box::new(move || {
+                work(&stop, || {
+                    let heard = crate::voice::hear(&book, &*ears, p)?;
+                    if heard {
+                        stop.ring();
+                    }
+                    Ok(heard)
+                });
+            }),
+        );
         let (book, stop) = (r.book.clone(), r.stop.clone());
         thread(
             "brain",
@@ -536,7 +551,7 @@ fn fetch(
 ) -> Result<bool, Fail> {
     let next = book.read(|s| {
         (s.inbox.iter()).find_map(|l| {
-            let f = (l.files.iter()).find(|f| f.path.is_none() && f.problem.is_none())?;
+            let f = (l.files.iter()).find(|f| f.path.is_none() && !f.settled())?;
             Some((l.key.clone(), f.clone()))
         })
     });
