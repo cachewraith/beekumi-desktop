@@ -101,6 +101,13 @@ const APP_ID: &str = "dev.cachewraith.wraithgrid";
 const WINDOWS_AUMID: &str = "com.cachewraith.wraithgrid";
 
 fn main() {
+    // Reading an icon file in a process of its own (#295): before anything of the app starts.
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|a| a == beekumi_icons::CHILD_ARG)
+    {
+        std::process::exit(beekumi_icons::child_main());
+    }
     beekumi_home::adopt_old_env();
     runtime::force_gdk_x11();
     let argv: Vec<String> = std::env::args().skip(1).collect();

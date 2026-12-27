@@ -687,6 +687,7 @@ dependencies = [
  "raw-window-handle",
  "serde",
  "serde_json",
+ "tempfile",
  "tray-icon",
  "ttf-parser",
  "tungstenite",
@@ -848,8 +849,10 @@ dependencies = [
 name = "beekumi-icons"
 version = "0.1.0"
 dependencies = [
+ "beekumi-process",
  "image",
  "resvg 0.46.0",
+ "rustix",
  "sha2 0.10.9",
  "tempfile",
 ]

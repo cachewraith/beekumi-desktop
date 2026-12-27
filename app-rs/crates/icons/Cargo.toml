@@ -9,8 +9,14 @@ publish.workspace = true
 [dependencies]
 image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg", "webp", "ico"] }
 resvg = "=0.46.0"
+# The process an icon file is read in: no console window on Windows.
+beekumi-process = { path = "../process" }
 # Own icons are named by their content; already in the lock.
 sha2 = "=0.10.9"
+
+# Its own memory limit (Unix); already in the lock.
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "=1.1.6", default-features = false, features = ["std", "process"] }
 
 [dev-dependencies]
 tempfile = "=3.27.0"

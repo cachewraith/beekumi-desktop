@@ -108,7 +108,10 @@ impl Shell {
             };
             let dir = beekumi_icons::dir(&current_user_data_dir());
             let done = cx
-                .background_spawn(async move { beekumi_icons::import(&dir, &file) })
+                .background_spawn(async move {
+                    let program = std::env::current_exe().map_err(|_| ImportError::NotAnIcon)?;
+                    beekumi_icons::import(&dir, &file, &program)
+                })
                 .await;
             let _ = this.update(cx, |this, cx| this.own_icon_added(ws, done, cx));
         })

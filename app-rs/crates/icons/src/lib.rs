@@ -4,11 +4,13 @@
 //! the drawing is tested without a window.
 
 mod cache;
+mod child;
 mod draw;
 mod own;
 mod svg;
 
 pub use cache::Cache;
+pub use child::{child_main, CHILD_ARG};
 pub use draw::{Art, Pose};
 pub use own::{
     dir, import, list, load, remove, valid_id, ImportError, FILE_MAX, ID_PREFIX, SIDE_MAX, SVG_MAX,

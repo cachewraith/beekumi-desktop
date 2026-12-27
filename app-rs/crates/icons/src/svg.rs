@@ -1,7 +1,8 @@
 //! An SVG from outside (#295), drawn once, at import. A few kilobytes can ask for gigabytes of
 //! memory or minutes of drawing, so what it would cost is added up before the XML is parsed,
 //! before usvg expands it and before resvg draws it, and one over a limit is refused. Only the
-//! picture drawn here is kept: no file from outside is parsed again.
+//! picture drawn here is kept: no file from outside is parsed again. All of it runs in a child
+//! process (`child.rs`): sums of costs cannot foresee everything a parser does.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -23,6 +24,16 @@ const XML_DEPTH: u8 = 64;
 /// 32 bytes of its attributes.
 const EXPANDED: u64 = 500_000;
 const STYLE_BYTES: usize = 64 * 1024;
+/// A style sheet's bytes times the elements it is matched against.
+const STYLE_WORK: u64 = 20_000_000;
+/// Patterns, uses, clips, masks and gradients referring to one another in a row.
+const CHAIN: u8 = 8;
+/// Gradient stops in the file, and in one gradient.
+const STOPS: usize = 1000;
+const GRADIENT_STOPS: usize = 64;
+/// Letters, and the spans they are set in: shaping them is slow.
+const LETTERS: u64 = 2000;
+const SPANS: u64 = 100;
 /// Pixels resvg may go through for one drawing, which takes about a second.
 const WORK: f64 = 300e6;
 /// The widest tile of a pattern, squared.
@@ -160,9 +171,9 @@ fn entities_fit(text: &str) -> bool {
         if name == "%" || value.contains("&#") || declared.len() >= 64 {
             return false;
         }
-        let kept = declared.entry(name).or_insert(value);
-        if value.len() > kept.len() {
-            *kept = value;
+        // The parser takes the first of two, whatever a count takes.
+        if declared.insert(name, value).is_some() {
+            return false;
         }
     }
     if declared.is_empty() {
@@ -208,11 +219,33 @@ fn referred<'a>(
 }
 
 /// What an element costs: `base` units for itself and all under it, plus one `count`th of any
-/// reference it inherits from above.
-#[derive(Clone, Copy)]
+/// reference it inherits from above. `high` levels and `chain` references lie under it at most.
+#[derive(Clone, Copy, Default)]
 struct Size {
     base: u64,
     count: u64,
+    high: u8,
+    chain: u8,
+    letters: u64,
+    spans: u64,
+}
+
+impl Size {
+    /// Takes in what is under this one: a child, or (`hop`) something it refers to.
+    fn under(&mut self, other: Size, hop: bool) {
+        self.high = self.high.max(other.high.saturating_add(1));
+        self.chain = self.chain.max(other.chain.saturating_add(u8::from(hop)));
+        self.letters = self.letters.saturating_add(other.letters);
+        self.spans = self.spans.saturating_add(other.spans);
+    }
+
+    fn fits(&self) -> bool {
+        self.base <= EXPANDED
+            && self.high <= XML_DEPTH
+            && self.chain <= CHAIN
+            && self.letters <= LETTERS
+            && self.spans <= SPANS
+    }
 }
 
 type Ids<'a, 'i> = HashMap<&'a str, Vec<roxmltree::Node<'a, 'i>>>;
@@ -232,12 +265,17 @@ struct Expansion<'a, 'i> {
 }
 
 impl<'a, 'i> Expansion<'a, 'i> {
+    /// Every element of that id, added up.
     fn all(&mut self, id: &str, depth: u8) -> Option<Size> {
-        let mut sum = Size { base: 0, count: 0 };
+        let mut sum = Size::default();
         for node in self.ids.get(id).cloned().unwrap_or_default() {
             let size = self.of(node, depth)?;
             sum.base = sum.base.saturating_add(size.base);
             sum.count = sum.count.saturating_add(size.count);
+            sum.high = sum.high.max(size.high);
+            sum.chain = sum.chain.max(size.chain);
+            sum.letters = sum.letters.saturating_add(size.letters);
+            sum.spans = sum.spans.saturating_add(size.spans);
         }
         Some(sum)
     }
@@ -253,20 +291,25 @@ impl<'a, 'i> Expansion<'a, 'i> {
             // A marker is repeated at every point of a path; a filter allocates what it likes.
             return None;
         }
+        let mut sum = Size {
+            count: 1,
+            spans: u64::from(matches!(name, "text" | "tspan" | "textPath")),
+            ..Size::default()
+        };
         // `own`: what this element refers to, which everything under it may use again.
         let (mut own, mut used, mut bytes) = (0u64, None, 0u64);
         for attr in node.attributes() {
             bytes += attr.value().len() as u64;
-            for id in urls(attr.value()) {
-                own = own.saturating_add(self.all(id, depth + 1)?.base);
-            }
-            if attr.name() == "href" {
-                if let Some(id) = attr.value().trim().strip_prefix('#') {
-                    if name == "use" {
-                        used = Some(self.all(id, depth + 1)?);
-                    } else {
-                        own = own.saturating_add(self.all(id, depth + 1)?.base);
-                    }
+            let href = (attr.name() == "href")
+                .then(|| attr.value().trim().strip_prefix('#'))
+                .flatten();
+            for id in urls(attr.value()).chain(href) {
+                let size = self.all(id, depth + 1)?;
+                sum.under(size, true);
+                if name == "use" && href == Some(id) {
+                    used = Some(size);
+                } else {
+                    own = own.saturating_add(size.base);
                 }
             }
         }
@@ -275,23 +318,32 @@ impl<'a, 'i> Expansion<'a, 'i> {
             .filter(|c| c.is_text())
             .map(|c| c.text().map_or(0, |t| t.trim().len() as u64))
             .sum();
-        // Letters are shaped one by one; a style sheet is only read.
-        bytes += if name == "style" { text } else { text * 32 };
-        let mut sum = Size {
-            base: (1 + bytes / 32).saturating_add(own),
-            count: 1,
-        };
-        let children: Vec<_> = node.children().filter(|c| c.is_element()).collect();
-        let mut under = vec![];
-        for child in children {
-            under.push(self.of(child, depth + 1)?);
+        // Letters are shaped one by one; a style sheet and notes are only read.
+        if matches!(name, "style" | "desc" | "title" | "metadata") {
+            bytes += text;
+        } else {
+            bytes += text * 32;
+            sum.letters = sum.letters.saturating_add(text);
         }
-        for size in under.into_iter().chain(used) {
-            let inherited = size.count.saturating_mul(own);
-            sum.base = sum.base.saturating_add(size.base).saturating_add(inherited);
+        sum.base = (1 + bytes / 32).saturating_add(own);
+        for child in node.children().filter(|c| c.is_element()) {
+            let size = self.of(child, depth + 1)?;
+            sum.under(size, false);
+            sum.base = sum
+                .base
+                .saturating_add(size.base)
+                .saturating_add(size.count.saturating_mul(own));
             sum.count = sum.count.saturating_add(size.count);
         }
-        if sum.base > EXPANDED {
+        // What a `<use>` points at is drawn again, with all it inherits here.
+        if let Some(size) = used {
+            sum.base = sum
+                .base
+                .saturating_add(size.base)
+                .saturating_add(size.count.saturating_mul(own));
+            sum.count = sum.count.saturating_add(size.count);
+        }
+        if !sum.fits() {
             return None;
         }
         self.known.insert(node.id(), Some(sum));
@@ -303,15 +355,17 @@ impl<'a, 'i> Expansion<'a, 'i> {
 fn expansion_fits(doc: &roxmltree::Document) -> bool {
     let mut ids: Ids = HashMap::new();
     let mut style = String::new();
+    let mut stops = 0;
     for node in doc.descendants().filter(|n| n.is_element()) {
         if let Some(id) = node.attribute("id") {
             ids.entry(id).or_default().push(node);
         }
+        stops += usize::from(node.tag_name().name() == "stop");
         if node.tag_name().name() == "style" {
             style.extend(node.children().filter_map(|c| c.text()));
         }
     }
-    if style.len() > STYLE_BYTES {
+    if style.len() > STYLE_BYTES || stops > STOPS {
         return false;
     }
     let mut all = Expansion {
@@ -321,6 +375,9 @@ fn expansion_fits(doc: &roxmltree::Document) -> bool {
     let Some(root) = all.of(doc.root_element(), 0) else {
         return false;
     };
+    if (style.len() as u64).saturating_mul(root.count) > STYLE_WORK {
+        return false;
+    }
     // A style sheet's rule can give any element a fill, a stroke, a clip or a mask.
     let mut largest = 0;
     for id in urls(&style) {
@@ -348,6 +405,14 @@ impl Cost {
             return Err(ImportError::TooComplex);
         }
         Ok(())
+    }
+
+    /// Every pixel of a gradient is looked up among its stops.
+    fn gradient(&mut self, stops: usize, area: f64) -> Result<(), ImportError> {
+        if stops > GRADIENT_STOPS {
+            return Err(ImportError::TooComplex);
+        }
+        self.add(area * stops as f64 / 8.)
     }
 
     /// `k`: pixels for a unit of `group`; `nested`: patterns, masks and clips around it.
@@ -436,8 +501,17 @@ impl Cost {
             path.stroke().map(|s| s.paint()),
         ];
         for paint in paints.into_iter().flatten() {
-            let usvg::Paint::Pattern(pattern) = paint else {
-                continue;
+            let pattern = match paint {
+                usvg::Paint::Pattern(pattern) => pattern,
+                usvg::Paint::LinearGradient(g) => {
+                    self.gradient(g.stops().len(), area)?;
+                    continue;
+                }
+                usvg::Paint::RadialGradient(g) => {
+                    self.gradient(g.stops().len(), area)?;
+                    continue;
+                }
+                usvg::Paint::Color(_) => continue,
             };
             let (x, y) = path
                 .abs_transform()

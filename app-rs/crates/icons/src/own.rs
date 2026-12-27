@@ -11,7 +11,7 @@ use image::{DynamicImage, ImageDecoder as _, ImageFormat, ImageReader, Limits, R
 use sha2::{Digest as _, Sha256};
 
 use crate::draw::{fitted, resized};
-use crate::{svg, Art};
+use crate::{child, svg, Art};
 
 pub const ID_PREFIX: &str = "own:";
 /// The hex letters of an id: 128 bits of the file's SHA-256.
@@ -25,7 +25,7 @@ pub const SIDE_MAX: u32 = 4096;
 /// A picture is kept no larger than this: more than an icon ever takes on screen.
 pub(crate) const KEPT_SIDE: u32 = 512;
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ImportError {
     /// Not there, not a file, or not readable.
     Unreadable,
@@ -146,9 +146,24 @@ fn ico_png(bytes: &[u8]) -> Option<&[u8]> {
     best.starts_with(b"\x89PNG").then_some(best)
 }
 
-/// What is kept of the bytes, as PNGs: the picture and, for an SVG drawn in `currentColor`,
+/// The picture to keep, and the one in white ink.
+pub(crate) type Pngs = (Vec<u8>, Option<Vec<u8>>);
+
+/// What the child process makes of a file's bytes, as PNGs: the picture and, for an SVG drawn in `currentColor`,
 /// the same with that ink white.
-fn checked(bytes: &[u8]) -> Result<(Vec<u8>, Option<Vec<u8>>), ImportError> {
+pub(crate) fn checked(bytes: &[u8]) -> Result<Pngs, ImportError> {
+    // A stack of the same size everywhere: parsers recurse, and some threads have little.
+    std::thread::scope(|s| {
+        std::thread::Builder::new()
+            .stack_size(16 << 20)
+            .spawn_scoped(s, || pictures(bytes))
+            .map_err(|_| ImportError::NotAnIcon)?
+            .join()
+            .unwrap_or(Err(ImportError::NotAnIcon))
+    })
+}
+
+fn pictures(bytes: &[u8]) -> Result<Pngs, ImportError> {
     let (picture, inked) = match image::guess_format(bytes) {
         Ok(ImageFormat::Ico) => (decode(ico_png(bytes).unwrap_or(bytes))?, None),
         Ok(ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP) => (decode(bytes)?, None),
@@ -163,16 +178,45 @@ fn checked(bytes: &[u8]) -> Result<(Vec<u8>, Option<Vec<u8>>), ImportError> {
     Ok((png(picture)?, inked.map(png).transpose()?))
 }
 
+/// The child's answer is only kept if it is what it should be: PNGs no larger than what is
+/// kept, showing something, the two of one size.
+fn sound((picture, inked): &Pngs) -> bool {
+    let read = |png: &[u8]| {
+        let small = image::guess_format(png).ok() == Some(ImageFormat::Png)
+            && dimensions(png).is_some_and(|(w, h)| w.min(h) > 0 && w.max(h) <= KEPT_SIDE);
+        small.then(|| decode(png).ok()).flatten()
+    };
+    let Some(shown) = read(picture) else {
+        return false;
+    };
+    shown.pixels().any(|p| p.0[3] > 0)
+        && inked
+            .as_deref()
+            .is_none_or(|png| read(png).is_some_and(|w| w.dimensions() == shown.dimensions()))
+}
+
 /// Copies `file` into `dir` once it has been read as an icon; its id. The same file again is
-/// the same id.
-pub fn import(dir: &Path, file: &Path) -> Result<String, ImportError> {
+/// the same id. `program` is this app: the file is read by a child of it, never here.
+pub fn import(dir: &Path, file: &Path, program: &Path) -> Result<String, ImportError> {
+    import_with(dir, file, |bytes| child::render(program, bytes))
+}
+
+fn import_with(
+    dir: &Path,
+    file: &Path,
+    render: impl FnOnce(Vec<u8>) -> Result<Pngs, ImportError>,
+) -> Result<String, ImportError> {
     let bytes = read_bounded(file)?;
     let hash: String = Sha256::digest(&bytes)
         .iter()
         .take(HASH_LEN / 2)
         .map(|b| format!("{b:02x}"))
         .collect();
-    let (picture, inked) = checked(&bytes)?;
+    let made = render(bytes)?;
+    if !sound(&made) {
+        return Err(ImportError::NotAnIcon);
+    }
+    let (picture, inked) = made;
     let not_kept = |_| ImportError::NotKept;
     fs::create_dir_all(dir).map_err(not_kept)?;
     let write = |name: String, data: Vec<u8>| {
@@ -261,6 +305,28 @@ mod tests {
         out.into_inner()
     }
 
+    /// [`import`] with the child's work done here.
+    fn add(dir: &Path, file: &Path) -> Result<String, ImportError> {
+        import_with(dir, file, |bytes| checked(&bytes))
+    }
+
+    #[test]
+    fn a_child_s_answer_is_checked() {
+        let tmp = tempfile::tempdir().unwrap();
+        let kept = dir(tmp.path());
+        let input = file(tmp.path(), "in", b"x");
+        for made in [
+            (b"rubbish".to_vec(), None),
+            (png(KEPT_SIDE + 1, 4), None),
+            (png(4, 4), Some(png(8, 8))),
+            (png(4, 4), Some(b"rubbish".to_vec())),
+        ] {
+            let got = import_with(&kept, &input, |_| Ok(made));
+            assert_eq!(got, Err(ImportError::NotAnIcon));
+        }
+        assert!(list(&kept).is_empty());
+    }
+
     fn file(tmp: &Path, name: &str, bytes: &[u8]) -> PathBuf {
         let path = tmp.join(name);
         fs::write(&path, bytes).unwrap();
@@ -292,10 +358,10 @@ mod tests {
         assert!(list(&kept).is_empty());
         let svg = file(tmp.path(), "a.svg", SQUARE.as_bytes());
         let big = file(tmp.path(), "b.png", &png(1200, 600));
-        let a = import(&kept, &svg).unwrap();
-        let b = import(&kept, &big).unwrap();
+        let a = add(&kept, &svg).unwrap();
+        let b = add(&kept, &big).unwrap();
         assert!(valid_id(&a) && a.len() <= 64 && a != b);
-        assert_eq!(import(&kept, &svg).unwrap(), a);
+        assert_eq!(add(&kept, &svg).unwrap(), a);
         fs::remove_file(svg).unwrap();
         fs::remove_file(big).unwrap();
         assert_eq!(list(&kept).len(), 2);
@@ -329,7 +395,7 @@ mod tests {
             let mut out = Cursor::new(vec![]);
             picture.write_to(&mut out, format).unwrap();
             let path = file(tmp.path(), "in", &out.into_inner());
-            assert!(import(&dir(tmp.path()), &path).is_ok(), "{format:?}");
+            assert!(add(&dir(tmp.path()), &path).is_ok(), "{format:?}");
         }
     }
 
@@ -338,12 +404,12 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let kept = dir(tmp.path());
         let refused =
-            |name: &str, bytes: &[u8]| import(&kept, &file(tmp.path(), name, bytes)).unwrap_err();
+            |name: &str, bytes: &[u8]| add(&kept, &file(tmp.path(), name, bytes)).unwrap_err();
         assert_eq!(
-            import(&kept, &tmp.path().join("no")),
+            add(&kept, &tmp.path().join("no")),
             Err(ImportError::Unreadable)
         );
-        assert_eq!(import(&kept, tmp.path()), Err(ImportError::Unreadable));
+        assert_eq!(add(&kept, tmp.path()), Err(ImportError::Unreadable));
         assert_eq!(refused("t", b"hello"), ImportError::NotAnIcon);
         assert_eq!(refused("g", b"GIF89a\x01\0\x01\0"), ImportError::NotAnIcon);
         assert_eq!(refused("z", &[0x1f, 0x8b, 8, 0]), ImportError::NotAnIcon);
@@ -438,6 +504,21 @@ mod tests {
             .collect();
         uses += r#"<rect id="u20" width="1" height="1"/>"#;
         too_complex("use", &svg(&uses));
+        // A pattern per step, each defined after the one it uses, so no walk goes deep.
+        let backwards: String = (0..300)
+            .rev()
+            .map(|i| pattern(i, format!("url(#p{})", i + 1)))
+            .collect();
+        let backwards = backwards + &pattern(300, "red".into());
+        too_complex("backwards", &svg(&backwards));
+        let used: String = (0..150)
+            .rev()
+            .map(|i| format!(r##"<g id="u{i}"><use href="#u{}"/></g>"##, i + 1))
+            .collect();
+        too_complex(
+            "use chain",
+            &svg(&(used + r#"<rect id="u150" width="1" height="1"/>"#)),
+        );
         too_complex("itself", &svg(r##"<g id="a"><use href="#a"/></g>"##));
         let nest = "<g>".repeat(5000) + &"</g>".repeat(5000);
         too_complex("nesting", &svg(&nest));
@@ -484,13 +565,39 @@ mod tests {
     }
 
     #[test]
+    fn stops_style_sheets_text_and_twice_declared_entities_are_refused() {
+        let stops = r#"<stop offset="0" stop-color="red"/>"#.repeat(12_000);
+        let rects = r#"<rect width="64" height="64" fill="url(#g)"/>"#.repeat(20);
+        let body = format!(r#"<linearGradient id="g">{stops}</linearGradient>{rects}"#);
+        too_complex("stops", &svg(&body));
+        let css = format!("<style>rect{{{}}}</style>", "fill:red;".repeat(7000));
+        let many = "<path/>".repeat(40_000);
+        too_complex("style sheet", &svg(&(css + &many)));
+        let spans = r#"<tspan font-family="a">x</tspan>"#.repeat(12_000);
+        too_complex("tspans", &svg(&format!(r#"<text y="9">{spans}</text>"#)));
+        let long = "word ".repeat(20_000);
+        too_complex(
+            "text",
+            &svg(&format!(r#"<text y="9" stroke="red">{long}</text>"#)),
+        );
+        let twice = format!(
+            r#"<!DOCTYPE svg [<!ENTITY a "{}"><!ENTITY a "{}">]>"#,
+            "y".repeat(3000),
+            "y".repeat(10)
+        );
+        let body = "<desc>&a;</desc>".repeat(10);
+        let file = [twice.into_bytes(), svg(&body)].concat();
+        too_complex("twice", &file);
+    }
+
+    #[test]
     fn current_color_follows_the_ink() {
         let tmp = tempfile::tempdir().unwrap();
         let kept = dir(tmp.path());
         let half = svg(
             r#"<rect width="32" height="64" fill="currentColor"/><rect x="32" width="32" height="64" fill="red"/>"#,
         );
-        let id = import(&kept, &file(tmp.path(), "ink.svg", &half)).unwrap();
+        let id = add(&kept, &file(tmp.path(), "ink.svg", &half)).unwrap();
         assert_eq!(list(&kept), std::slice::from_ref(&id));
         for ink in [[0, 0, 0], [255, 255, 255], [10, 200, 90]] {
             let out = load(&kept, &id, ink)
