@@ -87,7 +87,7 @@ impl RunState {
         }
     }
 
-    /// Its word's color: amber when it waits for you, green while it works.
+    /// Its word's color: amber when it waits for you, mint while it works.
     pub fn tone(self) -> Option<bool> {
         match self {
             RunState::Approval | RunState::Login => Some(true),
@@ -691,7 +691,7 @@ struct Pal {
     fa: Hsla,
     line: Hsla,
     line2: Hsla,
-    ok: Hsla,
+    working: Hsla,
     warn: Hsla,
     err: Hsla,
     bg: Hsla,
@@ -708,7 +708,7 @@ fn pal(cx: &App) -> Pal {
         fa: t.muted_foreground.opacity(0.72),
         line: t.border,
         line2: t.input,
-        ok: t.success,
+        working: crate::theme::working(cx),
         warn: t.warning,
         err: t.danger,
         bg: t.background,
@@ -934,7 +934,7 @@ impl RunningView {
         };
         let word_color = match r.state.tone() {
             Some(true) => p.warn,
-            Some(false) => p.ok,
+            Some(false) => p.working,
             None => p.mu,
         };
         let label = [
@@ -1056,7 +1056,7 @@ impl RunningView {
         .join(" · ");
         let word_color = match row.state.tone().filter(|_| live) {
             Some(true) => p.warn,
-            Some(false) => p.ok,
+            Some(false) => p.working,
             None => p.mu,
         };
         let pad = if inline { 10. } else { 18. };

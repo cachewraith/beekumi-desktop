@@ -1,9 +1,8 @@
 //! The sidebar's chat rows (`Sidebar.tsx`'s ChatRow, PinnedChats, WorkingChats, ChatGroup,
-//! ProjectChats) in Settings → Appearance → Sidebar's three styles, and pinning, settling and
-//! snoozing chats (2.16): from a row's hover buttons or its right-click menu, with Undo.
-//! List is the plain row; Cards two lines hung on the project's tree line (`cards.rs`);
-//! Compact one short line with a dot and a word only while the chat does something. A state is
-//! always a word or an icon beside its color. The rules are `crate::chat_places`.
+//! ProjectChats), and pinning, settling and snoozing chats (2.16): from a row's hover buttons or
+//! its right-click menu, with Undo. A chat is a card of two lines (`cards.rs`) on its project's
+//! cable (`cable.rs`). A state is always a word or an icon beside its color. The rules are
+//! `crate::chat_places`.
 
 use crate::tokens::cpx;
 use beekumi_i18n::t;
@@ -14,8 +13,8 @@ use super::*;
 use crate::chat_places::{
     card_line2, card_state_word, chat_place, due_snoozes, group_chats, hover_buttons,
     is_hidden_flagged, is_wake_change, is_working_status, iso_ms, order_chats, row_state,
-    snooze_choices, snoozed_until, wake_label, ChatPlace, RowIcon, RowState, RowTone, CARD_PR_W,
-    DEFAULT_SNOOZE_PRESETS,
+    snooze_choices, snoozed_until, wake_label, working_since, ChatPlace, RowIcon, RowState,
+    RowTone, Since, CARD_PR_W, CARD_STATE_WORD_W, DEFAULT_SNOOZE_PRESETS,
 };
 use beekumi_core::config::Workspace;
 
@@ -37,6 +36,10 @@ pub(in crate::shell) struct Places {
     open_groups: HashSet<String>,
     /// Each chat's status last frame, to see new activity.
     last: HashMap<String, Option<&'static str>>,
+    /// When each terminal's agent was seen going to work (`working_since`), and the chats that
+    /// finished while another was open: they say Done until they are opened.
+    since: HashMap<String, std::time::Instant>,
+    done: HashSet<String>,
     /// When each chat row was first drawn (a new one slides in, `side-row-in`), and when
     /// the sidebar first drew (rows there at start don't).
     born: HashMap<String, std::time::Instant>,
@@ -342,19 +345,38 @@ impl Shell {
             .flat_map(|w| w.panes.iter().cloned())
             .collect();
         let mut woken: Vec<String> = vec![];
+        let front = (self.side_view() == "grid")
+            .then(|| self.focused.clone())
+            .flatten();
         for p in &panes {
             let st = self.pane_status(&p.id);
             let before = self.sidebar.places.last.insert(p.id.clone(), st);
+            let places = &mut self.sidebar.places;
+            match working_since(before.flatten(), st) {
+                Since::Now => {
+                    places.since.insert(p.id.clone(), std::time::Instant::now());
+                }
+                Since::Unknown => {
+                    places.since.remove(&p.id);
+                }
+                Since::Same => {}
+            }
+            if front.as_deref() == Some(p.id.as_str()) || !matches!(st, Some("idle")) {
+                places.done.remove(&p.id);
+            } else if !p.shell && matches!(before, Some(Some("running" | "background"))) {
+                places.done.insert(p.id.clone());
+            }
             if let Some(before) = before {
                 if is_wake_change(before, st) && is_hidden_flagged(p) {
                     woken.push(p.id.clone());
                 }
             }
         }
-        self.sidebar
-            .places
-            .last
-            .retain(|id, _| panes.iter().any(|p| &p.id == id));
+        let there = |id: &String| panes.iter().any(|p| &p.id == id);
+        let places = &mut self.sidebar.places;
+        places.last.retain(|id, _| there(id));
+        places.since.retain(|id, _| there(id));
+        places.done.retain(there);
         let due = due_snoozes(panes.iter(), now);
         if !woken.is_empty() || !due.is_empty() {
             self.update(cx, move |c| {
@@ -389,6 +411,24 @@ impl Shell {
             .get(&p.id)
             .copied()
             .or(p.last_turn_at)
+    }
+
+    /// How long a chat's agent has worked: since its turn started, or for a terminal since it
+    /// was seen going to work. None when that isn't known (it worked before the app looked).
+    fn worked_ms(&self, pane: &Pane, now: i64, cx: &App) -> Option<i64> {
+        let ms = match self.chats.get(&pane.id) {
+            Some(chat) if self.chat_states.contains_key(&pane.id) => {
+                now - chat.read(cx).thread().turn_started_at?
+            }
+            _ => self
+                .sidebar
+                .places
+                .since
+                .get(&pane.id)?
+                .elapsed()
+                .as_millis() as i64,
+        };
+        Some(ms.max(0))
     }
 
     /// `.sec-hd` above the projects: "Pinned", "Working (2)".
@@ -427,7 +467,7 @@ impl Shell {
         if !pins.is_empty() {
             let rows = pins
                 .iter()
-                .map(|(pane, w)| self.chat_row(pane, w, true, ChatPlace::Main, cx))
+                .map(|(pane, w)| self.chat_row(pane, w, true, ChatPlace::Main, cx).0)
                 .collect();
             out.push(
                 self.places_heading(t!("Pinned").into(), sec)
@@ -445,7 +485,7 @@ impl Shell {
             if !busy.is_empty() {
                 let rows = busy
                     .iter()
-                    .map(|(pane, w)| self.chat_row(pane, w, true, ChatPlace::Main, cx))
+                    .map(|(pane, w)| self.chat_row(pane, w, true, ChatPlace::Main, cx).0)
                     .collect();
                 out.push(
                     self.places_heading(t!("Working ({busy})", busy = busy.len()), sec)
@@ -463,19 +503,17 @@ impl Shell {
         let p = pal(cx);
         let now = beekumi_usage::now_ms();
         let row_h = crate::tokens::ROW * crate::theme::density(cx);
+        let row_y = cable::ROW_Y * crate::theme::density(cx);
         let r2 = crate::tokens::radius(crate::tokens::R2);
         let order =
             beekumi_core::prefs::text(&self.config().settings.prefs, "chatOrder").to_string();
         let listed = listed(w);
         let sorted = order_chats(&listed, &order, |pane| self.chat_active_at(pane));
         let groups = group_chats(&sorted, |id| self.pane_status(id), now);
-        let mut rows: Vec<(AnyElement, f32)> = groups
+        let mut rows: Vec<(AnyElement, cable::Wire)> = groups
             .main
             .iter()
-            .map(|pane| {
-                let card = self.chat_row(pane, w, false, ChatPlace::Main, cx);
-                (card, cards::CARD_Y)
-            })
+            .map(|pane| self.chat_row(pane, w, false, ChatPlace::Main, cx))
             .collect();
         if sorted.is_empty() {
             let ws = w.id.clone();
@@ -501,7 +539,7 @@ impl Shell {
                         this.side_new_chat(ws.clone(), window, cx)
                     }))
                     .into_any_element(),
-                cards::ROW_Y * crate::theme::density(cx),
+                cable::Wire::plain(format!("new-{}", w.id), row_y),
             ));
         }
         for (label, list, place) in [
@@ -513,6 +551,7 @@ impl Shell {
             }
             let key = format!("{}:{}", w.id, label);
             let open = self.sidebar.places.open_groups.contains(&key);
+            let wire = key.clone();
             let tip = t!("{label} chats in {name}", label = label, name = w.name);
             rows.push((
                 div()
@@ -551,29 +590,35 @@ impl Shell {
                         cx.notify();
                     }))
                     .into_any_element(),
-                cards::ROW_Y * crate::theme::density(cx),
+                cable::Wire::plain(format!("grp-{wire}"), row_y),
             ));
             if open {
                 for pane in list {
-                    rows.push((self.chat_row(pane, w, false, place, cx), cards::CARD_Y));
+                    rows.push(self.chat_row(pane, w, false, place, cx));
                 }
             }
         }
         // More room after a project's cards than between them: the groups read as groups.
-        let last = rows.len().saturating_sub(1);
-        let rows = rows
-            .into_iter()
-            .enumerate()
-            .map(|(i, (row, y))| cards::tree_row(row, y, i == last, &p));
-        div().flex().flex_col().pb(z(8.)).children(rows)
+        div()
+            .pb(z(8.))
+            .child(cable::tree(rows, self.sidebar.phase.light, &p))
     }
 
     /// A state word in its color with its icon (working: the sweeping word); never color
     /// alone.
-    fn state_word_el(&self, st: &RowState, id: String, p: &Pal) -> AnyElement {
+    /// `moves`: it is at work now. `done`: how many times its Done came, to draw the tick.
+    fn state_word_el(
+        &self,
+        st: &RowState,
+        ink: Hsla,
+        moves: bool,
+        done: (u32, &SharedString),
+        p: &Pal,
+    ) -> AnyElement {
         let base = div().flex_none().text_size(z(12.));
         if st.tone == RowTone::Working {
-            return working_word(base, st.word, id, p);
+            let t = self.sidebar.phase.word.filter(|_| moves);
+            return working_word(base, st.word, t, ink, p).into_any_element();
         }
         let g = match st.icon {
             Some(RowIcon::Approve) => Some(Glyph::Shield),
@@ -583,16 +628,36 @@ impl Shell {
             None => None,
         };
         // The loud ones are a label; the word alone says "Needs you".
-        let color = match st.tone {
-            RowTone::Warn => return cards::pill(st.word, None, p.warn, p).into_any_element(),
-            RowTone::Bad => return cards::pill(st.word, g, p.err, p).into_any_element(),
-            _ => p.ok,
-        };
+        match st.tone {
+            RowTone::Warn => {
+                return cards::pill(st.word, None, p.warn, ink, p).into_any_element();
+            }
+            RowTone::Bad => return cards::pill(st.word, g, p.err, ink, p).into_any_element(),
+            _ => {}
+        }
+        // The tick draws itself: its stroke runs from left to right, and so does its box.
+        let (times, key) = done;
+        let icon = g.map(|g| {
+            let icon = div()
+                .h(z(12.))
+                .overflow_hidden()
+                .child(glyph(g, 12., ink, p.side).flex_none());
+            match times {
+                0 => icon.w(z(12.)).into_any_element(),
+                _ => crate::motion::animate(
+                    icon,
+                    SharedString::from(format!("{key}-{times}")),
+                    350,
+                    crate::motion::ui_ease(),
+                    |d, t| d.w(z(12. * t)),
+                ),
+            }
+        });
         base.flex()
             .items_center()
             .gap(z(4.))
-            .text_color(color)
-            .children(g.map(|g| glyph(g, 12., color, p.side)))
+            .text_color(ink)
+            .children(icon.map(|i| div().w(z(12.)).flex_none().child(i)))
             .child(st.word)
             .into_any_element()
     }
@@ -607,10 +672,9 @@ impl Shell {
         pins: bool,
         place: ChatPlace,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> (AnyElement, cable::Wire) {
         let p = pal(cx);
         let now = beekumi_usage::now_ms();
-        let (fill_hover, fill_on) = cards::fills(&p);
         // From the keyboard (#231): the row and its buttons are Tab stops; focus anywhere in
         // the row shows the buttons, Shift+F10 or the Menu key opens its menu under it.
         // A chat also listed in Pinned or Working has a row in each, with its own focus.
@@ -636,12 +700,14 @@ impl Shell {
         // Cards say "Failed" for a chat whose CLI ended with an error, as for a terminal (#266).
         let crashed = status == Some("idle")
             && (self.chats.get(&pane.id)).is_some_and(|c| c.read(cx).crashed());
-        let status = if crashed { Some("exited") } else { status };
+        let status = match status {
+            _ if crashed => Some("exited"),
+            Some("idle") if self.sidebar.places.done.contains(&pane.id) => Some("done"),
+            status => status,
+        };
         // An open menu isn't covered by the tooltip of the row under it.
         let tips = !self.sidebar_popup_open();
         let on = self.side_view() == "grid" && self.focused.as_deref() == Some(pane.id.as_str());
-        let busy = matches!(status, Some("running" | "starting" | "background"));
-        let loud = matches!(status, Some("approval" | "login"));
         let git = self.git_heads.get(&pane.cwd);
         let branch = git.as_ref().and_then(|g| g.branch.clone());
         let changed = git.map_or(0, |g| g.changed);
@@ -674,12 +740,13 @@ impl Shell {
         .filter(|s| !s.is_empty())
         .collect::<Vec<_>>()
         .join(" · ");
-        // Grey at rest; working or in the background it has its colour, pops and turns
-        // (`.side-chat.busy`).
-        let mark_size = 12.;
+        let state = row_state(status, exit);
+        let look = cable::Look::of(status, state.as_ref());
+        // In its own colour; at work it pops and turns (`.side-chat.busy`).
+        let mark_size = 13.;
         let mark = match account {
-            Some(a) if busy => turning_logo(a.cli.as_str(), &a.name, mark_size, &p),
-            Some(a) => quiet_logo(a.cli.as_str(), &a.name, mark_size, &p),
+            Some(a) if look.moves() => turning_logo(a.cli.as_str(), &a.name, mark_size, &p),
+            Some(a) => provider_logo(a.cli.as_str(), &a.name, mark_size, &p),
             None => glyph(Glyph::Terminal, 13., p.fa, p.side).into_any_element(),
         };
         let group = SharedString::from(format!("sch-g-{}", pane.id));
@@ -689,9 +756,9 @@ impl Shell {
             .menu
             .as_ref()
             .is_some_and(|m| m.pane == pane.id);
-        // The fill a selected row, or one with its menu open, keeps. The row's hover goes on
-        // being tracked under it, or a pointer that left meanwhile would leave it lit after.
-        let held = (on || menu_open).then_some(if on { fill_on } else { fill_hover });
+        let hovered = crate::motion::hovered(format!("side-row-{focus_key}"));
+        let lit = hovered || focus_in || menu_open;
+        let inks = cable::inks(look, on, lit, place != ChatPlace::Main, &p);
         let all = if place == ChatPlace::Main { 3 } else { 2 };
         let list_px = self
             .sidebar
@@ -700,15 +767,35 @@ impl Shell {
             // The list's own margin, the card's padding and border.
             - 16.
             - 20.
-            - if pins { 0. } else { cards::TREE_INDENT };
-        let state = row_state(status, exit);
+            - if pins { 0. } else { cable::INDENT };
         let shown = hover_buttons(list_px, all);
         let pr = crate::changes::known_pr(
             &resolve_user_path(&pane.cwd, &home_dir()),
             branch.as_deref(),
         );
         let id = pane.id.clone();
-        let word_id = format!("sch-working-{}", pane.id);
+        let done_key = SharedString::from(format!("sch-done-{focus_key}"));
+        let done = crate::motion::track(&done_key, status == Some("done"));
+        // What moves asks for the next frame itself; with motion off the time still counts.
+        let worked = (look.moves() && list_px >= CARD_STATE_WORD_W)
+            .then(|| self.worked_ms(pane, now, cx))
+            .flatten()
+            .map(|ms| beekumi_chat::present::format_duration(ms as f64));
+        let wire = cable::Wire {
+            key: focus_key.clone(),
+            look,
+            lit,
+            open: on,
+            y: cable::CARD_Y,
+            plug: true,
+        };
+        let surface = cable::Surface {
+            key: focus_key.clone(),
+            look,
+            open: on,
+            focused: focus_in && self.sidebar.focus_card,
+            light: self.sidebar.phase.light,
+        };
 
         let row = div()
             .id(SharedString::from(format!("side-chat-{}", pane.id)))
@@ -799,26 +886,26 @@ impl Shell {
                 .fold(tip.clone(), |t, m| t + " \u{b7} " + &m);
             let card = cards::Card {
                 title: title.clone(),
-                dim: place != ChatPlace::Main,
-                on,
+                inks,
+                surface,
                 time: when.clone().filter(|_| until.is_none()),
                 state: state.as_ref().map(|st| {
                     if card_state_word(list_px, st) {
-                        self.state_word_el(st, word_id, &p)
+                        self.state_word_el(st, inks.state, look.moves(), (done, &done_key), &p)
                     } else {
-                        cards::state_icon(st, &p)
+                        cards::state_icon(st, inks.state, &p)
                     }
                 }),
                 line2,
                 pr: pr.filter(|_| !snoozed || list_px >= CARD_PR_W),
+                worked,
                 mark,
                 hover_pad: shown as f32 * (cards::ACT_SIZE + 1.),
                 group: group.clone(),
-                acts_shown: focus_in
-                    || menu_open
-                    || crate::motion::hovered(format!("side-row-{focus_key}")),
+                acts_shown: lit,
             };
             cards::card_row(row, card, &p)
+                .when(look.moves(), |d| d.child(beat::tick()))
                 .when(tips, |d| {
                     d.tooltip(move |window, cx| {
                         let tip = crate::tooltip::tip(tip.clone());
@@ -828,11 +915,12 @@ impl Shell {
                     })
                 })
                 .map(|d| {
+                    // No fill: only to know that the pointer is on it.
                     crate::motion::row_fill(
                         d,
                         format!("side-row-{focus_key}"),
-                        held,
-                        held.unwrap_or(fill_hover),
+                        None,
+                        p.tx.opacity(0.),
                     )
                 })
         };
@@ -930,44 +1018,6 @@ impl Shell {
             .child(div().flex().gap(px(1.)).children(buttons))
             .opacity(if menu_open || focus_in { 1. } else { 0. })
             .group_hover(group.clone(), |s| s.opacity(1.));
-        // The highlight comes in over 120ms when a chat is picked (`.side-ind`, --side-t and
-        // --side-ease), instead of jumping.
-        let row = if on {
-            crate::motion::animate(
-                row,
-                SharedString::from(format!("sel-{id}")),
-                120,
-                crate::motion::ui_ease(),
-                move |d, t| d.bg(fill_on.opacity(t)),
-            )
-        } else {
-            row.into_any_element()
-        };
-        // Needs you: the row pulses once (`side-pulse` 0.9s).
-        let pulse_key = SharedString::from(format!("pulse-{}", pane.id));
-        let pulses = crate::motion::track(&pulse_key, loud);
-        let warn = p.warn;
-        let row = if loud && pulses > 0 {
-            crate::motion::animate(
-                div().relative().child(row),
-                SharedString::from(format!("{pulse_key}-{pulses}")),
-                900,
-                |t| t,
-                move |d, t| {
-                    d.child(
-                        div()
-                            .absolute()
-                            .size_full()
-                            .top_0()
-                            .left_0()
-                            .rounded(crate::tokens::r3())
-                            .bg(warn.opacity(0.14 * (1. - (t * 2. - 1.).abs()))),
-                    )
-                },
-            )
-        } else {
-            row
-        };
         let el = div()
             .id(SharedString::from(format!("sch-wrap-{}", pane.id)))
             .track_focus(&wrap_focus)
@@ -988,15 +1038,16 @@ impl Shell {
         if born.duration_since(started) > Duration::from_millis(1500)
             && born.elapsed() < Duration::from_millis(400)
         {
-            crate::motion::rise(
+            let el = crate::motion::rise(
                 el,
                 SharedString::from(format!("row-in-{}", pane.id)),
                 280,
                 6.,
                 crate::motion::ui_ease(),
-            )
+            );
+            (el, wire)
         } else {
-            el.into_any_element()
+            (el.into_any_element(), wire)
         }
     }
 

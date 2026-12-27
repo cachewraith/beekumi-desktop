@@ -182,6 +182,8 @@ pub struct Shell {
     /// frame; and whether this frame has the same, so a terminal without news is drawn from it.
     terms_looks: Option<(crate::terminal::Looks, bool)>,
     terms_as_drawn: bool,
+    /// Only the sidebar's clock asked for this frame (#302): its chats are the last one's.
+    chats_as_drawn: bool,
     /// The settings and the minute each file and diff tab was last drawn with.
     docs_drawn: HashMap<String, (Rc<Config>, i64)>,
     /// Split, close and zoom animate (#209, `grid_motion.rs`).
@@ -284,6 +286,7 @@ impl Shell {
             drag: None,
             terms_looks: None,
             terms_as_drawn: false,
+            chats_as_drawn: false,
             docs_drawn: HashMap::new(),
             grid_motion: Default::default(),
             tabs: Default::default(),
@@ -5154,19 +5157,22 @@ impl Shell {
             let idle = self.focused.as_deref() != Some(pane.id.as_str())
                 && self.solo_pane().as_deref() != Some(pane.id.as_str());
             view.update(cx, |v, cx| v.set_idle_pane(idle, cx));
+            let as_drawn = self.chats_as_drawn && self.terms_as_drawn;
+            let body = if as_drawn {
+                drawn_as(view.into(), true)
+            } else {
+                body_of(view.into())
+            };
             // The chat's terminal drawer docks under it while open (#207).
             match self.drawer(pane, window, cx) {
                 Some(drawer) => div()
                     .size_full()
                     .flex()
                     .flex_col()
-                    .child(div().flex_1().min_h(px(0.)).child(body_of(view.into())))
+                    .child(div().flex_1().min_h(px(0.)).child(body))
                     .child(drawer)
                     .into_any_element(),
-                None => div()
-                    .size_full()
-                    .child(body_of(view.into()))
-                    .into_any_element(),
+                None => div().size_full().child(body).into_any_element(),
             }
         } else {
             let view = self.terminal(pane, cx);
@@ -5467,6 +5473,7 @@ impl Render for Shell {
         if let Some(gate) = self.auth_gate(window, cx) {
             return gate;
         }
+        self.chats_as_drawn = self.beat_frame(cx);
         let p = sidebar::pal(cx);
         let settings = &self.config().settings;
         let zoom = settings.ui_zoom as f32;

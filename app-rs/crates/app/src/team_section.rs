@@ -830,6 +830,7 @@ impl Render for TeamSection {
         let p = crate::page::pal(cx);
         let warn_at = self.config.settings.auto_switch_at;
         // (text, color).
+        let work_ink = crate::theme::working(cx);
         let state_of = |a: &TeamAgent| -> (&'static str, Hsla) {
             if editing.as_ref() == Some(&a.id) {
                 return ("editing", theme.muted_foreground);
@@ -845,7 +846,7 @@ impl Render for TeamSection {
             };
             match state_word(self.statuses.get(&pane.id).copied()) {
                 "needs you" => (t!("needs you"), theme.warning),
-                "working" => (t!("working"), theme.success),
+                "working" => (t!("working"), work_ink),
                 _ => (t!("idle"), theme.muted_foreground),
             }
         };

@@ -518,10 +518,11 @@ impl Render for ProjectView {
                 .text_color(color)
                 .when(busy, |d| {
                     let id = SharedString::from(format!("pj-spin-{}", pn.id));
+                    let working = crate::theme::working(cx);
                     d.child(if status == Some("background") {
-                        page::spinner_bg(id, 11., p.ok)
+                        page::spinner_bg(id, 11., working)
                     } else {
-                        page::spinner(id, 11., p.ok)
+                        page::spinner(id, 11., working)
                     })
                 })
                 .when(status == Some("background"), |d| {

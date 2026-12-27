@@ -344,6 +344,24 @@ pub fn is_working_status(st: Option<&str>) -> bool {
     matches!(st, Some("running" | "background" | "approval"))
 }
 
+/// What a terminal's change of status says of when its agent went to work.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Since {
+    Now,
+    /// It goes on as it was (after an answer it waited for).
+    Same,
+    /// It isn't at work, or already was when first seen: no time is better than a wrong one.
+    Unknown,
+}
+
+pub fn working_since(from: Option<&str>, to: Option<&str>) -> Since {
+    match (from, to) {
+        (Some("idle"), Some("running")) => Since::Now,
+        (Some("running" | "approval"), Some("running" | "approval")) => Since::Same,
+        _ => Since::Unknown,
+    }
+}
+
 // ---- The rows of the sidebar ----------------------------------------------------------------
 
 /// How a state looks: its color. Always shown with its word (never color alone).
@@ -544,6 +562,27 @@ pub(crate) mod tests {
         let (ok, bad) = parse_snooze_presets("1h, nope, 18:00,, mon 09:00");
         assert_eq!(ok.len(), 3);
         assert_eq!(bad, vec!["nope".to_string()]);
+    }
+
+    #[test]
+    fn the_time_worked_counts_only_from_a_start_that_was_seen() {
+        assert_eq!(working_since(Some("idle"), Some("running")), Since::Now);
+        // An approval in the middle doesn't start it over.
+        assert_eq!(
+            working_since(Some("running"), Some("approval")),
+            Since::Same
+        );
+        assert_eq!(
+            working_since(Some("approval"), Some("running")),
+            Since::Same
+        );
+        // The app started, or the terminal attached, while it was already at work.
+        assert_eq!(working_since(None, Some("running")), Since::Unknown);
+        assert_eq!(
+            working_since(Some("starting"), Some("running")),
+            Since::Unknown
+        );
+        assert_eq!(working_since(Some("running"), Some("idle")), Since::Unknown);
     }
 
     #[test]

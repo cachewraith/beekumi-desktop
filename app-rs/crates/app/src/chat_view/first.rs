@@ -1321,6 +1321,7 @@ impl ChatView {
                 vec![],
                 cx,
             );
+            let working = crate::theme::working(cx);
             let rows: Vec<AnyElement> = ctx
                 .others
                 .iter()
@@ -1332,9 +1333,9 @@ impl ChatView {
                         div(),
                         SharedString::from(format!("fs-sweep-{}", o.id)),
                         "working",
-                        pal.ok,
-                        pal.fa,
-                        pal.mu,
+                        working,
+                        working,
+                        working,
                     );
                     self.fs_row(
                         format!("fs-other-{}", o.id),

@@ -541,6 +541,7 @@ impl Render for ScheduledView {
 
         // Narrow, the last run goes and when it starts goes under the name.
         let wide = self.width.get() > 620.;
+        let working = crate::theme::working(cx);
         let job_rows: Vec<AnyElement> = jobs
             .iter()
             .map(|j| {
@@ -610,14 +611,14 @@ impl Render for ScheduledView {
                         .text_size(z(12.))
                         .text_color(p.fa)
                         .child(if r.result == "running" {
-                            // `.sch-r.working`: the sidebar's sweep on the word, in `--ok`.
+                            // `.sch-r.working`: the sidebar's sweep on the word, in `--working`.
                             crate::motion::sweep(
                                 div(),
                                 SharedString::from(format!("sch-run-{}", j.id)),
                                 result_word(&r.result),
-                                p.ok,
-                                p.ok,
-                                p.mu,
+                                working,
+                                working,
+                                working,
                             )
                         } else {
                             div()

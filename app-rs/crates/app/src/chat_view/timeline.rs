@@ -1,6 +1,6 @@
 //! The run's timeline (#191, back after #291 with #297) and its folded line (#181): a
 //! hairline down the gutter, one dot per step (grey done, red failed or denied, amber asked,
-//! green blinking while it runs, hollow stopped), and "4 earlier steps" as a hollow node that
+//! mint and blinking while it runs, hollow stopped), and "4 earlier steps" as a hollow node that
 //! opens the run. The chat and its side chat draw it.
 
 use super::cards::CardHost as _;
@@ -79,7 +79,7 @@ pub(super) fn on_timeline(
         ChatItem::Tool(t) => match tool_state(t, plan.current) {
             ToolState::Error | ToolState::Denied => (theme.danger, 5., false),
             ToolState::Waiting => (theme.warning, 5., false),
-            ToolState::Running => (theme.success, 5., true),
+            ToolState::Running => (crate::theme::working(cx), 5., true),
             ToolState::Stopped => (theme.input, 7., false),
             ToolState::Done => (theme.muted_foreground.opacity(0.7), 5., false),
         },

@@ -483,7 +483,8 @@ impl JobDialog {
             .enumerate()
             .map(|(i, r)| {
                 let tone = match r.result.as_str() {
-                    "done" | "running" => p.ok,
+                    "done" => p.ok,
+                    "running" => crate::theme::working(cx),
                     "failed" | "missed" => p.err,
                     _ => p.warn,
                 };

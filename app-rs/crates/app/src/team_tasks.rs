@@ -87,7 +87,8 @@ pub fn tasks_view(
                 .map(|w| (ws.to_string(), w.branch.clone()));
             let tone = match t.state {
                 State::NeedsYou => theme.warning,
-                State::Working | State::Answered => theme.success,
+                State::Working => crate::theme::working(cx),
+                State::Answered => theme.success,
                 State::Failed => theme.danger,
                 State::Waiting | State::Done => theme.muted_foreground,
             };
