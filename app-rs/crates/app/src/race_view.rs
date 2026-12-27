@@ -580,6 +580,7 @@ impl RaceView {
     fn status(&self, r: &RunnerRow, kept: bool, cx: &App) -> AnyElement {
         let p = pal(cx);
         let word = if kept { "kept" } else { r.status };
+        let working = crate::theme::working(cx);
         let el = div()
             .id(SharedString::from(format!("race-st-el-{}", r.id)))
             .flex_none()
@@ -590,9 +591,9 @@ impl RaceView {
                 el,
                 SharedString::from(format!("race-st-{}", r.id)),
                 cap(status_word(word)),
-                p.ok,
-                p.fa,
-                p.mu,
+                working,
+                working,
+                working,
             ),
             "needs approval" | "sign in" | "exited" => el
                 .text_color(p.warn)

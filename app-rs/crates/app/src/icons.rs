@@ -20,7 +20,7 @@ fn bodies() -> &'static Mutex<HashMap<String, String>> {
 }
 
 /// The asset path of a stroke body, registered for `AppAssets`.
-fn path_of(body: &str) -> SharedString {
+pub(crate) fn path_of(body: &str) -> SharedString {
     let mut h = DefaultHasher::new();
     body.hash(&mut h);
     let path = format!("wg/s/{:016x}.svg", h.finish());

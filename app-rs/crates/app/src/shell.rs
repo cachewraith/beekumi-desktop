@@ -110,6 +110,7 @@ mod toasts;
 mod tool_panel;
 mod top_bar;
 mod tray;
+mod turns;
 mod update_bar;
 mod web;
 mod windows;
@@ -183,6 +184,8 @@ pub struct Shell {
     /// frame; and whether this frame has the same, so a terminal without news is drawn from it.
     terms_looks: Option<(crate::terminal::Looks, bool)>,
     terms_as_drawn: bool,
+    /// Only the sidebar's clock asked for this frame (#302): its chats are the last one's.
+    chats_as_drawn: bool,
     /// The settings and the minute each file and diff tab was last drawn with.
     docs_drawn: HashMap<String, (Rc<Config>, i64)>,
     /// Split, close and zoom animate (#209, `grid_motion.rs`).
@@ -287,6 +290,7 @@ impl Shell {
             drag: None,
             terms_looks: None,
             terms_as_drawn: false,
+            chats_as_drawn: false,
             docs_drawn: HashMap::new(),
             grid_motion: Default::default(),
             tabs: Default::default(),
@@ -329,7 +333,7 @@ impl Shell {
         cx.observe_window_activation(window, |this, window, cx| {
             let was = std::mem::replace(&mut this.window_active, window.is_window_active());
             this.app.active(&this.id, this.window_active);
-            if this.open_windows() > 1 {
+            if this.see_done(cx) || this.open_windows() > 1 {
                 // The Files of a folder follow the window in front.
                 cx.notify();
             }
@@ -426,6 +430,7 @@ impl Shell {
                     }
                     if *this.states.read() != states {
                         this.state_changes(&states, cx);
+                        this.terminals_went(&states);
                         this.states.set(states);
                         this.refresh_project_view(cx);
                         cx.notify();
@@ -891,7 +896,8 @@ impl Shell {
                 }
             },
         );
-        self.heard(&key, vec![heard]);
+        let turns = self.follow_turns(view, key.clone(), cx);
+        self.heard(&key, vec![heard, turns]);
     }
 
     /// A focused pane in the open project, as React's store starts (`focusedPaneId`): its
@@ -2230,14 +2236,8 @@ impl Shell {
     /// A pane's status as Electron's `PaneStatus` names it (`deriveStatus`): a terminal shown
     /// but not in the host yet is starting; one whose account has not signed in needs login.
     fn pane_status(&self, pane_id: &str) -> Option<&'static str> {
-        use beekumi_chat::ChatStatus;
         if let Some(s) = self.chat_states.get(pane_id) {
-            return Some(match s {
-                ChatStatus::Running => "running",
-                ChatStatus::Background => "background",
-                ChatStatus::Approval => "approval",
-                ChatStatus::Idle => "idle",
-            });
+            return Some(turns::chat_word(s));
         }
         let ended = self
             .terminals
@@ -5176,19 +5176,22 @@ impl Shell {
             let idle = self.focused.as_deref() != Some(pane.id.as_str())
                 && self.solo_pane().as_deref() != Some(pane.id.as_str());
             view.update(cx, |v, cx| v.set_idle_pane(idle, cx));
+            let as_drawn = self.chats_as_drawn && self.terms_as_drawn;
+            let body = if as_drawn {
+                drawn_as(view.into(), true)
+            } else {
+                body_of(view.into())
+            };
             // The chat's terminal drawer docks under it while open (#207).
             match self.drawer(pane, window, cx) {
                 Some(drawer) => div()
                     .size_full()
                     .flex()
                     .flex_col()
-                    .child(div().flex_1().min_h(px(0.)).child(body_of(view.into())))
+                    .child(div().flex_1().min_h(px(0.)).child(body))
                     .child(drawer)
                     .into_any_element(),
-                None => div()
-                    .size_full()
-                    .child(body_of(view.into()))
-                    .into_any_element(),
+                None => div().size_full().child(body).into_any_element(),
             }
         } else {
             let view = self.terminal(pane, cx);
@@ -5396,6 +5399,7 @@ impl Render for Shell {
         if let Some(gate) = self.auth_gate(window, cx) {
             return gate;
         }
+        self.chats_as_drawn = self.beat_frame(cx);
         let p = sidebar::pal(cx);
         let settings = &self.config().settings;
         let zoom = settings.ui_zoom as f32;
@@ -5480,10 +5484,11 @@ impl Render for Shell {
             .borrow_mut()
             .retain(|id, _| on_screen.contains(id));
         let seen = match self.side_view() {
-            "settings" => vec![],
-            _ => on_screen.clone(),
+            "grid" => on_screen.clone(),
+            _ => vec![],
         };
         self.watched(&self.id, seen);
+        self.see_done(cx);
         self.settle_panes(&shown, window, cx);
         self.sync_preview_visibility(&on_screen, cx);
         self.sync_docs(&on_screen, cx);
