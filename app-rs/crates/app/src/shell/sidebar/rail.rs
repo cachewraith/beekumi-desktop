@@ -1,6 +1,6 @@
 //! The icon rail (#291): the window's places down its left edge, always there. Projects (it
 //! also shows and hides the list beside it), Scheduled, Running, Usage and Settings; at the
-//! bottom the account. 44px, 30px buttons, 16px icons that go from faint to the text colour.
+//! bottom the account. 44px, 30px buttons, 14px icons that go from faint to the text colour.
 
 use super::*;
 use crate::tokens::{radius, FILL, FILL2, PRESS, R2, RAIL};
@@ -103,7 +103,7 @@ impl Shell {
                 .cursor_pointer()
                 .active(move |s| s.bg(p.tx.opacity(PRESS)))
                 .tooltip(move |window, cx| crate::tooltip::tip(tip.clone()).build(window, cx))
-                .child(glyph(g, 16., ink, p.side));
+                .child(glyph(g, 14., ink, p.side));
             crate::motion::hover_fill(
                 el,
                 id,

@@ -331,5 +331,16 @@
   "This computer takes only file reads and edits from the web: answer it there.": "Web access: error or notice",
   "Always allow isn't offered for this request.": "Web access: error or notice",
   "wk": "Sidebar",
-  "Menu": "Sidebar"
+  "Menu": "Sidebar",
+  "Your icon": "Icon picker: what one added icon is called",
+  "Your icons": "Icon picker: heading over the added icons",
+  "That file can't be read.": "Icon picker: error",
+  "That file is too big for an icon: at most {most} MB, and {svg} MB for an SVG.": "Icon picker: error",
+  "That picture is too big for an icon: at most {side} × {side} pixels.": "Icon picker: error",
+  "That can't be shown as an icon. Use SVG, PNG, JPG, WebP or ICO.": "Icon picker: error",
+  "A copy of that file couldn't be saved.": "Icon picker: error",
+  "Add from computer…": "Icon picker: button that opens the file dialog; keep it short",
+  "Remove from your icons": "Icon picker: tooltip of the cross on an added icon",
+  "Choose an icon": "Icon picker: the file dialog's button or title",
+  "That SVG is too complex to use as an icon. Save it as a PNG and add that.": "Icon picker: error"
 }

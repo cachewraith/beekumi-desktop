@@ -36,6 +36,11 @@ fn path_of(body: &str) -> SharedString {
     path.into()
 }
 
+/// The asset path of the icon called `name`, for painting it by hand.
+pub(crate) fn asset(name: &str) -> SharedString {
+    path_of(crate::icons_svg::icon_body(name).unwrap_or_default())
+}
+
 /// A stroke icon from its SVG body, at `size`, in `color`.
 pub fn stroke(body: &str, size: impl Into<Length> + Clone, color: Hsla) -> Svg {
     svg()

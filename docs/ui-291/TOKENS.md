@@ -11,7 +11,7 @@ so every built-in theme can be tried in it.
 | `s1`–`s7` | 2, 4, 8, 12, 16, 24, 32 px | gaps and padding; nothing in between |
 | `row`, `row2` | 28, 44 px × density | one-line and two-line rows |
 | `ctl`, `ctl-l` | 28, 32 px × density | buttons and fields |
-| `bar`, `stat`, `rail` | 40, 24, 44 px | tab bar, status line, icon rail (30px buttons) |
+| `bar`, `stat`, `rail` | 40, 24, 44 px | tab bar, status line, icon rail (30px buttons, 14px icons) |
 | icons | 16, 14, 12 px | what stands before a name and buttons; small buttons; chevrons and details |
 | `t-meta`, `t-ui`, `t-body`, `t-title`, `t-page` | 12, 13, 14, 16, 20 px | five text sizes; three weights |
 | `t-code` | 13 px, or the Code text size | code, diffs, paths |
