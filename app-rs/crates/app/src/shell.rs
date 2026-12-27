@@ -3747,7 +3747,7 @@ impl Shell {
             )
         };
         // A start of this pane that was called off a moment ago may still have to end what it made.
-        let before = (self.gates.insert(pane_id.clone(), gate.clone())).filter(|g| g.working());
+        gate.after(self.gates.insert(pane_id.clone(), gate.clone()));
         let answers: PaneWriter = {
             let gate = gate.clone();
             Arc::new(move |data: &str| gate.answer(data))
@@ -3774,9 +3774,6 @@ impl Shell {
                     let Some(working) = gate.begin() else {
                         return;
                     };
-                    if let Some(before) = before {
-                        before.wait();
-                    }
                     let mut steps = Steps::new(&spec.pane_id);
                     let mut did = |step| {
                         if let Some(s) = &mut steps {
@@ -3791,14 +3788,16 @@ impl Shell {
                         if !gate.started((cols, rows)) {
                             return host.kill(&spec.pane_id);
                         }
-                        // It has run for a while: it reads keys.
-                        gate.open(core.bracketed());
                         core.reattached();
                         if let Some(exit) = attached.exit {
                             core.end(t!(
                                 "Exited with code {exit_code} while Beekumi was closed.",
                                 exit_code = exit.exit_code
                             ));
+                        }
+                        // It has run for a while: it reads keys.
+                        while !gate.open(core.bracketed(), Instant::now()) {
+                            timer.timer(LOOK).await;
                         }
                         return;
                     }

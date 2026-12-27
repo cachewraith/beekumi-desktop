@@ -11,6 +11,7 @@
 //! starts nothing; and a pane that has nothing to show for longer than [`PATIENCE`] says what it
 //! waits for ([`Starting`]).
 
+use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -123,8 +124,12 @@ struct State {
     stage: Stage,
     /// A start is under way on some thread, also one that was called off.
     working: bool,
-    held: Vec<Held>,
+    /// The start of the same pane before this one, which may still be under way.
+    before: Option<Arc<Gate>>,
+    held: VecDeque<Held>,
     held_len: usize,
+    /// What waited goes on from here: an Esc was just sent.
+    rest: Option<Instant>,
     size: Option<(u16, u16)>,
 }
 
@@ -135,6 +140,8 @@ enum Stage {
     Waiting,
     /// The process is there; its program doesn't read keys yet.
     Running,
+    /// It does, and what waited is on its way.
+    Flushing,
     Open,
     /// The pane is gone, or could not start: nothing goes through any more.
     Off,
@@ -149,7 +156,7 @@ impl State {
     fn hold(&mut self, input: Held, len: usize) {
         if self.held_len + len <= HELD_MAX {
             self.held_len += len;
-            self.held.push(input);
+            self.held.push_back(input);
         }
     }
 
@@ -189,8 +196,8 @@ impl Gate {
                 s.forget();
                 (self.write)(data);
             }
-            Stage::Waiting | Stage::Running => s.hold(Held::Typed(data.into()), data.len()),
             Stage::Off => {}
+            _ => s.hold(Held::Typed(data.into()), data.len()),
         }
     }
 
@@ -200,8 +207,8 @@ impl Gate {
         let mut s = self.state.lock().unwrap();
         match s.stage {
             Stage::Open => (self.write)(&pasted(text, bracketed)),
-            Stage::Waiting | Stage::Running => s.hold(Held::Pasted(text.into()), text.len()),
             Stage::Off => {}
+            _ => s.hold(Held::Pasted(text.into()), text.len()),
         }
     }
 
@@ -217,28 +224,47 @@ impl Gate {
         let mut s = self.state.lock().unwrap();
         match s.stage {
             Stage::Waiting => s.size = Some((cols, rows)),
-            Stage::Running | Stage::Open => (self.resize)(cols, rows),
             Stage::Off => {}
+            _ => (self.resize)(cols, rows),
         }
     }
 
-    /// A start begins on this thread; None when the pane is gone already.
+    /// `before` had the pane until now.
+    pub fn after(&self, before: Option<Arc<Gate>>) {
+        self.state.lock().unwrap().before = before.filter(|b| b.working());
+    }
+
+    /// A start begins on this thread, once those before it are over; None when the pane is gone.
     pub fn begin(self: &Arc<Self>) -> Option<Working> {
-        let mut s = self.state.lock().unwrap();
-        if s.stage == Stage::Off {
-            return None;
+        let before = {
+            let mut s = self.state.lock().unwrap();
+            if s.stage == Stage::Off {
+                return None;
+            }
+            s.working = true;
+            s.before.clone()
+        };
+        let working = Working(self.clone());
+        if let Some(before) = before {
+            before.wait();
+            self.state.lock().unwrap().before = None;
         }
-        s.working = true;
-        Some(Working(self.clone()))
+        (!self.is_off()).then_some(working)
     }
 
+    /// A start is under way: this one, or one before it that this one never got to wait for.
     pub fn working(&self) -> bool {
-        self.state.lock().unwrap().working
+        let s = self.state.lock().unwrap();
+        s.working || s.before.as_ref().is_some_and(|b| b.working())
     }
 
-    /// Until the start under way is over: the next one of the same pane must not come between
-    /// its `create` and the `kill` that follows a cancel.
-    pub fn wait(&self) {
+    /// Until every start under way is over: the next one of the same pane must not come between
+    /// a `create` and the `kill` that follows a cancel.
+    fn wait(&self) {
+        let before = self.state.lock().unwrap().before.clone();
+        if let Some(before) = before {
+            before.wait();
+        }
         let s = self.state.lock().unwrap();
         drop(self.idle.wait_while(s, |s| s.working).unwrap());
     }
@@ -278,22 +304,32 @@ impl Gate {
         s.stage != Stage::Off
     }
 
-    /// The program reads keys: what waited goes to it, ahead of anything typed from now on.
-    pub fn open(&self, bracketed: bool) {
+    /// The program reads keys: what waited goes to it key by key, ahead of anything typed from
+    /// now on. False while it rests after an Esc; ask again every [`LOOK`].
+    pub fn open(&self, bracketed: bool, now: Instant) -> bool {
         let mut s = self.state.lock().unwrap();
-        if s.stage != Stage::Running {
-            return;
+        if !matches!(s.stage, Stage::Running | Stage::Flushing) {
+            return true;
         }
+        s.stage = Stage::Flushing;
+        if s.rest.is_some_and(|t| now < t) {
+            return false;
+        }
+        while let Some(held) = s.held.pop_front() {
+            match held {
+                Held::Typed(data) => {
+                    (self.write)(&data);
+                    if data == "\x1b" {
+                        s.rest = Some(now + ESC_GAP);
+                        return false;
+                    }
+                }
+                Held::Pasted(text) => (self.write)(&pasted(&text, bracketed)),
+            }
+        }
+        s.held_len = 0;
         s.stage = Stage::Open;
-        let all: String = (s.held.drain(..))
-            .map(|h| match h {
-                Held::Typed(data) => data,
-                Held::Pasted(text) => pasted(&text, bracketed),
-            })
-            .collect();
-        if !all.is_empty() {
-            (self.write)(&all);
-        }
+        true
     }
 
     /// The pane is gone, or could not start: nothing more goes through, held or new.
@@ -313,11 +349,11 @@ impl Gate {
         if self.is_off() || core.ended().is_some() {
             return true;
         }
-        let reads = core.seen().reads_keys(created, Instant::now(), agent);
-        if reads {
-            self.open(core.bracketed());
-        }
-        reads
+        let now = Instant::now();
+        // Once it goes, the program's echo doesn't stop it.
+        let flushing = self.state.lock().unwrap().stage == Stage::Flushing;
+        (flushing || core.seen().reads_keys(created, now, agent))
+            && self.open(core.bracketed(), now)
     }
 }
 
@@ -329,6 +365,9 @@ fn pasted(text: &str, bracketed: bool) -> String {
 pub const LOOK: Duration = Duration::from_millis(15);
 /// Bracketed paste comes with raw mode, but either may be first (codex asks for it just before).
 const SETTLE: Duration = Duration::from_millis(30);
+/// A program takes an Esc for the key only if nothing follows it at once: Esc and Enter together
+/// are Alt+Enter.
+const ESC_GAP: Duration = Duration::from_millis(100);
 
 /// What a program let see of itself so far. Its terminal's modes (raw or not) can't be seen from
 /// here, so what goes with them is taken for it.
@@ -339,12 +378,53 @@ pub struct Seen {
     pub bracketed: Option<Instant>,
     /// When it last wrote anything.
     pub wrote: Option<Instant>,
+    /// It set up a screen or its keys, not only printed lines.
+    pub screen: bool,
+    csi: Csi,
+}
+
+/// Where in a control sequence (`ESC [ … final`) the output is; reads may split one.
+#[derive(Clone, Copy, Default)]
+enum Csi {
+    #[default]
+    Text,
+    Esc,
+    /// With the mark of a private one (`?`, `>`, `=`, `<`), if it has one.
+    Params(Option<u8>),
 }
 
 impl Seen {
+    /// Takes what the program wrote.
+    pub fn read(&mut self, data: &str, now: Instant) {
+        self.wrote = Some(now);
+        if self.screen {
+            return;
+        }
+        for &b in data.as_bytes() {
+            self.csi = match (self.csi, b) {
+                (_, 0x1b) => Csi::Esc,
+                (Csi::Esc, b'[') => Csi::Params(None),
+                (Csi::Params(None), b'<'..=b'?') => Csi::Params(Some(b)),
+                (Csi::Params(mark), 0x20..=0x3f) => Csi::Params(mark),
+                (Csi::Params(mark), end) => {
+                    // A private mode (alternate screen, hidden cursor, mouse), a keyboard
+                    // protocol, or the cursor put somewhere; colours are only a line's.
+                    self.screen |= match mark {
+                        Some(b'?') => matches!(end, b'h' | b'l' | b'u'),
+                        Some(_) => matches!(end, b'm' | b'u'),
+                        None => matches!(end, b'H' | b'f'),
+                    };
+                    Csi::Text
+                }
+                _ => Csi::Text,
+            };
+        }
+    }
+
     /// Whether it can be typed in: it asked for bracketed paste; or it wrote something and then
     /// nothing for a while; or that takes too long (a program that says nothing, or never stops).
-    /// An agent CLI may print a line long before its screen, a shell's prompt is all it prints.
+    /// An agent CLI may print a line long before its screen, so its quiet counts only once it has
+    /// set one up; a shell's prompt is all it prints.
     pub fn reads_keys(&self, created: Instant, now: Instant, agent: bool) -> bool {
         let (quiet, limit) = match agent {
             true => (Duration::from_millis(1000), Duration::from_secs(10)),
@@ -352,7 +432,7 @@ impl Seen {
         };
         let past = |t: Instant, d| now.saturating_duration_since(t) >= d;
         self.bracketed.is_some_and(|t| past(t, SETTLE))
-            || self.wrote.is_some_and(|t| past(t, quiet))
+            || ((self.screen || !agent) && self.wrote.is_some_and(|t| past(t, quiet)))
             || past(created, limit)
     }
 }
@@ -526,25 +606,45 @@ mod tests {
         g.answer("\x1b[?6c");
         g.resize(100, 30);
         assert_eq!(sent(&log), ["\x1b[?6c", "100x30"]);
-        g.open(false);
+        assert!(g.open(false, Instant::now()));
         g.write("!");
-        assert_eq!(sent(&log)[2..], ["hello\r", "!"]);
+        assert_eq!(sent(&log)[2..], ["he", "llo\r", "!"]);
     }
 
     #[test]
     fn a_held_paste_is_sent_the_way_the_program_asks_for_by_then() {
-        for (bracketed, want) in [
-            (true, "a\x1b[200~one\ntwo\x1b[201~\r"),
-            (false, "aone\rtwo\r"),
-        ] {
+        for (bracketed, want) in [(true, "\x1b[200~one\ntwo\x1b[201~"), (false, "one\rtwo")] {
             let (g, log) = gate();
             g.write("a");
             g.paste("one\ntwo", false);
             g.write("\r");
             g.started((80, 24));
-            g.open(bracketed);
-            assert_eq!(sent(&log), [want]);
+            g.open(bracketed, Instant::now());
+            assert_eq!(sent(&log), ["a", want, "\r"]);
         }
+    }
+
+    /// Esc and Enter in one go would be claude's Shift+Enter, Esc and h Alt+H.
+    #[test]
+    fn a_held_esc_stays_a_key_of_its_own_and_later_keys_stay_behind_it() {
+        let (g, log) = gate();
+        for key in ["a", "\x1b", "\r", "\x1b"] {
+            g.write(key);
+        }
+        g.started((80, 24));
+        let t = Instant::now();
+        assert!(!g.open(false, t));
+        assert_eq!(sent(&log), ["a", "\x1b"]);
+        // Typed meanwhile, also Ctrl+C: the program reads keys now, in order.
+        g.write("h");
+        g.write("\x03");
+        assert!(!g.open(false, t + ESC_GAP / 2));
+        assert_eq!(sent(&log).len(), 2);
+        assert!(!g.open(false, t + ESC_GAP));
+        assert_eq!(sent(&log)[2..], ["\r", "\x1b"]);
+        assert!(g.open(false, t + ESC_GAP * 2));
+        g.write("i");
+        assert_eq!(sent(&log)[4..], ["h", "\x03", "i"]);
     }
 
     #[test]
@@ -553,7 +653,7 @@ mod tests {
         g.write("hello");
         g.started((80, 24));
         g.write("\x03");
-        g.open(false);
+        g.open(false, Instant::now());
         assert_eq!(sent(&log), ["\x03"]);
     }
 
@@ -576,7 +676,7 @@ mod tests {
         g.write("a");
         g.write(&"b".repeat(HELD_MAX));
         g.started((80, 24));
-        g.open(false);
+        g.open(false, Instant::now());
         assert_eq!(sent(&log), ["a"]);
         let (g, log) = gate();
         g.write("rm -rf x\r");
@@ -587,7 +687,7 @@ mod tests {
         );
         assert_eq!(failed, Err("no claude".into()));
         g.started((80, 24));
-        g.open(false);
+        g.open(false, Instant::now());
         g.write("y");
         assert!(sent(&log).is_empty());
     }
@@ -614,7 +714,7 @@ mod tests {
         };
         assert_eq!(g.start((80, 24), create, || killed.set(true)), Ok(false));
         assert!(killed.get());
-        g.open(false);
+        g.open(false, Instant::now());
         g.write("more");
         g.paste("more", true);
         g.answer("\x1b[?6c");
@@ -627,15 +727,21 @@ mod tests {
         let (old, _) = gate();
         let order = Log::default();
         let working = old.begin().unwrap();
+        old.cancel();
+        // Restarted twice at once: the second start never began, the third waits all the same.
+        let (second, _) = gate();
+        second.after(Some(old.clone()));
+        second.cancel();
+        assert!(second.working() && second.begin().is_none());
+        let (third, _) = gate();
+        third.after(Some(second.clone()));
         let next = {
-            let (old, order) = (old.clone(), order.clone());
+            let order = order.clone();
             std::thread::spawn(move || {
-                old.wait();
+                let _working = third.begin().unwrap();
                 order.lock().unwrap().push("new create".into());
             })
         };
-        old.cancel();
-        assert!(old.working());
         std::thread::sleep(Duration::from_millis(30));
         let put = |s: &str| order.lock().unwrap().push(s.into());
         let made = old.start((80, 24), || Ok(()), || ());
@@ -644,7 +750,7 @@ mod tests {
         drop(working);
         next.join().unwrap();
         assert_eq!(sent(&order), ["old kill", "new create"]);
-        old.wait();
+        assert!(!second.working());
     }
 
     #[test]
@@ -655,24 +761,54 @@ mod tests {
         assert!(!nothing.reads_keys(t, ms(9_999), true));
         assert!(nothing.reads_keys(t, ms(10_000), true));
         assert!(nothing.reads_keys(t, ms(2_000), false));
-        // "Loading…" is not a screen yet.
-        let printed = Seen {
-            wrote: Some(ms(100)),
-            ..nothing
-        };
-        assert!(!printed.reads_keys(t, ms(1_000), true));
-        assert!(printed.reads_keys(t, ms(1_100), true));
+        // "Loading…" is no screen, however long nothing follows; at a shell it is all there is.
+        let mut printed = Seen::default();
+        printed.read("\x1b[1mLoading…\x1b[0m\r\x1b[K", ms(100));
+        assert!(!printed.reads_keys(t, ms(9_000), true));
         assert!(!printed.reads_keys(t, ms(250), false));
         assert!(printed.reads_keys(t, ms(300), false));
+        printed.read("\x1b[?2", ms(2_000));
+        printed.read("5l", ms(2_100));
+        assert!(!printed.reads_keys(t, ms(3_000), true));
+        assert!(printed.reads_keys(t, ms(3_100), true));
         let up = Seen {
             bracketed: Some(ms(400)),
             wrote: Some(ms(410)),
+            ..nothing
         };
         assert!(!up.reads_keys(t, ms(420), true));
         assert!(up.reads_keys(t, ms(430), true));
     }
 
-    /// The stand-in CLI on a real pty: it prints a line, and sets raw mode only 0.4 s later.
+    #[test]
+    fn a_screen_is_told_from_printed_lines() {
+        let screen = |data: &str| {
+            let mut s = Seen::default();
+            s.read(data, Instant::now());
+            s.screen
+        };
+        for set_up in [
+            "\x1b[?1049h",
+            "\x1b[?25l",
+            "\x1b[>1u",
+            "\x1b[>4;2m",
+            "\x1b[2;1H",
+            "\x1b[H",
+        ] {
+            assert!(screen(set_up), "{set_up:?}");
+        }
+        for line in [
+            "[?25l H",
+            "\x1b[31mred\x1b[0m H",
+            "\r\x1b[2K50%",
+            "\x1b]0;[H\x07",
+            "\x1b[c",
+        ] {
+            assert!(!screen(line), "{line:?}");
+        }
+    }
+
+    /// The stand-in CLI on a real pty: it prints a line, and sets raw mode only 1.5 s later.
     #[cfg(unix)]
     #[test]
     fn keys_typed_before_raw_mode_reach_a_cli_as_they_were_typed() {
@@ -711,7 +847,7 @@ mod tests {
         gate.write("hello\r");
         let mut child = std::process::Command::new("python3")
             .arg(fake)
-            .env("FAKE_RAW_LATE", "0.4")
+            .env("FAKE_RAW_LATE", "1.5")
             .env("FAKE_GOT", &got)
             .stdin(slave.try_clone().unwrap())
             .stdout(slave.try_clone().unwrap())

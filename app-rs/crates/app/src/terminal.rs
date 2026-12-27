@@ -430,7 +430,7 @@ impl TermCore {
         {
             let now = Instant::now();
             let mut seen = self.seen.lock().unwrap();
-            seen.wrote = Some(now);
+            seen.read(data, now);
             if seen.bracketed.is_none() && self.bracketed() {
                 seen.bracketed = Some(now);
             }
