@@ -84,16 +84,19 @@ fn status(closed: bool) -> Status {
     }
 }
 
-fn row(i: IssueRow, closed: bool) -> Row {
+fn row(i: IssueRow, closed: bool, repo: &str) -> Row {
     Row {
         source: TaskSource::Github,
         key: format!("#{}", i.number),
         title: i.title,
         status: status(closed),
         who: i.author,
+        own: i.own,
         labels: i.labels,
+        comments: i.comments,
         updated: when(&i.updated_at),
         url: i.url,
+        asked: Some(repo.to_string()),
     }
 }
 
@@ -110,7 +113,9 @@ impl<R: GitRunner + Send> Tracker for Github<R> {
         if let Some(why) = note(found.gh) {
             return Err(Fail::Said(why.into()));
         }
-        let rows = found.issues.into_iter().map(|i| row(i, closed)).collect();
+        let rows = (found.issues.into_iter())
+            .map(|i| row(i, closed, &found.repo))
+            .collect();
         Ok(matching(rows, &q.text))
     }
 
@@ -135,7 +140,10 @@ impl<R: GitRunner + Send> Tracker for Github<R> {
                 title: i.title,
                 status: status(i.closed),
                 who: i.author,
+                own: false,
+                asked: None,
                 labels: i.labels,
+                comments: None,
                 updated: None,
                 url: i.url,
             },
@@ -180,8 +188,9 @@ mod tests {
                 ("remote", None) => "origin\n",
                 ("remote", _) => "https://github.com/acme/app\n",
                 ("rev-parse", _) => "main\n",
-                ("issue", Some("list")) => {
-                    r#"[{"number":7,"title":"Crash","labels":[{"name":"bug"}],"author":{"login":"dee"},"updatedAt":"2026-01-02T03:04:05Z","url":"https://github.com/acme/app/issues/7"},{"number":8,"title":"Docs"}]"#
+                ("api", _) if args[2] == "user" => "ann\n",
+                ("api", _) => {
+                    r#"[{"number":7,"title":"Crash","comments":2,"own":true,"labels":[{"name":"bug"}],"author":{"login":"dee"},"updatedAt":"2026-01-02T03:04:05Z","url":"https://github.com/acme/app/issues/7"},{"number":8,"title":"Docs"}]"#
                 }
                 ("issue", Some("view")) => {
                     r#"{"number":7,"title":"Crash","body":"B","state":"OPEN","author":{"login":"dee"},"url":"https://github.com/acme/app/issues/7"}"#
@@ -209,13 +218,9 @@ mod tests {
             ("#7", Stage::Todo)
         );
         assert_eq!(rows[0].updated, Some(1_767_323_045_000));
-        assert!(gh
-            .0
-            .lock()
-            .unwrap()
-            .last()
-            .unwrap()
-            .ends_with("--assignee=@me"));
+        assert!(gh.0.lock().unwrap().last().unwrap().ends_with("who=ann"));
+        assert_eq!((rows[0].comments, rows[0].own), (Some(2), true));
+        assert_eq!(rows[0].asked.as_deref(), Some("acme/app"));
         assert!(g.list(&q(Filter::Doing, false)).unwrap().is_empty());
         let t = g.task("#7").unwrap();
         assert_eq!((t.body.as_str(), t.row.key.as_str()), ("B", "#7"));

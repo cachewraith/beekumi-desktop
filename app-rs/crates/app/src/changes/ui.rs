@@ -268,6 +268,19 @@ pub fn btn(
     crate::page::inked(id, label, None, kind, true, enabled, p.inks())
 }
 
+/// `.btn`: 32 px, for the bar under a page.
+pub fn bar_btn(
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    icon: Option<&str>,
+    kind: crate::page::Btn,
+    enabled: bool,
+    p: &Pal,
+) -> Stateful<Div> {
+    let id = ElementId::Name(id.into());
+    crate::page::inked(id, label, icon, kind, false, enabled, p.inks())
+}
+
 /// `.icon-btn.sm`: 24 px, a React icon, a label for screen readers and a tooltip.
 pub fn icon_btn(
     id: impl Into<SharedString>,

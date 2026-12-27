@@ -8,7 +8,7 @@ use gpui_kit::*;
 
 /// One-line and two-line rows, times density.
 pub const ROW: f32 = 28.;
-pub const ROW2: f32 = 44.;
+pub const ROW2: f32 = 52.;
 /// A button or field, and the larger one of dialogs and pages.
 pub const CTL: f32 = 28.;
 pub const CTL_L: f32 = 32.;

@@ -547,7 +547,7 @@ pub(super) fn section(title: &'static str, n: usize, p: &Pal) -> Div {
 }
 
 /// A comment's full date and time, as Settings → Clock has it (its `title`).
-fn full_time(at: i64) -> String {
+pub(super) fn full_time(at: i64) -> String {
     use chrono::TimeZone as _;
     let h12 = crate::chat_view::prefs::clock() == "12h";
     chrono::Local
