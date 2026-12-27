@@ -533,7 +533,9 @@ fn nothing_is_written() {
     let h = Here::new();
     fn files(dir: &Path, out: &mut Vec<(std::path::PathBuf, std::time::SystemTime, u64)>) {
         for e in fs::read_dir(dir).unwrap().flatten() {
-            let m = e.metadata().unwrap();
+            // Asked of the file itself: on Windows its folder's list may still say what it was
+            // before the last write, until someone opens it.
+            let m = fs::metadata(e.path()).unwrap();
             if m.is_dir() {
                 files(&e.path(), out);
             }
@@ -553,7 +555,8 @@ fn nothing_is_written() {
     for id in ["p-back", "p-old", "p-cc", "p-cx"] {
         h.ok("read", json!({ "chat": id, "steps": true }));
     }
-    assert!(before == all() && config == h.config.to_json());
+    assert_eq!(before, all());
+    assert_eq!(config, h.config.to_json());
 }
 
 #[test]
