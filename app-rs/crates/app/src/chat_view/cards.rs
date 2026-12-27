@@ -457,7 +457,7 @@ pub(super) fn tool_card<V: CardHost>(
         return div()
             .min_h(cpx(STEP_H * dens))
             .flex()
-            .items_baseline()
+            .items_center()
             .text_size(cpx(13.))
             .line_height(cpx(20.))
             .text_color(theme.muted_foreground)

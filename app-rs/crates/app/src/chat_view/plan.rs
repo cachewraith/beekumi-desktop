@@ -19,6 +19,14 @@ use crate::a11y::A11y as _;
 pub const PLAN_LINES: usize = 12;
 const PLAN_FOLD_AT: usize = PLAN_LINES + 4;
 
+/// The card's room above and below, inside its timeline row (a margin would leave it, and
+/// break the line), and its head's height (CSS px).
+const CARD_TOP: f32 = 4.;
+const CARD_BOTTOM: f32 = 12.;
+const HEAD_H: f32 = 30.;
+/// The head's middle below the row's top: the room, the card's border, half the head.
+pub(super) const HEAD_MID: f32 = CARD_TOP + 1. + HEAD_H / 2.;
+
 pub fn is_plan_tool(name: &str) -> bool {
     super::steps::is_plan_tool(name)
 }
@@ -196,7 +204,7 @@ impl ChatView {
                 ))
         };
         let head = div()
-            .h(cpx(30.))
+            .h(cpx(HEAD_H))
             .pl(cpx(12.))
             .pr(cpx(6.))
             .flex()
@@ -295,12 +303,10 @@ impl ChatView {
                             )),
                     )
             });
-        div()
+        let card = div()
             .id(SharedString::from(format!("cplan-{}", t.id)))
             .role(Role::Group)
             .aria_label(t!("Proposed plan"))
-            .mt_1()
-            .mb_3()
             .rounded(crate::tokens::r3())
             .border_1()
             .border_color(theme.border)
@@ -335,7 +341,11 @@ impl ChatView {
                             this.list.remeasure_items(ix..ix + 1);
                         })),
                 )
-            })
+            });
+        div()
+            .pt(cpx(CARD_TOP))
+            .pb(cpx(CARD_BOTTOM))
+            .child(card)
             .into_any_element()
     }
 }

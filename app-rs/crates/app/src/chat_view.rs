@@ -1836,15 +1836,8 @@ impl ChatView {
         o.tool_calls = steps::ToolCalls::parse(&p.tool_calls);
         o.held = self.held.as_ref();
         self.plan = steps::plan_steps(&self.thread.items, &o);
-        // Working at the run's end is its last node: the run's last row doesn't end the line.
         if self.working_shown() {
-            if let Some(last) = self.plan.rows.iter().rposition(|r| !r.skip && !r.folded) {
-                let r = &mut self.plan.rows[last];
-                if r.run.is_some() {
-                    r.end = false;
-                    r.joined = true;
-                }
-            }
+            self.plan.run_to_working();
         }
         let now: Vec<bool> = self.plan.rows.iter().map(|r| r.folded).collect();
         let n = now.len().min(self.folded_prev.len());
@@ -1866,7 +1859,7 @@ impl ChatView {
     /// One list entry: an item's row, or the tail. Rows sit in the reading column
     /// (`--chat-col`, 760px) centred in the pane, 12px apart; items that draw nothing take
     /// no room.
-    fn list_entry(&mut self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
+    fn list_entry(&mut self, ix: usize, scale: f32, cx: &mut Context<Self>) -> AnyElement {
         let plan = self.plan.rows.get(ix).cloned().unwrap_or_default();
         let head = self.plan.heads.get(&ix).cloned();
         let row = if ix < self.thread.items.len() {
@@ -1879,6 +1872,15 @@ impl ChatView {
             let row = (drawn && !plan.skip)
                 .then(|| self.transcript_row(ix, cx))
                 .flatten()
+                .map(|r| {
+                    let item = &self.thread.items[ix];
+                    // A proposed plan is a card: its dot is level with the card's head.
+                    let head = match item {
+                        ChatItem::Tool(t) => plan::plan_of(t).map(|_| plan::HEAD_MID),
+                        _ => None,
+                    };
+                    timeline::on_timeline(&self.pane_id, item, &plan, head, scale, r, cx)
+                })
                 .map(|r| self.quote_flash(ix, r, cx));
             // A run's rows come in as it opens (`useFold`, `.cstep-in`).
             let row = match plan.run {
@@ -1888,7 +1890,7 @@ impl ChatView {
                 }
                 None => row,
             };
-            let head = head.map(|h| self.run_line(ix, &h, cx));
+            let head = head.map(|h| self.run_line(ix, &h, scale, cx));
             match (head, row) {
                 (None, None) => None,
                 (h, r) => Some(
@@ -1901,7 +1903,7 @@ impl ChatView {
                 ),
             }
         } else {
-            let working = self.working_line(cx);
+            let working = self.working_line(scale, cx);
             let tasks = self.background_tasks(cx);
             (working.is_some() || tasks.is_some()).then(|| {
                 div()
@@ -1916,8 +1918,9 @@ impl ChatView {
         let Some(row) = row else {
             return div().into_any_element();
         };
-        // A run's rows touch, so its timeline is one line; everything else is 12px apart.
-        let tight = plan.joined;
+        // A run's rows touch, so its timeline is one line; everything else is 12px apart. A
+        // folded row has nothing to set apart.
+        let tight = plan.joined || (plan.folded && !self.plan.heads.contains_key(&ix));
         // An answer ends with the line its buttons show on, which is its gap.
         let answer = matches!(self.thread.items.get(ix), Some(ChatItem::Assistant { .. }));
         let gap = if answer { 0. } else { ROW_GAP };
@@ -1996,8 +1999,9 @@ impl Render for ChatView {
         let viewer = self.image_viewer(window, cx);
         let empty = self.thread.items.is_empty();
         let view = cx.entity();
-        let thread = list(self.list.clone(), move |ix, _, cx| {
-            view.update(cx, |this, cx| this.list_entry(ix, cx))
+        let thread = list(self.list.clone(), move |ix, window, cx| {
+            let scale = window.scale_factor();
+            view.update(cx, |this, cx| this.list_entry(ix, scale, cx))
         })
         .size_full();
         let jump = self.jump_button(cx);
