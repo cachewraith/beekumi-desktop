@@ -1164,7 +1164,7 @@ impl ChatView {
                     .aria_label(t!("Thought process"))
                     .aria_expanded(open)
                     // One of the steps' own rows.
-                    .h(cpx(super::cards::STEP_H))
+                    .h(cpx(super::cards::STEP_H * crate::theme::density(cx)))
                     .mx(cpx(-super::cards::STEP_PAD))
                     .px(cpx(super::cards::STEP_PAD))
                     .rounded(crate::tokens::radius(crate::tokens::R2))
