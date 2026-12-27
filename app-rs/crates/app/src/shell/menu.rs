@@ -134,6 +134,11 @@ impl Shell {
         open
     }
 
+    /// With the next frame the keyboard goes to the focused pane, unless something has it.
+    pub(super) fn keyboard_to_pane(&mut self) {
+        self.menu_nav.give_back = true;
+    }
+
     /// Per frame, after the menus are drawn: a closed menu hands the keyboard back.
     pub(super) fn menu_focus_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !std::mem::take(&mut self.menu_nav.give_back) || self.modal.is_some() {

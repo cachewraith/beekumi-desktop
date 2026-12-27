@@ -12,7 +12,7 @@ pub mod start;
 
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, LazyLock, Mutex, RwLock};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 
 use alacritty_terminal::event::{Event as TermEvent, EventListener, WindowSize};
@@ -337,8 +337,8 @@ pub struct TermCore {
     title: Arc<Mutex<Option<String>>>,
     /// Why the pane stopped: its exit, or an error starting it.
     ended: Mutex<Option<String>>,
-    /// Something was entered (Enter, Ctrl+D): an end after it is the user's own.
-    entered: AtomicBool,
+    /// Whether something was entered in it (`Gate::entered`): an end after that is the user's own.
+    entered: OnceLock<Arc<AtomicBool>>,
     /// It ended because the user left it (`exit`, Ctrl+D): nothing is left to say (#301).
     left: AtomicBool,
     bytes: AtomicU64,
@@ -391,7 +391,7 @@ impl TermCore {
             cell: Mutex::new((8, 17)),
             title,
             ended: Mutex::new(None),
-            entered: AtomicBool::new(false),
+            entered: OnceLock::new(),
             left: AtomicBool::new(false),
             bytes: AtomicU64::new(0),
             probe: Mutex::default(),
@@ -508,7 +508,8 @@ impl TermCore {
     /// shell's `exit` gives that of the last command. One that stops before anything was
     /// entered didn't get going, and what it says must stay readable (#301).
     pub fn exited(&self, message: String) {
-        let left = self.entered.load(Ordering::Relaxed);
+        let entered = self.entered.get();
+        let left = entered.is_some_and(|e| e.load(Ordering::Relaxed));
         self.left.store(left, Ordering::Release);
         self.end(message);
     }
@@ -518,14 +519,9 @@ impl TermCore {
         self.left.load(Ordering::Acquire)
     }
 
-    /// `data` was typed: what that says about its prompt.
-    pub(crate) fn typed(&self, data: &str) {
-        let was = self.line_open.load(Ordering::Relaxed);
-        self.line_open
-            .store(line_left_open(was, data), Ordering::Relaxed);
-        if data.contains(['\r', '\x04']) {
-            self.entered.store(true, Ordering::Relaxed);
-        }
+    /// What is typed in it goes through `gate`.
+    pub fn behind(&self, gate: &Gate) {
+        let _ = self.entered.set(gate.entered());
     }
 
     /// Reattached to a shell that ran before: what stands at its prompt isn't known. Its screen
@@ -618,6 +614,7 @@ impl TerminalView {
             .unwrap()
             .take()
             .expect("one view per pane core");
+        core.behind(&gate);
         let pump_core = core.clone();
         // Output is drawn on the next frame: GPUI folds every notify before a frame into
         // that frame, so a stream never draws more often than the display does, and the
@@ -790,7 +787,11 @@ impl TerminalView {
             term.selection = None;
             cx.notify();
         }
-        self.core.typed(data);
+        let open = &self.core.line_open;
+        open.store(
+            line_left_open(open.load(Ordering::Relaxed), data),
+            Ordering::Relaxed,
+        );
         by(&self.gate);
         if *TIMING {
             let mut probe = self.core.probe.lock().unwrap();

@@ -3894,8 +3894,7 @@ impl Shell {
             let now = (view.read(cx).title(), view.read(cx).ended());
             if now != shown {
                 if shown.1.is_none() && view.read(cx).left() {
-                    let id = pane.clone();
-                    this.in_window(&this.id, cx, move |s, w, cx| s.shell_left(&id, w, cx));
+                    this.close_left_shell(pane.clone(), cx);
                 }
                 shown = now;
                 cx.notify();

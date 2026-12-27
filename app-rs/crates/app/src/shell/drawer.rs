@@ -233,27 +233,41 @@ impl Shell {
         cx.notify();
     }
 
+    /// `shell_left`, once what is going on is over. Unlike `in_window` the window stays where it
+    /// is, behind another app or in the tray: a shell also ends long after `make; exit`.
+    pub(super) fn close_left_shell(&self, pty: String, cx: &mut Context<Self>) {
+        let (me, window) = (cx.entity(), self.window_named(&self.id).map(|(_, w)| w));
+        cx.defer(move |cx| match window {
+            Some(window) => {
+                let _ = window.update(cx, |_, window, cx| {
+                    me.update(cx, |s, cx| s.shell_left(&pty, Some(window), cx))
+                });
+            }
+            None => me.update(cx, |s, cx| s.shell_left(&pty, None, cx)),
+        });
+    }
+
     /// The user left a plain shell (`exit`, Ctrl+D): its place closes as if they had closed it, a
     /// chat's drawer or the shell's own tab (#301). The keyboard moves only if it was in there.
     /// An agent's terminal keeps its bar with Restart.
-    pub(super) fn shell_left(&mut self, pty: &str, window: &mut Window, cx: &mut Context<Self>) {
+    fn shell_left(&mut self, pty: &str, window: Option<&mut Window>, cx: &mut Context<Self>) {
         // Restarted or closed meanwhile: not this one.
         let Some(view) = (self.terminals.get(pty)).filter(|v| v.read(cx).left()) else {
             return;
         };
-        let keys = view.focus_handle(cx).contains_focused(window, cx);
+        let window = window.filter(|w| view.focus_handle(cx).contains_focused(w, cx));
         let owner = drawer_owner(pty).to_string();
         if owner != pty {
             self.end_drawer_view(&owner);
             self.set_drawer_open(&owner, false, cx);
-            if keys {
+            if let Some(window) = window {
                 self.focus_pane_view(&owner, window, cx);
             }
         } else if self.pane_by_id(pty).is_some_and(|(_, p)| p.shell) {
             self.closing.take_if(|id| *id == pty);
             self.close_pane(owner, cx);
-            // Its folder may be asked about: that dialog has the keyboard then.
-            if keys && self.modal.is_none() {
+            // Its folder may be asked about: the keyboard goes on once that is answered.
+            if let Some(window) = window.filter(|_| self.modal.is_none()) {
                 self.close_modal(window, cx);
             }
         }

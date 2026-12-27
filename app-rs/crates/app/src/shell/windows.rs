@@ -252,7 +252,7 @@ impl Shell {
         true
     }
 
-    pub(super) fn in_window(
+    fn in_window(
         &self,
         id: &str,
         cx: &mut Context<Self>,
