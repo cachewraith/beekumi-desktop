@@ -147,6 +147,6 @@ Elsewhere:
   that test. Before pushing such changes to main: `gh workflow run gpui.yml --ref <branch>` and wait for green.
 
 ## Current focus
-- On feat/issues-292-298-20261227, not released: #292–#299 (see CHANGELOG 2026-12-27).
+- On main, not released: #292–#299 (see CHANGELOG 2026-12-27).
 - v2.20.0 has #262–#291 and the new name. What nobody has tried yet, and what is left, is in TODO → Now and Next.
 - #287 waits for fluent speakers (km, pt-BR, id); #291 for a real Mac and Windows PC. Last release: v2.20.0.
