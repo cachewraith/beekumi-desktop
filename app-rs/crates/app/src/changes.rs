@@ -430,11 +430,17 @@ impl ChangesPanel {
                 (_, None) => self.followed && self.pane.is_some(),
             };
             self.followed = true;
+            // Another chat of the same folder: its issues are the same ones.
+            let same_folder = matches!((&self.pane, &pane), (Some(a), Some(b))
+                if a.dir == b.dir && a.remote == b.remote);
             if let Some(p) = &pane {
                 self.cwd = p.dir.clone();
             }
             if moved {
                 self.reset(cx);
+                if !same_folder {
+                    self.tasks.reset();
+                }
             }
             self.pane = pane;
             if moved {
@@ -472,7 +478,6 @@ impl ChangesPanel {
         self.src = None;
         self.hist = history::History::new();
         self.review.reset();
-        self.tasks.reset();
         self.foot.reset(cx);
         self.comments.open(&self.cwd, cx);
     }
@@ -768,6 +773,7 @@ impl ChangesPanel {
     /// Refresh: every tab asks again.
     fn bump(&mut self, cx: &mut Context<Self>) {
         self.nonce += 1;
+        self.tasks.forget_error();
         self.refresh(cx);
         self.touch();
         cx.notify();
@@ -1053,7 +1059,7 @@ impl Render for ChangesPanel {
         let body = if let Some(files) = self.files_body(&p, window, cx) {
             files
         } else if repo && self.tab == Tab::Tasks {
-            self.tasks_body(&p, cx)
+            self.tasks_body(&p, window, cx)
         } else if !shows_repo || self.tab == Tab::Changes {
             self.changes_body(&p, cx)
         } else {

@@ -653,7 +653,11 @@ impl Shell {
             let pane = self.changes_pane(cx);
             let prefs = crate::changes::Prefs::from(&self.config().settings.prefs);
             let shell = cx.entity().downgrade();
-            panel.update(cx, |p, cx| p.follow(pane, prefs, shell, cx));
+            let chats = self.issue_chats();
+            panel.update(cx, |p, cx| {
+                p.follow(pane, prefs, shell, cx);
+                p.set_issue_chats(chats, cx);
+            });
             let tabs = self.tool_tabs(&panel, place.width / scale, place.covers, window, cx);
             (tabs, panel.into_any_element())
         };
