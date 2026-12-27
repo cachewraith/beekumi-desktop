@@ -196,7 +196,7 @@ pub(super) fn attach_chip(
                 .justify_center()
                 .rounded_full()
                 .cursor_pointer()
-                .hover(|d| d.bg(raise))
+                .child(crate::motion::glow(None, raise, px(999.)))
                 .child(super::ic::ic("Close", 11., fa)),
         );
     crate::motion::pop_in(chip, SharedString::from(format!("chip-in-{key}")), 250)
@@ -342,8 +342,13 @@ impl ChatView {
 
     /// Select → Reply (`.chat-reply`): one bar, Reply, "Ask in side chat" and Remember behind
     /// hairlines, centered over the selection and 6px above it (#216).
-    pub(super) fn reply_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let at = self.x.reply_at.as_ref()?.0;
+    pub(super) fn reply_button(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let at = self.x.reply_at.as_ref().map(|(at, _)| *at);
+        let (at, pop) = crate::motion::kept("reply-open", at, window)?;
         let theme = cx.theme().clone();
         let (line2, raise) = (theme.input, theme.muted);
         let pane = &self.pane_id;
@@ -440,25 +445,27 @@ impl ChatView {
         // the selection, with the bar in its middle (still snapped inside the window).
         Some(
             deferred(
-                anchored()
-                    .anchor(Anchor::BottomLeft)
-                    .position(at - point(px(REPLY_FRAME_W / 2.), cpx(6.)))
-                    .snap_to_window_with_margin(cpx(4.))
-                    .child(
-                        div()
-                            .w(cpx(REPLY_FRAME_W))
-                            .flex()
-                            .justify_center()
-                            // `chat-reply-in` 0.18s on the spring: a fade and 2px of rise
-                            // (GPUI has no scale for elements).
-                            .child(crate::motion::rise(
-                                bar,
-                                SharedString::from(format!("reply-in-{pane}")),
-                                180,
-                                2.,
-                                crate::motion::spring(),
-                            )),
-                    ),
+                pop.wrap(
+                    anchored()
+                        .anchor(Anchor::BottomLeft)
+                        .position(at - point(px(REPLY_FRAME_W / 2.), cpx(6.)))
+                        .snap_to_window_with_margin(cpx(4.))
+                        .child(
+                            div()
+                                .w(cpx(REPLY_FRAME_W))
+                                .flex()
+                                .justify_center()
+                                // `chat-reply-in` 0.18s on the spring: a fade and 2px of rise
+                                // (GPUI has no scale for elements).
+                                .child(crate::motion::rise(
+                                    bar,
+                                    SharedString::from(format!("reply-in-{pane}")),
+                                    180,
+                                    2.,
+                                    crate::motion::spring(),
+                                )),
+                        ),
+                ),
             )
             .with_priority(2)
             .into_any_element(),
@@ -500,6 +507,7 @@ impl ChatView {
             );
             div()
                 .id(SharedString::from(format!("note-open-{i}")))
+                .child(crate::motion::press(crate::tokens::r2()))
                 .a11y_button(label.clone())
                 .aria_expanded(self.x.note_open == Some(i))
                 .cursor_pointer()
@@ -584,11 +592,12 @@ impl ChatView {
     /// (`chat-fade` 0.16s).
     pub(super) fn image_viewer(
         &self,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let (images, at) = self.x.viewer.as_ref().filter(|(l, i)| *i < l.len())?;
-        let (at, n) = (*at, images.len());
+        let open = self.x.viewer.clone().filter(|(l, i)| *i < l.len());
+        let ((images, at), pop) = crate::motion::kept("viewer-open", open, window)?;
+        let n = images.len();
         let image = images[at].clone();
         let size = window.viewport_size();
         let label = if n > 1 {
@@ -673,15 +682,13 @@ impl ChatView {
                 )
             });
         Some(
-            deferred(
-                anchored()
-                    .position(point(px(0.), px(0.)))
-                    .child(crate::motion::fade_in(
-                        viewer,
-                        SharedString::from(format!("viewer-in-{}", self.pane_id)),
-                        160,
-                    )),
-            )
+            deferred(pop.wrap(anchored().position(point(px(0.), px(0.))).child(
+                crate::motion::fade_in(
+                    viewer,
+                    SharedString::from(format!("viewer-in-{}", self.pane_id)),
+                    160,
+                ),
+            )))
             .with_priority(3)
             .into_any_element(),
         )
@@ -709,18 +716,22 @@ impl ChatView {
 
     /// Saved prompts, Send later and Race behind one button, so the box shows what every
     /// message needs. They stay out while one of their lists is open.
-    pub(super) fn more_buttons(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(super) fn more_buttons(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         let open = self.x.more || self.saved_menu || self.x.later_open();
         let key = SharedString::from(format!("box-more-{}", self.pane_id));
         let mut out: Vec<AnyElement> = vec![];
-        if open {
+        if let Some(pop) = crate::motion::kept_open("box-more-open", open, window) {
             let list = [
-                Some(self.saved_button(cx)),
-                Some(self.later_button(cx)),
+                Some(self.saved_button(window, cx)),
+                Some(self.later_button(window, cx)),
                 self.race_button(cx),
             ];
             out.push(
-                crate::motion::animate(
+                pop.wrap(crate::motion::animate(
                     div()
                         .flex()
                         .items_center()
@@ -730,7 +741,7 @@ impl ChatView {
                     140,
                     crate::motion::ui_ease(),
                     |d, t| d.opacity(t).left(cpx(8. * (1. - t))),
-                )
+                ))
                 .into_any_element(),
             );
         }
@@ -786,12 +797,14 @@ impl ChatView {
 
     /// The clock beside Send: "Send later", with its list above it. Nothing to queue while
     /// the box is empty.
-    pub(super) fn later_button(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn later_button(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let on = self.x.later_open();
         let enabled = on || !self.composer.read(cx).value().trim().is_empty();
         let at = self.chip_place(260., 420.);
-        let list = self.later_panel(cx);
+        let open = on.then(|| (self.x.later_menu, self.x.later_at.clone()));
+        let list = crate::motion::kept("later-open", open, window)
+            .and_then(|((menu, at), pop)| Some((self.later_panel(menu, at.as_ref(), cx)?, pop)));
         let fa = crate::theme::faint(cx);
         // `.cc-btn.later.on`: `--sel` while its list is open.
         box_btn(
@@ -819,9 +832,9 @@ impl ChatView {
             cx.notify();
         }))
         .when(on, |d| d.child(self.geo.measure(super::place::Part::Chip)))
-        .children(list.map(|l| {
+        .children(list.map(|(l, pop)| {
             let l = div().max_h(px(at.0.max_h)).flex().flex_col().child(l);
-            super::pickers::pop_at(l, true, at)
+            super::pickers::pop_at(l, true, at, pop)
         }))
         .into_any_element()
     }
@@ -848,9 +861,14 @@ impl ChatView {
     }
 
     /// The menu of times, and the "At a time…" field in its place.
-    fn later_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn later_panel(
+        &self,
+        menu: bool,
+        at: Option<&Entity<InputState>>,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let theme = cx.theme().clone();
-        if let Some(input) = &self.x.later_at {
+        if let Some(input) = at {
             let input = input.clone();
             let ok = !self.composer.read(cx).value().trim().is_empty();
             return Some(
@@ -924,7 +942,7 @@ impl ChatView {
                     .into_any_element(),
             );
         }
-        if !self.x.later_menu {
+        if !menu {
             return None;
         }
         let now = beekumi_usage::now_ms();
@@ -1261,6 +1279,7 @@ impl ChatView {
                 d.child(
                     div()
                         .id(SharedString::from(format!("handoff-{id}")))
+                        .child(crate::motion::press(crate::tokens::r1()))
                         .role(Role::Button)
                         .aria_label(t!("Handoff from {from}", from = from))
                         .aria_expanded(open)

@@ -184,17 +184,27 @@ impl AccountsView {
 
     /// Leaves the dialog; an account it added and did not finish goes again.
     pub(super) fn close_add(&mut self, cx: &mut Context<Self>) {
-        if let Some(mut d) = self.add.take() {
-            // A sign-in still running there stops before its folder goes.
-            d.stop_login(cx);
-            if let Some(draft) = d.draft {
-                cx.emit(AccountsEvent::Remove {
-                    id: draft.id,
-                    delete_dir: draft.made_dir,
-                });
-            }
+        if let Some(draft) = self.leave_add(cx) {
+            cx.emit(AccountsEvent::Remove {
+                id: draft.id,
+                delete_dir: draft.made_dir,
+            });
         }
         cx.notify();
+    }
+
+    /// Closes the dialog, which fades out: its sign-in stops now, before its folder may go.
+    /// The account it had made, if any.
+    fn leave_add(&mut self, cx: &mut Context<Self>) -> Option<Draft> {
+        let mut d = self.add.take()?;
+        d.folder_open = false;
+        let draft = d.draft.take();
+        if let Some((login, heard)) = &mut d.login {
+            login.update(cx, |l, _| l.cancel());
+            *heard = Subscription::new(|| {});
+        }
+        self.add_away = crate::motion::Away::new(d, cx, |this: &mut Self| &mut this.add_away);
+        draft
     }
 
     fn discard_draft(&mut self, cx: &mut Context<Self>) {
@@ -339,7 +349,7 @@ impl AccountsView {
         match d.draft.take() {
             Some(draft) => {
                 let id = draft.id;
-                self.add = None;
+                self.leave_add(cx);
                 cx.emit(AccountsEvent::Rename {
                     id: id.clone(),
                     name,
@@ -398,7 +408,7 @@ impl AccountsView {
                 self.go_name(name, window, cx);
             }
             Waiting::Done { folder, open } => {
-                self.add = None;
+                self.leave_add(cx);
                 if folder.is_some() {
                     cx.emit(AccountsEvent::Folder(FolderOp::Move(id.clone(), folder)));
                 }
@@ -585,7 +595,7 @@ impl AccountsView {
         folders: &[beekumi_core::config::AccountFolder],
         current: Option<String>,
         open: bool,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = cx.theme().clone();
@@ -624,7 +634,8 @@ impl AccountsView {
             }))
             .child(div().flex_1().min_w(px(0.)).truncate().child(label))
             .children(chevron);
-        let menu = open.then(|| {
+        let pop = crate::motion::kept_open("add-folder-open", open, window);
+        let menu = pop.map(|pop| {
             let items = opts.into_iter().enumerate().map(|(i, (fid, name))| {
                 let on = fid == current;
                 div()
@@ -676,33 +687,37 @@ impl AccountsView {
                 .child(
                     // A click beside the list closes it, and nothing under it.
                     deferred(
-                        anchored().position(point(px(0.), px(0.))).child(
-                            div()
-                                .id("add-folder-scrim")
-                                .w(size.width)
-                                .h(size.height)
-                                .occlude()
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(|this, _, _, cx| {
-                                        if let Some(d) = &mut this.add {
-                                            d.folder_open = false;
-                                        }
-                                        cx.stop_propagation();
-                                        cx.notify();
-                                    }),
-                                ),
+                        pop.layer(
+                            anchored().position(point(px(0.), px(0.))).child(
+                                div()
+                                    .id("add-folder-scrim")
+                                    .w(size.width)
+                                    .h(size.height)
+                                    .occlude()
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(|this, _, _, cx| {
+                                            if let Some(d) = &mut this.add {
+                                                d.folder_open = false;
+                                            }
+                                            cx.stop_propagation();
+                                            cx.notify();
+                                        }),
+                                    ),
+                            ),
                         ),
                     )
                     .with_priority(3),
                 )
                 .child(
                     deferred(
-                        anchored()
-                            .anchor(Anchor::TopLeft)
-                            .snap_to_window_with_margin(cpx(8.))
-                            // `refresh-pop` 130ms.
-                            .child(crate::motion::rise_in(list, "add-folder-in", 130, 4.)),
+                        pop.wrap(
+                            anchored()
+                                .anchor(Anchor::TopLeft)
+                                .snap_to_window_with_margin(cpx(8.))
+                                // `refresh-pop` 130ms.
+                                .child(crate::motion::rise_in(list, "add-folder-in", 130, 4.)),
+                        ),
                     )
                     .with_priority(4),
                 )
@@ -715,8 +730,27 @@ impl AccountsView {
             .into_any_element()
     }
 
+    /// The open dialog, or the one that just closed.
     pub(super) fn add_dialog(
         &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if self.add.is_some() {
+            return self.add_dialog_as(crate::motion::Pop::open(), window, cx);
+        }
+        // Drawn from where the open one is kept, which stays closed.
+        let mut away = self.add_away.take()?;
+        std::mem::swap(&mut self.add, &mut away.value);
+        let el = self.add_dialog_as(away.pop(), window, cx);
+        std::mem::swap(&mut self.add, &mut away.value);
+        self.add_away = Some(away);
+        el
+    }
+
+    fn add_dialog_as(
+        &mut self,
+        pop: crate::motion::Pop,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -936,6 +970,7 @@ impl AccountsView {
                             div().mt(z(10.)).flex().child(
                                 div()
                                     .id("add-other-dir")
+                                    .child(crate::motion::press(crate::tokens::r1()))
                                     .a11y_button(t!("Use another existing folder…"))
                                     .text_size(z(13.))
                                     .text_color(link_color)
@@ -1169,6 +1204,7 @@ impl AccountsView {
             440.,
             parts,
             cx.listener(|this, _, _, cx| this.close_add(cx)),
+            pop,
             window,
             cx,
         ))

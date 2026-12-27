@@ -152,9 +152,10 @@ impl Shell {
             .as_ref()
             .filter(|m| m.pane == pane)
             .map(|m| (m.pane.clone(), m.at));
-        let menu = menu.map(|(pane, at)| {
+        let menu = crate::motion::kept("git-menu-open", menu, window);
+        let menu = menu.map(|((pane, at), pop)| {
             let items = self.git_menu_items(&pane, &git, cx);
-            let card = self.menu_card(
+            let card = self.menu_card_as(
                 "git-menu",
                 t!("Git"),
                 items,
@@ -165,14 +166,15 @@ impl Shell {
                     this.close_menus(cx);
                     this.run_git_menu(pane, action, at, window, cx);
                 },
+                pop,
                 window,
                 cx,
             );
-            anchored()
+            let at = anchored()
                 .when(line, |a| a.anchor(Anchor::BottomLeft))
                 .position(at)
-                .snap_to_window_with_margin(cpx(4.))
-                .child(card)
+                .snap_to_window_with_margin(cpx(4.));
+            (at.child(card), pop)
         });
         let tip = [
             Some(branch.clone()),
@@ -270,30 +272,32 @@ impl Shell {
                     this.menu_opened(e.is_keyboard());
                     cx.notify();
                 }))
-                .when_some(menu, |d, menu| {
+                .when_some(menu, |d, (menu, pop)| {
                     // A scrim over the window closes the menu on any click outside it.
                     d.child(
                         deferred(
-                            anchored().position(point(px(0.), px(0.))).child(
-                                div()
-                                    .id("git-scrim")
-                                    .occlude()
-                                    .w(viewport.width)
-                                    .h(viewport.height)
-                                    .on_mouse_down(
-                                        MouseButton::Left,
-                                        cx.listener(|this, _, _, cx| {
-                                            this.close_menus(cx);
-                                            cx.stop_propagation();
-                                        }),
-                                    )
-                                    .on_mouse_down(
-                                        MouseButton::Right,
-                                        cx.listener(|this, _, _, cx| {
-                                            this.close_menus(cx);
-                                        }),
-                                    )
-                                    .child(menu),
+                            pop.wrap(
+                                anchored().position(point(px(0.), px(0.))).child(
+                                    div()
+                                        .id("git-scrim")
+                                        .occlude()
+                                        .w(viewport.width)
+                                        .h(viewport.height)
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(|this, _, _, cx| {
+                                                this.close_menus(cx);
+                                                cx.stop_propagation();
+                                            }),
+                                        )
+                                        .on_mouse_down(
+                                            MouseButton::Right,
+                                            cx.listener(|this, _, _, cx| {
+                                                this.close_menus(cx);
+                                            }),
+                                        )
+                                        .child(menu),
+                                ),
                             ),
                         )
                         .with_priority(3),
@@ -466,7 +470,10 @@ impl Shell {
         cx.subscribe_in(
             &picker,
             window,
-            move |this, _, event: &BranchEvent, window, cx| {
+            move |this, d, event: &BranchEvent, window, cx| {
+                if !this.is_open(d.entity_id()) {
+                    return;
+                }
                 if let BranchEvent::Opened(dir) = event {
                     this.open_branch_pane(&pane_id, dir.clone(), cx);
                 }
@@ -679,11 +686,14 @@ impl Shell {
     fn ask_remove_worktree(&mut self, cwd: String, title: String, cx: &mut Context<Self>) {
         let dir = cwd.clone();
         let dialog = cx.new(|cx| RemoveWorktreeDialog::new(cwd, title, cx));
-        cx.subscribe(&dialog, move |this, _, e: &RemoveWorktreeEvent, cx| {
+        cx.subscribe(&dialog, move |this, d, e: &RemoveWorktreeEvent, cx| {
+            if !this.is_open(d.entity_id()) {
+                return;
+            }
             if matches!(e, RemoveWorktreeEvent::Removed) {
                 this.forget_worktree(&dir, cx);
             }
-            this.modal = None;
+            this.leave_modal(cx);
             cx.notify();
         })
         .detach();

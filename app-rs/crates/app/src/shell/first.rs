@@ -184,6 +184,8 @@ impl Shell {
             &picker,
             window,
             move |this, picker, e, window, cx| match e {
+                // The system's own chooser may answer after this one closed.
+                FolderPickerEvent::Pick(_) if !this.is_open(picker.entity_id()) => {}
                 FolderPickerEvent::Pick(dir) => {
                     this.close_modal(window, cx);
                     if this.chat_move(&id, dir, cx) {

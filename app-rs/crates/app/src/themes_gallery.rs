@@ -382,13 +382,19 @@ impl ThemesGallery {
                 .cursor_pointer()
                 .map(|d| match kind {
                     Btn::Primary => d
-                        .bg(theme.primary)
-                        .text_color(theme.primary_foreground)
-                        .hover(|d| d.bg(theme.primary_hover)),
-                    Btn::Plain => d.bg(fill).hover(|d| d.bg(fill2)),
+                        .child(crate::motion::glow(
+                            Some(theme.primary),
+                            theme.primary_hover,
+                            crate::tokens::r2(),
+                        ))
+                        .text_color(theme.primary_foreground),
+                    Btn::Plain => {
+                        d.child(crate::motion::glow(Some(fill), fill2, crate::tokens::r2()))
+                    }
                     Btn::Ghost => d
                         .text_color(theme.muted_foreground)
-                        .hover(|d| d.bg(fill).text_color(tx)),
+                        .child(crate::motion::glow(None, fill, crate::tokens::r2()))
+                        .hover(|d| d.text_color(tx)),
                 })
                 .child(text)
         };
@@ -814,7 +820,7 @@ impl Render for ThemesGallery {
                     .child(format!("{}\u{a0}", t!("Themes are data only — colors, fonts and shapes — checked before they install. Make your own from the")))
                     .child(
                         div()
-                            .id("ctg-template")
+                            .id("ctg-template").child(crate::motion::press(crate::tokens::r1()))
                             .a11y_button(t!("theme template"))
                             .cursor_pointer()
                             .text_color(theme.link)

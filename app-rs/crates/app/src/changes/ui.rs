@@ -123,7 +123,7 @@ pub fn chip(
 ) -> AnyElement {
     let label: SharedString = label.into();
     let r = crate::tokens::radius(crate::tokens::R2);
-    let (tx, press) = (p.tx, p.tx.opacity(crate::tokens::PRESS));
+    let tx = p.tx;
     let drawn = std::rc::Rc::new(std::cell::Cell::new(None::<Bounds<Pixels>>));
     let seen = drawn.clone();
     div()
@@ -143,7 +143,6 @@ pub fn chip(
         .text_color(p.mu)
         .cursor_pointer()
         .hover(move |s| s.text_color(tx))
-        .active(move |s| s.bg(press))
         .child(crate::motion::glow(None, p.fill2, r))
         .child(
             canvas(move |b, _, _| seen.set(Some(b)), |_, _, _, _| {})
@@ -220,6 +219,11 @@ pub fn seg_btn(
     let tx = p.tx;
     div()
         .id(id.into())
+        .child(crate::motion::chosen(
+            on,
+            tx.opacity(0.1),
+            crate::tokens::r1(),
+        ))
         .role(Role::Tab)
         .aria_label(label.clone())
         .aria_selected(on)
@@ -232,7 +236,6 @@ pub fn seg_btn(
         .text_size(z(size))
         .cursor_pointer()
         .text_color(if on { p.tx } else { p.mu })
-        .when(on, |d| d.bg(p.tx.opacity(0.1)))
         .hover(move |s| s.text_color(tx))
         .child(label)
 }
@@ -293,6 +296,7 @@ pub fn checkbox(
 ) -> Stateful<Div> {
     div()
         .id(id.into())
+        .child(crate::motion::press(crate::tokens::r1()))
         .role(Role::CheckBox)
         .aria_label(label.into())
         .aria_toggled(if on { Toggled::True } else { Toggled::False })

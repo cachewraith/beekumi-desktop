@@ -800,6 +800,7 @@ impl ChatView {
                             d.child(
                                 div()
                                     .id("fs-back")
+                                    .child(crate::motion::press(crate::tokens::r1()))
                                     .a11y_button(t!("Back to {short}", short = short))
                                     .min_w_0()
                                     .truncate()

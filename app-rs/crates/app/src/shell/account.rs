@@ -89,8 +89,10 @@ impl Shell {
             })
             .detach();
         }
-        cx.subscribe_in(&dialog, window, |this, _, _: &ProfileEvent, window, cx| {
-            this.close_modal(window, cx)
+        cx.subscribe_in(&dialog, window, |this, d, _: &ProfileEvent, window, cx| {
+            if this.is_open(d.entity_id()) {
+                this.close_modal(window, cx)
+            }
         })
         .detach();
         self.close_menus(cx);
@@ -150,7 +152,7 @@ impl Shell {
     pub(super) fn sign_out(&mut self, cx: &mut Context<Self>) {
         self.close_menus(cx);
         self.drop_settings(cx);
-        self.modal = None;
+        self.leave_modal(cx);
         let cloud = self.cloud.clone();
         let task = cx.background_spawn(async move { cloud.sign_out() });
         cx.spawn(async move |this, cx| {

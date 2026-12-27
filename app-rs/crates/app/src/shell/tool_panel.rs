@@ -15,12 +15,15 @@ use super::sidebar::pal;
 use super::tabs::BAR;
 use super::*;
 use crate::changes::{Tab, TABS};
+use crate::motion::{Level, PANEL};
 use crate::plugin_panel::PluginPanel;
-use crate::tokens::{radius, FILL2, PRESS, R2, TEXT_META, TEXT_UI};
+use crate::tokens::{radius, FILL2, R2, TEXT_META, TEXT_UI};
 
 /// What the panes keep (CSS px): one column, and two or more side by side.
 const PANES_MIN: f32 = 420.;
 const PANES_MIN_2: f32 = 640.;
+/// How far the panel slides where it opens over the panes.
+const OVER_SLIDE: f32 = 12.;
 /// Under this the panel takes the whole width when it opens over the panes.
 const ALL_BELOW: f32 = 520.;
 /// Where the project keeps its panel (`Workspace.extra`, kept by versions that don't know it).
@@ -37,6 +40,34 @@ pub(super) struct ToolPanel {
     focus: Vec<FocusHandle>,
     /// A plugin's side panel, in this one's place while it is open (#290).
     pub(super) plugin: Option<Entity<PluginPanel>>,
+    /// Opening or closing by hand (#300): None at rest.
+    slide: Option<Level>,
+    /// This frame's part of it (0-1), the same for the panes and the panel.
+    step: Option<f32>,
+    /// Closed, and drawn until its slide is over.
+    going: Option<Going>,
+}
+
+/// The panel as it was when it closed.
+struct Going {
+    panel: Option<Entity<ChangesPanel>>,
+    plugin: Option<Entity<PluginPanel>>,
+    place: PanelPlace,
+    _let_go: Task<()>,
+}
+
+impl ToolPanel {
+    /// Over the panes' top edge while they move: their buttons pass under the pointer, and a
+    /// second click on the panel's must not close a pane.
+    pub(super) fn shield(&self) -> Option<Div> {
+        let strip = div().absolute().top_0().left_0().right_0().h(z(40.));
+        self.moving().then(|| strip.occlude())
+    }
+
+    /// The panes beside it are getting their new width: terminals wait for the end of it.
+    pub(super) fn moving(&self) -> bool {
+        self.step.is_some()
+    }
 }
 
 /// Where the panel is drawn, in window px.
@@ -157,6 +188,54 @@ impl Shell {
         })
     }
 
+    /// Before the panel opens: it slides in, from where it is if it was just closed.
+    fn slide_in(&mut self, window: &Window) {
+        if self.panel_place(window).is_none() {
+            let level = self.tool.slide.get_or_insert(Level::still(false));
+            level.turn(true, PANEL);
+        }
+        self.tool.going = None;
+    }
+
+    /// Before the panel closes: what it shows stays drawn while it slides out.
+    fn slide_out(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.changes_focus(cx).contains_focused(window, cx) {
+            match self.focused.clone() {
+                Some(id) => self.focus_pane_view(&id, window, cx),
+                None => window.blur(cx),
+            }
+        }
+        let (Some(place), Some(all)) = (self.panel_place(window), crate::motion::ms(PANEL.go))
+        else {
+            self.tool.slide = None;
+            return;
+        };
+        let level = self.tool.slide.get_or_insert(Level::still(true));
+        level.turn(false, PANEL);
+        let let_go = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(all).await;
+            let _ = this.update(cx, |this, cx| {
+                this.tool.going = None;
+                cx.notify();
+            });
+        });
+        self.tool.going = Some(Going {
+            panel: self.changes.clone(),
+            plugin: self.tool.plugin.clone(),
+            place,
+            _let_go: let_go,
+        });
+    }
+
+    /// Once a frame, before the panes and the panel are laid out.
+    pub(super) fn step_panel(&mut self) {
+        let now = self.tool.slide.as_ref().map(|l| l.now(PANEL));
+        self.tool.step = now.and_then(|(level, moving)| moving.then_some(level));
+        if self.tool.step.is_none() {
+            self.tool.slide = None;
+        }
+    }
+
     /// The panel on `cwd`, opened at the project's tab when it wasn't open there.
     pub(super) fn open_panel(
         &mut self,
@@ -164,10 +243,15 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<ChangesPanel> {
+        // Opened again while it closes: the same one turns back.
+        let closing = self.tool.going.as_ref().and_then(|g| g.panel.clone());
+        self.slide_in(window);
         self.tool.over = self.panel_beside(window).is_none();
         self.tool.plugin = None;
         cx.notify();
-        if let Some(panel) = self.changes.clone().filter(|p| p.read(cx).cwd() == cwd) {
+        let panel = self.changes.clone().or(closing);
+        if let Some(panel) = panel.filter(|p| p.read(cx).cwd() == cwd) {
+            self.changes = Some(panel.clone());
             return panel;
         }
         let panel = cx.new(|cx| ChangesPanel::new(cwd, window, cx));
@@ -195,10 +279,12 @@ impl Shell {
         cx.notify();
         match self.panel_place(window) {
             Some(PanelPlace { over: true, .. }) => {
+                self.slide_out(window, cx);
                 self.tool.over = false;
                 return;
             }
             Some(_) => {
+                self.slide_out(window, cx);
                 self.changes = None;
                 self.tool.plugin = None;
                 return;
@@ -230,6 +316,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.slide_in(window);
         let open = self.tool.plugin.as_ref();
         if open.is_none_or(|p| p.read(cx).id != id) {
             self.tool.plugin = PluginPanel::new(id, cx);
@@ -239,7 +326,10 @@ impl Shell {
     }
 
     /// Back to the files and changes, or to no panel when they weren't open.
-    fn close_plugin_panel(&mut self, cx: &mut Context<Self>) {
+    fn close_plugin_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.changes.is_none() {
+            self.slide_out(window, cx);
+        }
         self.tool.plugin = None;
         self.tool.over &= self.changes.is_some();
         cx.notify();
@@ -311,7 +401,7 @@ impl Shell {
                             if i == 0 {
                                 return s.show_plugins_page(window, cx);
                             }
-                            s.close_plugin_panel(cx);
+                            s.close_plugin_panel(window, cx);
                             let Some(hub) = hub(cx) else { return };
                             let (plugins, id) = (hub.read(cx).plugins.clone(), id.clone());
                             cx.background_spawn(async move { plugins.set_enabled(&id, false) })
@@ -329,7 +419,7 @@ impl Shell {
                 false,
                 cx,
             )
-            .on_click(cx.listener(|this, _, _, cx| this.close_plugin_panel(cx)));
+            .on_click(cx.listener(|this, _, window, cx| this.close_plugin_panel(window, cx)));
         let blank = self.drag_area(div().id("tool-blank").flex_1().min_w(px(0.)).h_full());
         let end = self.window_end(window, cx);
         div()
@@ -359,9 +449,10 @@ impl Shell {
     }
 
     /// Esc: the panel over the panes goes first.
-    pub(super) fn close_panel_over(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
+    pub(super) fn close_panel_over(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let over = self.panel_place(window).is_some_and(|p| p.over);
         if over {
+            self.slide_out(window, cx);
             self.tool.over = false;
             cx.notify();
         }
@@ -458,7 +549,6 @@ impl Shell {
                 .text_color(if on { p.tx } else { p.mu })
                 .cursor_pointer()
                 .hover(|s| s.text_color(p.tx))
-                .active(move |s| s.bg(p.tx.opacity(PRESS)))
                 .child(crate::motion::glow(
                     on.then(|| p.tx.opacity(FILL2)),
                     p.tx.opacity(FILL2),
@@ -543,13 +633,21 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let place = self.panel_place(window)?;
+        let open = self.panel_place(window);
+        let (place, panel, plugin) = match (open, &self.tool.going) {
+            (Some(place), _) => (place, self.changes.clone(), self.tool.plugin.clone()),
+            // Closed, but not another page's: the panes it slides away from are still there.
+            (None, Some(g)) if self.tool.moving() && self.side_view() == "grid" => {
+                (g.place, g.panel.clone(), g.plugin.clone())
+            }
+            _ => return None,
+        };
         let scale = self.zoom_scale();
-        let (tabs, body) = if let Some(plugin) = self.tool.plugin.clone() {
+        let (tabs, body) = if let Some(plugin) = plugin {
             let head = self.plugin_head(&plugin, place.covers, window, cx);
             (head, plugin.into_any_element())
         } else {
-            let panel = self.changes.clone()?;
+            let panel = panel?;
             // The panel follows the focused pane and the Settings it draws with (changes/).
             self.follow_project(&panel, cx);
             let pane = self.changes_pane(cx);
@@ -674,21 +772,22 @@ impl Shell {
                 )
             })
             .children(edge);
-        // It slides in from the right as it opens.
-        let id = if place.over {
-            "changes-over"
-        } else {
-            "changes-open"
+        let going = open.is_none();
+        let at = self.tool.step;
+        let el = crate::motion::inert(going, el);
+        let Some(at) = at else {
+            return Some(el.into_any_element());
         };
-        let shown = crate::motion::animate(el, id, 160, crate::motion::ui_ease(), move |d, t| {
-            let off = px(12. * (1. - t));
-            let d = d.opacity(t);
-            if place.over {
-                d.right(-off)
-            } else {
-                d.left(off)
-            }
-        });
+        let tick = crate::motion::keep_ticking();
+        let d = div().h_full().opacity(at).child(tick).child(el);
+        // Over the panes it fades and slides a little; beside them its edge opens and closes, the
+        // panel itself at its full width under it, so nothing in it is laid out anew.
+        let shown = if place.over {
+            d.absolute().top_0().right(px(-OVER_SLIDE * (1. - at)))
+        } else {
+            let whole = place.width + if cards { f32::from(cpx(8.)) } else { 0. };
+            d.relative().flex_none().overflow_hidden().w(px(whole * at))
+        };
         Some(shown.into_any_element())
     }
 }

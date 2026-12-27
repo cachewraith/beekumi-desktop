@@ -33,6 +33,7 @@ pub(super) fn pop_at(
     menu: impl IntoElement,
     right: bool,
     (place, dy): (PopupPlace, f32),
+    pop: crate::motion::Pop,
 ) -> AnyElement {
     let anchor = match (place.below, right) {
         (false, false) => Anchor::BottomLeft,
@@ -47,20 +48,22 @@ pub(super) fn pop_at(
         .when(!right, |d| d.left_0())
         .child(
             deferred(
-                anchored()
-                    .anchor(anchor)
-                    .offset(point(
-                        px(0.),
-                        px(if place.below { dy } else { -super::place::GAP }),
-                    ))
-                    .snap_to_window_with_margin(cpx(8.))
-                    // `pol-up`: a picker rises in over 0.2s (a dropped one comes down).
-                    .child(crate::motion::rise_in(
-                        menu,
-                        "pop",
-                        200,
-                        if place.below { -6. } else { 6. },
-                    )),
+                pop.wrap(
+                    anchored()
+                        .anchor(anchor)
+                        .offset(point(
+                            px(0.),
+                            px(if place.below { dy } else { -super::place::GAP }),
+                        ))
+                        .snap_to_window_with_margin(cpx(8.))
+                        // `pol-up`: a picker rises in over 0.2s (a dropped one comes down).
+                        .child(crate::motion::rise_in(
+                            menu,
+                            "pop",
+                            200,
+                            if place.below { -6. } else { 6. },
+                        )),
+                ),
             )
             .with_priority(2),
         )
@@ -430,9 +433,15 @@ impl ChatView {
             .rounded(crate::tokens::r2())
             .cursor_pointer()
             .text_size(cpx(13.))
-            .text_color(if on { p.tx } else { p.fa });
+            .text_color(if on { p.tx } else { p.fa })
+            .child(crate::motion::glow(None, p.fill, crate::tokens::r2()))
+            .child(crate::motion::chosen(
+                on,
+                theme.selection,
+                crate::tokens::r2(),
+            ));
         let el = if on {
-            el.bg(theme.selection).child(
+            el.child(
                 div()
                     .absolute()
                     .left_0()
@@ -443,7 +452,7 @@ impl ChatView {
                     .bg(theme.caret),
             )
         } else {
-            el.hover(|d| d.bg(p.fill).text_color(p.mu))
+            el.hover(|d| d.text_color(p.mu))
         };
         el.child(div().flex_1().min_w_0().truncate().child(t.label.clone()))
             .child(
@@ -623,8 +632,8 @@ impl ChatView {
     }
 
     /// Account, model, effort and mode chips in the box; each opens its list above it.
-    pub(super) fn choices_row(&self, cx: &mut Context<Self>) -> AnyElement {
-        let account = self.account_chip(cx);
+    pub(super) fn choices_row(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let account = self.account_chip(window, cx);
         let theme = cx.theme().clone();
         let faint = crate::theme::faint(cx);
         // A narrow box (a split pane, the Changes panel open): the chips go short, as
@@ -639,19 +648,21 @@ impl ChatView {
                         which: Picker,
                         danger: bool| {
             let open = self.picker == Some(which);
-            let list = open.then(|| {
+            let place = open.then(|| {
                 let want = match which {
                     Picker::Model => self.model_want(),
                     Picker::Effort => list_want(self.efforts().len() + 1, 24.),
                     Picker::Mode => list_want(self.modes().len(), 24.),
                 };
-                let at = self.chip_place(want, 420.);
+                self.chip_place(want, 420.)
+            });
+            let list = crate::motion::kept((id, 0u32), place, window).map(|(at, pop)| {
                 let list = match which {
                     Picker::Model => self.model_list(at.0.max_h, cx),
                     Picker::Effort => self.effort_list(at.0.max_h, cx),
                     Picker::Mode => self.mode_list(at.0.max_h, cx),
                 };
-                (list, at)
+                (list, at, pop)
             });
             let tip: SharedString = aria.clone().into();
             div()
@@ -693,6 +704,8 @@ impl ChatView {
                     let was = this.picker == Some(which);
                     this.close_popovers(cx);
                     if !was {
+                        // Its tab stays as it was until then: the list fades out as it is.
+                        this.model_tab = None;
                         this.picker = Some(which);
                     }
                     cx.notify();
@@ -700,7 +713,7 @@ impl ChatView {
                 .when(open, |d| {
                     d.child(self.geo.measure(super::place::Part::Chip))
                 })
-                .children(list.map(|(l, at)| pop_at(l, false, at)))
+                .children(list.map(|(l, at, pop)| pop_at(l, false, at, pop)))
         };
         let model = self.model_label();
         let model_chip = chip(

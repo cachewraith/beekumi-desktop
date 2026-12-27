@@ -85,6 +85,7 @@ mod host_chats;
 mod icons;
 mod later;
 mod layout_menu;
+mod leaving;
 mod links;
 mod live_bars;
 mod mac_lights;
@@ -191,6 +192,8 @@ pub struct Shell {
     window_active: bool,
     /// The overlay on top of the window, if any.
     modal: Option<Modal>,
+    /// How far the open dialog is in, and the one leaving (`leaving.rs`).
+    dialogs: leaving::Dialogs,
     /// Settings, shown in place of the panes while open.
     settings_view: Option<Entity<SettingsView>>,
     accounts_view: Option<Entity<AccountsView>>,
@@ -289,6 +292,7 @@ impl Shell {
             tabs: Default::default(),
             window_active: true,
             modal: None,
+            dialogs: Default::default(),
             settings_view: None,
             accounts_view: None,
             usage_view: None,
@@ -333,6 +337,7 @@ impl Shell {
             if this.window_active && !was {
                 this.app.used(&cx.entity());
                 this.live_round(beekumi_core::live::Trigger::Focus, cx);
+                crate::motion::system::read(cx);
             }
         })
         .detach();
@@ -922,7 +927,7 @@ impl Shell {
         self.side_show_grid();
         self.zoomed = None;
         self.closing = None;
-        self.modal = None;
+        self.leave_modal(cx);
         self.pending_slot = None;
         self.close_menus(cx);
         self.update(cx, |c| c.active_workspace = id);
@@ -946,7 +951,11 @@ impl Shell {
         cx.subscribe_in(
             &dialog,
             window,
-            |this, _, event: &NewPaneEvent, window, cx| {
+            |this, d, event: &NewPaneEvent, window, cx| {
+                // Its worktree may be made just after it was closed.
+                if !this.is_open(d.entity_id()) {
+                    return;
+                }
                 if let NewPaneEvent::PinFolders(pins) = event {
                     let pins = pins.clone();
                     this.update(cx, |c| c.settings.pinned_folders = pins);
@@ -1081,7 +1090,7 @@ impl Shell {
             &palette,
             window,
             |this, _, command: &PaletteCommand, window, cx| {
-                this.modal = None;
+                this.leave_modal(cx);
                 match command.clone() {
                     PaletteCommand::NewProject => return this.open_new_project(window, cx),
                     PaletteCommand::Team { workspace, start } => {
@@ -1515,6 +1524,8 @@ impl Shell {
             &dialog,
             window,
             |this, dialog, event: &NewProjectEvent, window, cx| match event {
+                // A clone may end just after it was closed.
+                _ if !this.is_open(dialog.entity_id()) => {}
                 NewProjectEvent::Create {
                     name,
                     folder,
@@ -3115,7 +3126,7 @@ impl Shell {
 
     /// Closes the overlay and gives the keyboard back to the focused pane.
     fn close_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.modal = None;
+        self.leave_modal(cx);
         self.pending_slot = None;
         self.show_switch_ask(window, cx);
         if self.modal.is_some() {
@@ -3208,7 +3219,7 @@ impl Shell {
 
     /// Opened from "No accounts yet" or Mods: Accounts with its import or add form ready.
     fn open_accounts_for(&mut self, import: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.modal = None;
+        self.leave_modal(cx);
         self.open_accounts(window, cx);
         let accounts = (self.settings_view.as_ref()).and_then(|s| s.read(cx).accounts());
         if let Some(view) = accounts {
@@ -4283,7 +4294,10 @@ impl Shell {
         });
         let alone = zoomed.as_ref().map(|p| p.id.as_str());
         self.lay_tabs(layout.as_ref(), alone, boxes.as_ref());
-        let held = self.drag.is_some() || motion.is_some() || self.drawer_drag.is_some();
+        let held = self.drag.is_some()
+            || motion.is_some()
+            || self.drawer_drag.is_some()
+            || self.tool.moving();
         crate::terminal::hold_resizes(held);
         let looks = (crate::terminal::looks(cx), held);
         self.terms_as_drawn = self.terms_looks.as_ref() == Some(&looks);
@@ -4415,6 +4429,7 @@ impl Shell {
                     .child(
                         div()
                             .id(SharedString::from(format!("slot-{slot_id}")))
+                            .child(crate::motion::press(crate::tokens::r2()))
                             .group(group.clone())
                             .a11y_button(t!("New chat here"))
                             .size_full()
@@ -5336,10 +5351,7 @@ impl Shell {
         // strip with our window buttons); close asks as it does signed in.
         let controls = self.control_group(window, cx);
         let mac_lights = self.mac_lights_layer(40., window, cx);
-        let quit = match &self.modal {
-            Some(Modal::Quit(q)) => Some(self.modal_overlay(q.clone().into_any_element(), cx)),
-            _ => None,
-        };
+        let quit = self.dialog_layers(true, window, cx);
         Some(
             div()
                 .id("auth")
@@ -5365,96 +5377,6 @@ impl Shell {
                 .children(mac_lights)
                 .into_any_element(),
         )
-    }
-
-    /// The dimmed layer a dialog rises in on; a click outside closes it.
-    fn modal_overlay(&self, modal: AnyElement, cx: &mut Context<Self>) -> AnyElement {
-        crate::motion::animate(
-            div()
-                .id("overlay")
-                .absolute()
-                .inset_0()
-                .flex()
-                .justify_center()
-                .pt(cpx(64.))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, window, cx| this.close_modal(window, cx)),
-                )
-                .child(
-                    div()
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        // `pol-pop`: a dialog rises in over 0.22s.
-                        .child(crate::motion::rise_in(modal, "modal", 220, 6.)),
-                ),
-            // `.scrim` fades in over 0.18s.
-            "overlay-in",
-            180,
-            crate::motion::ui_ease(),
-            |d, t| d.bg(hsla(0., 0., 0., 0.45 * t)),
-        )
-    }
-
-    /// The branch picker as a popover (`.cm.bp`, `BranchPicker.tsx`): over a clear scrim, at
-    /// the button or menu it came from and kept 8px inside the window; from the palette,
-    /// centred 80px from the top.
-    fn branch_popover(
-        &self,
-        picker: AnyElement,
-        at: Option<Point<Pixels>>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let size = window.viewport_size();
-        // `.cm.bp` is 360px; the list keeps 360px of height free below `at`.
-        let w = cpx(360.);
-        let edge = cpx(8.);
-        let pos = match at {
-            Some(at) => point(
-                at.x.min(size.width - w - edge).max(edge),
-                at.y.min(size.height - cpx(360.) - edge).max(edge),
-            ),
-            None => point(((size.width - w) / 2.).max(edge), cpx(80.)),
-        };
-        div()
-            .child(
-                deferred(
-                    anchored().position(point(px(0.), px(0.))).child(
-                        div()
-                            .id("branch-scrim")
-                            .occlude()
-                            .w(size.width)
-                            .h(size.height)
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|this, _, window, cx| this.close_modal(window, cx)),
-                            ),
-                    ),
-                )
-                .with_priority(2),
-            )
-            .child(
-                deferred(
-                    anchored()
-                        .position(pos)
-                        .snap_to_window_with_margin(edge)
-                        .child(
-                            div()
-                                .occlude()
-                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                // `refresh-pop`: menus fade in and rise 4px over 130ms.
-                                .child(crate::motion::rise(
-                                    div().child(picker),
-                                    "branch-pop",
-                                    130,
-                                    4.,
-                                    crate::motion::glide_ease(),
-                                )),
-                        ),
-                )
-                .with_priority(3),
-            )
-            .into_any_element()
     }
 }
 
@@ -5561,6 +5483,7 @@ impl Render for Shell {
         let strip = self.frame_strip(window, cx);
         let top_row = self.top_row(window, cx);
         let update_bar = self.live_bars(window, cx);
+        self.step_panel();
         let grid = self.grid(window, cx);
         // A page (Settings, Usage, Running…) rises in as it opens (`refresh-rise`, 180ms
         // ui-ease, 4px); the panes don't move.
@@ -5584,29 +5507,6 @@ impl Render for Shell {
         let sidebar = self.sidebar(window, cx).into_any_element();
         let changes = self.tool_panel(window, cx);
         let cards = self.cards_on(cx);
-        // The branch picker is a popover, not a dialog over a dimmed window.
-        let branch_at = match &self.modal {
-            Some(Modal::Branches(_, at)) => Some(*at),
-            _ => None,
-        };
-        let modal: Option<AnyElement> = self.modal.as_ref().map(|m| match m {
-            Modal::NewPane(d) => d.clone().into_any_element(),
-            Modal::Palette(p) => p.clone().into_any_element(),
-            Modal::Folder(p) => p.clone().into_any_element(),
-            Modal::Race(d) => d.clone().into_any_element(),
-            Modal::Projects(d) => d.clone().into_any_element(),
-            Modal::ChatSearch(d) => d.clone().into_any_element(),
-            Modal::Quit(q) => q.clone().into_any_element(),
-            Modal::NewProject(d) => d.clone().into_any_element(),
-            Modal::Project(d) => d.clone().into_any_element(),
-            Modal::Choice(d) => d.clone().into_any_element(),
-            Modal::Branches(d, _) => d.clone().into_any_element(),
-            Modal::RemoveWorktree(d) => d.clone().into_any_element(),
-            Modal::Shortcuts(s) => s.clone().into_any_element(),
-            Modal::Login(d) => d.clone().into_any_element(),
-            Modal::Switch(d) => d.clone().into_any_element(),
-            Modal::Account(d) => d.clone().into_any_element(),
-        });
         let drag_ghost = self.pane_drag.as_ref().filter(|d| d.active).map(|d| {
             deferred(
                 anchored().position(d.at + point(cpx(12.), cpx(8.))).child(
@@ -5626,6 +5526,7 @@ impl Render for Shell {
             .with_priority(5)
         });
         let toasts = self.toasts_layer(window, cx);
+        let dialogs = self.dialog_layers(false, window, cx);
         let badge = self.zoom_badge.map(|z| {
             let size = window.viewport_size();
             deferred(
@@ -5749,7 +5650,15 @@ impl Render for Shell {
                                     .flex_1()
                                     .min_h(px(0.))
                                     .flex()
-                                    .child(div().flex_1().min_w(px(0.)).h_full().child(grid))
+                                    .child(
+                                        div()
+                                            .relative()
+                                            .flex_1()
+                                            .min_w(px(0.))
+                                            .h_full()
+                                            .child(grid)
+                                            .children(self.tool.shield()),
+                                    )
                                     .children(changes),
                             ),
                     ),
@@ -5761,13 +5670,8 @@ impl Render for Shell {
             .children(drag_ghost)
             .children(badge)
             .children(toasts)
-            .when_some(modal, |d, modal| {
-                d.child(match branch_at {
-                    Some(at) => self.branch_popover(modal, at, window, cx),
-                    None => self.modal_overlay(modal, cx),
-                })
-            })
-            .children(self.web_request_dialog(cx))
+            .children(dialogs)
+            .children(self.web_request_dialog(window, cx))
             .children(mac_lights)
             .children(bench::frame_probe())
             .into_any_element()

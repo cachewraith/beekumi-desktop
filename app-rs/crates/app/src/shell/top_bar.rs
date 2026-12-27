@@ -340,6 +340,7 @@ impl Shell {
         Some(
             div()
                 .id("top-hidden")
+                .child(crate::motion::press(crate::tokens::r3()))
                 .a11y_button(t!("Open {hidden} hidden chats as tabs", hidden = hidden))
                 .tab_ring(p.acct)
                 .occlude()
@@ -687,17 +688,18 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let at = self.utility_menu?;
+        let (at, pop) = crate::motion::kept("utility-menu-open", self.utility_menu, window)?;
         let items = self.utility_items(|a| a, cx);
-        let card = self.menu_card(
+        let card = self.menu_card_as(
             "util-menu",
             t!("More"),
             items,
             Some(260.),
             |this, act, window, cx| this.run_util(act, window, cx),
+            pop,
             window,
             cx,
         );
-        Some(self.menu_layer("utility-scrim", at, card, window, cx))
+        Some(self.menu_layer("utility-scrim", at, card, pop, window, cx))
     }
 }

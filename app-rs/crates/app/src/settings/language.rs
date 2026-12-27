@@ -52,7 +52,11 @@ fn about(lang: Lang, font: &FontState) -> String {
 }
 
 impl SettingsView {
-    pub(super) fn language_row(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn language_row(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let (chosen, font) = lang::state(cx);
         let saved = self.pref("language");
         // Unset is the system's.

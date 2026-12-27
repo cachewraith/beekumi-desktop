@@ -13,6 +13,7 @@ use gpui_kit::*;
 
 use crate::a11y::A11y as _;
 use crate::colour_icon::{colour_icon, Drawing};
+use crate::motion::{Pop, DIALOG};
 
 /// CSS px that follow the app zoom.
 pub(crate) fn z(v: f32) -> Rems {
@@ -342,12 +343,14 @@ pub(crate) fn brand_mark(body: &'static str, w: f64, h: f64, size: f32, cx: &App
 
 /// A dialog over the window (`.dlg`): a dimmed backdrop that closes it when clicked, the
 /// frame at the overlay's top gap. Drawn above the page it belongs to.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn dialog_layer(
     id: &'static str,
     title: impl Into<SharedString>,
     width: f32,
     body: Vec<AnyElement>,
     on_close: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+    pop: Pop,
     window: &Window,
     cx: &App,
 ) -> AnyElement {
@@ -372,24 +375,30 @@ pub(crate) fn dialog_layer(
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .children(body);
     deferred(
-        anchored().position(point(px(0.), px(0.))).child(
-            div()
-                .id(SharedString::from(format!("{id}-backdrop")))
-                .occlude()
-                .w(size.width)
-                .h(size.height)
-                .flex()
-                .flex_col()
-                .items_center()
-                .pt(cpx(64.))
-                // `.scrim`: `--bg2` at 55%; light themes a soft grey (`parts.css` 685).
-                .bg(if theme.mode.is_dark() {
-                    theme.background.opacity(0.55)
-                } else {
-                    hsla(240. / 360., 0.06, 0.125, 0.24)
-                })
-                .on_mouse_down(MouseButton::Left, on_close)
-                .child(crate::motion::rise_in(frame, id, 220, 6.)),
+        pop.wrap(
+            anchored().position(point(px(0.), px(0.))).child(
+                div()
+                    .id(SharedString::from(format!("{id}-backdrop")))
+                    .occlude()
+                    .w(size.width)
+                    .h(size.height)
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .pt(cpx(64.))
+                    // `.scrim`: `--bg2` at 55%; light themes a soft grey (`parts.css` 685).
+                    .child(crate::motion::fade_in(
+                        div().absolute().inset_0().bg(if theme.mode.is_dark() {
+                            theme.background.opacity(0.55)
+                        } else {
+                            hsla(240. / 360., 0.06, 0.125, 0.24)
+                        }),
+                        SharedString::from(format!("{id}-dim")),
+                        DIALOG.come,
+                    ))
+                    .on_mouse_down(MouseButton::Left, on_close)
+                    .child(crate::motion::rise_in(frame, id, DIALOG.come, 6.)),
+            ),
         ),
     )
     .with_priority(2)
@@ -473,6 +482,7 @@ pub(crate) fn menu_layer<V: 'static>(
     items: Vec<MenuItem>,
     on_pick: impl Fn(&mut V, usize, &mut Window, &mut Context<V>) + 'static,
     on_close: impl Fn(&mut V, &mut Context<V>) + 'static,
+    pop: Pop,
     window: &Window,
     cx: &mut Context<V>,
 ) -> AnyElement {
@@ -559,27 +569,34 @@ pub(crate) fn menu_layer<V: 'static>(
         .children(list);
     let (c1, c2) = (on_close.clone(), on_close);
     deferred(
-        anchored().position(point(px(0.), px(0.))).child(
-            div()
-                .id(SharedString::from(format!("{id}-scrim")))
-                .occlude()
-                .w(size.width)
-                .h(size.height)
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, _, _, cx| {
-                        c1(this, cx);
-                        cx.notify();
-                    }),
-                )
-                .on_mouse_down(
-                    MouseButton::Right,
-                    cx.listener(move |this, _, _, cx| {
-                        c2(this, cx);
-                        cx.notify();
-                    }),
-                )
-                .child(menu),
+        pop.wrap(
+            anchored().position(point(px(0.), px(0.))).child(
+                div()
+                    .id(SharedString::from(format!("{id}-scrim")))
+                    .occlude()
+                    .w(size.width)
+                    .h(size.height)
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, _, cx| {
+                            c1(this, cx);
+                            cx.notify();
+                        }),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, _, _, cx| {
+                            c2(this, cx);
+                            cx.notify();
+                        }),
+                    )
+                    .child(crate::motion::rise_in(
+                        menu,
+                        SharedString::from(format!("{id}-in")),
+                        130,
+                        4.,
+                    )),
+            ),
         ),
     )
     .with_priority(3)
@@ -610,6 +627,11 @@ pub(crate) fn seg_item(
     let tx = theme.foreground;
     div()
         .id(id.into())
+        .child(crate::motion::chosen(
+            on,
+            tx.opacity(0.1),
+            crate::tokens::r2(),
+        ))
         .role(Role::RadioButton)
         .aria_label(label.clone())
         .aria_toggled(if on { Toggled::True } else { Toggled::False })
@@ -622,7 +644,6 @@ pub(crate) fn seg_item(
         .rounded(crate::tokens::r2())
         .text_size(z(13.))
         .cursor_pointer()
-        .when(on, |d| d.bg(theme.foreground.opacity(0.1)))
         .text_color(if on { tx } else { theme.muted_foreground })
         .when(!on, |d| d.hover(|d| d.text_color(tx)))
         .child(label)
@@ -649,14 +670,12 @@ pub(crate) fn seg_button(
         .rounded(crate::tokens::r2())
         .text_size(z(13.))
         .cursor_pointer()
-        .bg(if on { f2 } else { f })
+        .child(crate::motion::glow(Some(f), f2, crate::tokens::r2()))
+        .child(crate::motion::chosen(on, f2, crate::tokens::r2()))
         .text_color(if on {
             theme.foreground
         } else {
             theme.muted_foreground
-        })
-        .when(!on, |d| {
-            d.child(crate::motion::glow(None, f2, crate::tokens::r2()))
         })
         .child(label)
 }

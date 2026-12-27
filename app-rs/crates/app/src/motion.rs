@@ -10,11 +10,21 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration;
 
 use beekumi_themes::ThemeMotion;
 use gpui_kit::*;
+
+mod leave;
+mod press;
+pub mod system;
+
+pub use leave::{inert, kept, kept_open, leaving, Away, Level, Pop, DIALOG, PANEL};
+pub use press::{chosen, press};
+
+use leave::TOUCH;
+use press::{cover, Press};
 
 /// `--motion-x` as f32 bits: 1 on, 0.5 faster, 0 off.
 static MOTION_X: AtomicU32 = AtomicU32::new(0x3f80_0000);
@@ -25,8 +35,12 @@ pub fn x() -> f32 {
 }
 
 /// The factor for the `uiMotion` option (`theme`, `on`, `faster`, `off`) and the theme's own
-/// motion (App.tsx: reduced and off both stop motion).
-pub fn factor(pref: &str, theme: ThemeMotion) -> f32 {
+/// motion (App.tsx: reduced and off both stop motion). `system`: it asks for reduced motion,
+/// which always wins.
+pub fn factor(pref: &str, theme: ThemeMotion, system: bool) -> f32 {
+    if system {
+        return 0.;
+    }
     let motion = match pref {
         "on" => "on",
         "faster" => "faster",
@@ -43,6 +57,8 @@ pub fn factor(pref: &str, theme: ThemeMotion) -> f32 {
 /// The theme's motion as last applied (`theme::apply`) and the option, so either can change.
 static THEME_MOTION: AtomicU32 = AtomicU32::new(0);
 static PREF_MOTION: AtomicU32 = AtomicU32::new(0);
+/// The system asks for less motion (`motion/system.rs`): it wins over both.
+static SYSTEM_REDUCED: AtomicBool = AtomicBool::new(false);
 
 const PREFS: [&str; 4] = ["theme", "on", "faster", "off"];
 
@@ -53,7 +69,13 @@ fn recompute() {
         _ => ThemeMotion::On,
     };
     let pref = PREFS[PREF_MOTION.load(Ordering::Relaxed) as usize % PREFS.len()];
-    MOTION_X.store(factor(pref, theme).to_bits(), Ordering::Relaxed);
+    let system = SYSTEM_REDUCED.load(Ordering::Relaxed);
+    MOTION_X.store(factor(pref, theme, system).to_bits(), Ordering::Relaxed);
+}
+
+fn set_system_reduced(on: bool) {
+    SYSTEM_REDUCED.store(on, Ordering::Relaxed);
+    recompute();
 }
 
 pub fn set_theme_motion(m: ThemeMotion) {
@@ -284,36 +306,25 @@ pub fn reveal<E: IntoElement>(
 }
 
 thread_local! {
-    /// Per key: on or off, and since when (fills that fade between the two).
-    static FILLS: RefCell<HashMap<SharedString, (bool, std::time::Instant)>> =
-        RefCell::new(HashMap::new());
+    /// Per key: how far a fill that fades between on and off is.
+    static FILLS: RefCell<HashMap<SharedString, Level>> = RefCell::new(HashMap::new());
 }
 
-/// How far (0–1, eased) `key`'s fill is toward `on`, recording a change of `on` now.
-fn fill_progress(key: &SharedString, on: Option<bool>) -> (bool, f32) {
+/// How far (0-1) `key`'s fill is toward on, recording a change of `on` now, and whether it moves.
+fn fill_progress(key: &SharedString, on: Option<bool>) -> (f32, bool) {
     FILLS.with(|f| {
         let mut f = f.borrow_mut();
-        let now = std::time::Instant::now();
-        let e = match on {
-            Some(on) => {
-                let e = f
-                    .entry(key.clone())
-                    .or_insert((on, now - Duration::from_secs(1)));
-                if e.0 != on {
-                    *e = (on, now);
-                }
-                *e
-            }
-            None => match f.get(key) {
-                Some(e) => *e,
-                None => return (false, 1.),
+        let level = match on {
+            Some(on) => f.entry(key.clone()).or_insert_with(|| Level::still(on)),
+            None => match f.get_mut(key) {
+                Some(level) => level,
+                None => return (0., false),
             },
         };
-        let t = match ms(120) {
-            Some(d) => (e.1.elapsed().as_secs_f32() / d.as_secs_f32()).min(1.),
-            None => 1.,
-        };
-        (e.0, ui_ease()(t))
+        if let Some(on) = on {
+            level.turn(on, TOUCH);
+        }
+        level.now(TOUCH)
     })
 }
 
@@ -341,9 +352,14 @@ pub fn keep_ticking_while(on: bool) -> impl IntoElement {
     ticking(on)
 }
 
-fn faded(el: Stateful<Div>, on: bool, t: f32, rest: Hsla, fill: Hsla) -> Stateful<Div> {
-    let (from, to) = if on { (rest, fill) } else { (fill, rest) };
-    el.bg(mix(from, to, t)).child(ticking(t < 1.))
+/// The press of a control that already has its corners.
+fn pressed(mut el: Stateful<Div>) -> Stateful<Div> {
+    let radius = el.style().corner_radii.top_left;
+    el.child(press(radius.unwrap_or(px(0.).into())))
+}
+
+fn faded(el: Stateful<Div>, (level, moving): (f32, bool), rest: Hsla, fill: Hsla) -> Stateful<Div> {
+    el.bg(mix(rest, fill, level)).child(ticking(moving))
 }
 
 /// A fill that fades in while `on` and out after (a selected row, a picked option; 120ms).
@@ -354,12 +370,13 @@ pub fn fill_fade(
     rest: Option<Hsla>,
     fill: Hsla,
 ) -> Stateful<Div> {
-    let (on, t) = fill_progress(&key.into(), Some(on));
-    faded(el, on, t, rest.unwrap_or(fill.opacity(0.)), fill)
+    let at = fill_progress(&key.into(), Some(on));
+    faded(el, at, rest.unwrap_or(fill.opacity(0.)), fill)
 }
 
 /// A fill that fades in on hover and out after (`:where(.btn, .cm-it, …) { transition }`,
-/// 120ms). `rest` is the fill without the pointer (None: clear). Use instead of `.hover(bg)`.
+/// 120ms), with the press over it. `rest` is the fill without the pointer (None: clear). Use
+/// instead of `.hover(bg)`, after `.rounded(…)`, which the press follows.
 pub fn hover_fill(
     el: Stateful<Div>,
     key: impl Into<SharedString>,
@@ -367,9 +384,9 @@ pub fn hover_fill(
     hover: Hsla,
 ) -> Stateful<Div> {
     let key = key.into();
-    let (on, t) = fill_progress(&key, None);
+    let at = fill_progress(&key, None);
     let k = key.clone();
-    faded(el, on, t, rest.unwrap_or(hover.opacity(0.)), hover).on_hover(
+    pressed(faded(el, at, rest.unwrap_or(hover.opacity(0.)), hover)).on_hover(
         move |hovered, window, _| {
             fill_progress(&k, Some(*hovered));
             window.refresh();
@@ -386,15 +403,14 @@ pub fn row_fill(
     hover: Hsla,
 ) -> Stateful<Div> {
     let key = key.into();
-    let (on, t) = fill_progress(&key, None);
+    let at = fill_progress(&key, None);
     let k = key.clone();
-    faded(el, on, t, rest.unwrap_or(hover.opacity(0.)), hover).on_hover(
+    pressed(faded(el, at, rest.unwrap_or(hover.opacity(0.)), hover)).on_hover(
         move |hovered, window, _| {
             if *hovered {
                 fill_progress(&k, Some(true));
             } else {
-                let long_ago = std::time::Instant::now() - Duration::from_secs(1);
-                FILLS.with(|f| f.borrow_mut().insert(k.clone(), (false, long_ago)));
+                FILLS.with(|f| f.borrow_mut().insert(k.clone(), Level::still(false)));
             }
             window.refresh();
         },
@@ -402,8 +418,8 @@ pub fn row_fill(
 }
 
 /// The fill under a button's words: `rest`, fading to `lit` while the pointer is on it and
-/// back from wherever it got to. The first child of the button, which it covers; its state
-/// hangs on the button's id, so it needs no key.
+/// back from wherever it got to, and the press over it. The first child of the button, which it
+/// covers; its state hangs on the button's id, so it needs no key.
 pub struct Glow {
     rest: Hsla,
     lit: Hsla,
@@ -420,28 +436,6 @@ pub fn glow(rest: Option<Hsla>, lit: Hsla, radius: impl Into<AbsoluteLength>) ->
 
 /// Wider than this a [`Glow`] is a row of a list, not a button (160px).
 const ROW_REMS: f32 = 10.;
-
-/// A [`Glow`]'s state: hovered or not, since when, and how lit it was then.
-#[derive(Clone, Copy)]
-struct Lit {
-    on: bool,
-    at: std::time::Instant,
-    from: f32,
-}
-
-impl Lit {
-    /// How lit it is (0–1) `ran` (0–1 of the fade's time) after the last change.
-    fn level(&self, ran: f32) -> f32 {
-        let to = if self.on { 1. } else { 0. };
-        self.from + (to - self.from) * ui_ease()(ran)
-    }
-
-    fn ran(&self) -> f32 {
-        ms(120).map_or(1., |d| {
-            (self.at.elapsed().as_secs_f32() / d.as_secs_f32()).min(1.)
-        })
-    }
-}
 
 impl IntoElement for Glow {
     type Element = Self;
@@ -470,12 +464,7 @@ impl Element for Glow {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, ()) {
-        let mut style = Style {
-            position: Position::Absolute,
-            ..Default::default()
-        };
-        style.inset = Edges::all(px(0.).into());
-        (window.request_layout(style, [], cx), ())
+        (cover(window, cx), ())
     }
 
     fn prepaint(
@@ -503,26 +492,22 @@ impl Element for Glow {
         let Some(id) = id else { return };
         let on = hitbox.is_hovered(window);
         let row = bounds.size.width > window.rem_size() * ROW_REMS;
-        let (level, moving) = window.with_element_state(id, |was: Option<Lit>, _| {
-            let now = std::time::Instant::now();
-            let mut lit = was.unwrap_or(Lit {
-                on,
-                at: now,
-                from: if on { 1. } else { 0. },
-            });
-            if lit.on != on {
-                // A row's fill goes at once (`row_fill`), a button's fades out.
-                let from = if row && !on { 0. } else { lit.level(lit.ran()) };
-                lit = Lit { on, at: now, from };
-            }
-            let ran = lit.ran();
-            let moving = ran < 1. && lit.from != if on { 1. } else { 0. };
-            ((lit.level(ran), moving), lit)
-        });
         let radius = self.radius.to_pixels(window.rem_size());
-        let color = mix(self.rest, self.lit, level);
         let radii = Corners::all(radius).clamp_radii_for_quad_size(bounds.size);
-        window.paint_quad(fill(bounds, color).corner_radii(radii));
+        let moving = window.with_element_state(id, |was: Option<(Level, Press)>, window| {
+            let (mut lit, mut press) = was.unwrap_or_else(|| (Level::still(on), Press::default()));
+            if row && !on {
+                // A row's fill goes at once (`row_fill`), a button's fades out.
+                lit = Level::still(false);
+            }
+            lit.turn(on, TOUCH);
+            let (level, fading) = lit.now(TOUCH);
+            let color = mix(self.rest, self.lit, level);
+            window.paint_quad(fill(bounds, color).corner_radii(radii));
+            let solid = self.rest.a > 0.5;
+            let pressing = press.paint(bounds, radii, solid, hitbox, window);
+            (fading || pressing, (lit, press))
+        });
         if moving {
             window.request_animation_frame();
         }
@@ -685,15 +670,14 @@ impl Element for Glide {
 
 /// The ink that goes with [`hover_fill`]'s fade under `key`: `rest`, and `lit` while hovered.
 pub fn hover_ink(key: impl Into<SharedString>, rest: Hsla, lit: Hsla) -> Hsla {
-    let (on, t) = fill_progress(&key.into(), None);
-    mix(rest, lit, if on { t } else { 1. - t })
+    mix(rest, lit, fill_progress(&key.into(), None).0)
 }
 
 /// The element [`hover_fill`] draws under `key` went away with the pointer on it: nothing tells
 /// it that the pointer left.
 pub fn hover_gone(key: impl Into<SharedString>) {
     let key = key.into();
-    if fill_progress(&key, None).0 {
+    if hovered(key.clone()) {
         fill_progress(&key, Some(false));
     }
 }
@@ -701,7 +685,8 @@ pub fn hover_gone(key: impl Into<SharedString>) {
 /// Whether the pointer is on the element [`hover_fill`] draws under `key`: for what its layout
 /// needs, as `group_hover` only changes how it paints.
 pub fn hovered(key: impl Into<SharedString>) -> bool {
-    fill_progress(&key.into(), None).0
+    let key = key.into();
+    FILLS.with(|f| f.borrow().get(&key).is_some_and(Level::on))
 }
 
 /// `a` → `b` at `t`, in RGB (as CSS transitions blend colors).
@@ -993,12 +978,16 @@ mod tests {
     #[test]
     fn motion_follows_the_option_and_the_theme() {
         use beekumi_themes::ThemeMotion as M;
-        assert_eq!(super::factor("theme", M::On), 1.);
-        assert_eq!(super::factor("theme", M::Reduced), 0.);
-        assert_eq!(super::factor("theme", M::Off), 0.);
-        assert_eq!(super::factor("faster", M::Off), 0.5);
-        assert_eq!(super::factor("on", M::Off), 1.);
-        assert_eq!(super::factor("off", M::On), 0.);
+        assert_eq!(super::factor("theme", M::On, false), 1.);
+        assert_eq!(super::factor("theme", M::Reduced, false), 0.);
+        assert_eq!(super::factor("theme", M::Off, false), 0.);
+        assert_eq!(super::factor("faster", M::Off, false), 0.5);
+        assert_eq!(super::factor("on", M::Off, false), 1.);
+        assert_eq!(super::factor("off", M::On, false), 0.);
+        // The system's reduced motion wins over every choice.
+        for pref in ["theme", "on", "faster", "off"] {
+            assert_eq!(super::factor(pref, M::On, true), 0.);
+        }
     }
 
     #[test]

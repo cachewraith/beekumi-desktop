@@ -412,6 +412,7 @@ impl FilesView {
         let link = move |id: &'static str, label: String| {
             div()
                 .id(id)
+                .child(crate::motion::press(crate::tokens::r1()))
                 .role(Role::Button)
                 .aria_label(label.clone())
                 .cursor_pointer()

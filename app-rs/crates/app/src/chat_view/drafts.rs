@@ -342,14 +342,19 @@ impl ChatView {
 
     /// The stash's list above the box (`stash-pop`): each prompt's first line and age, ×
     /// deletes; a line on how to use it when empty.
-    pub(super) fn stash_menu(&self, max_h: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (list, at) = self.drafts.stash.as_ref()?;
+    pub(super) fn stash_menu(
+        &self,
+        list: &[Stashed],
+        at: usize,
+        max_h: f32,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let theme = cx.theme().clone();
         let now = beekumi_usage::now_ms();
         let group = SharedString::from("stash-row");
         let rows = list.iter().enumerate().map(|(i, s)| {
             let (pick, del) = (s.id.clone(), s.id.clone());
-            let on = i == *at;
+            let on = i == at;
             // The whole prompt as its title, cut at 400 characters (`StashMenu.tsx`).
             let tip: SharedString = if s.text.chars().count() > 400 {
                 format!("{}…", s.text.chars().take(400).collect::<String>())
@@ -450,35 +455,33 @@ impl ChatView {
         } else {
             div().flex().flex_col().children(rows).into_any_element()
         };
-        Some(
-            super::pickers::pop_frame("stash-pop", 420., cx)
-                // Never past the pane: over the box, or under it (#260).
-                .max_h(px(max_h))
-                .role(Role::Dialog)
-                .aria_label(t!("Stashed prompts"))
-                .child(
-                    div()
-                        .px_2()
-                        .pt_1()
-                        .pb_1()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .text_xs()
-                        .text_color(theme.muted_foreground)
-                        .child(t!("Stashed prompts"))
-                        .child(
-                            div()
-                                .px_1()
-                                .rounded(crate::tokens::r1())
-                                .border_1()
-                                .border_color(theme.border)
-                                .child(stash_hint()),
-                        ),
-                )
-                .child(body)
-                .into_any_element(),
-        )
+        super::pickers::pop_frame("stash-pop", 420., cx)
+            // Never past the pane: over the box, or under it (#260).
+            .max_h(px(max_h))
+            .role(Role::Dialog)
+            .aria_label(t!("Stashed prompts"))
+            .child(
+                div()
+                    .px_2()
+                    .pt_1()
+                    .pb_1()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .text_xs()
+                    .text_color(theme.muted_foreground)
+                    .child(t!("Stashed prompts"))
+                    .child(
+                        div()
+                            .px_1()
+                            .rounded(crate::tokens::r1())
+                            .border_1()
+                            .border_color(theme.border)
+                            .child(stash_hint()),
+                    ),
+            )
+            .child(body)
+            .into_any_element()
     }
 }
 

@@ -264,6 +264,7 @@ struct TextDoc {
 }
 
 /// The menu of a row (None: the empty part of the tree).
+#[derive(Clone)]
 struct RowMenu {
     row: Option<Row>,
     at: Point<Pixels>,

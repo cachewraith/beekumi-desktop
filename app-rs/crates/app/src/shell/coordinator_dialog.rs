@@ -135,7 +135,7 @@ impl RunDialog {
         now: i64,
         say: impl Fn(i64) -> String,
         set: impl Fn(&mut Limits, i64) + 'static,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
         if !choices.contains(&now) {

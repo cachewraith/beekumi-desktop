@@ -887,6 +887,7 @@ impl AuthGate {
             .text_color(if strong && on { p.tx } else { p.mu })
             .when(on, |d| {
                 d.cursor_pointer()
+                    .child(crate::motion::press(crate::tokens::r1()))
                     .tab_ring(cx.theme().ring)
                     .hover(move |d| d.text_color(p.tx).underline())
             })
@@ -924,7 +925,6 @@ impl AuthGate {
             .when(on, |d| {
                 d.cursor_pointer()
                     .tab_ring(cx.theme().ring)
-                    .active(|s| s.opacity(0.85))
                     .child(crate::motion::glow(Some(rest), lit, r3))
             })
             .when(!on, |d| d.bg(rest))

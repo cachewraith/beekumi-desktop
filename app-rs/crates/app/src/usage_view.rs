@@ -397,6 +397,7 @@ impl UsageView {
             });
         let button = div()
             .id(id)
+            .child(crate::motion::press(crate::tokens::r1()))
             .group(group.clone())
             .role(Role::Button)
             .aria_label(match on {
@@ -544,6 +545,7 @@ impl Render for UsageView {
             let title = tr(title);
             div()
                 .id(SharedString::from(format!("range-{label}")))
+                .child(crate::motion::chosen(on, fill2, crate::tokens::r1()))
                 .role(Role::RadioButton)
                 .aria_label(tr(name))
                 .aria_toggled(if on { Toggled::True } else { Toggled::False })
@@ -556,7 +558,7 @@ impl Render for UsageView {
                 .rounded(crate::tokens::radius(crate::tokens::R1))
                 .text_size(z(13.))
                 .cursor_pointer()
-                .when(on, |d| d.bg(fill2).text_color(theme.foreground))
+                .when(on, |d| d.text_color(theme.foreground))
                 .when(!on, |d| {
                     d.text_color(theme.muted_foreground)
                         .hover(|s| s.text_color(theme.foreground))

@@ -897,7 +897,7 @@ impl SettingsView {
         current: Option<usize>,
         enabled: bool,
         on_pick: impl Fn(&mut Self, usize, &mut Window, &mut Context<Self>) + 'static,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         self.select_sized(
@@ -926,7 +926,7 @@ impl SettingsView {
         enabled: bool,
         size: PickSize,
         on_pick: impl Fn(&mut Self, usize, &mut Window, &mut Context<Self>) + 'static,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let id: SharedString = id.into();
@@ -1058,7 +1058,8 @@ impl SettingsView {
                 .absolute()
                 .size_full()
             });
-        let menu = open.then(|| {
+        let pop = crate::motion::kept_open(SharedString::from(format!("{id}-pop")), open, window);
+        let menu = pop.map(|pop| {
             let size = window.viewport_size();
             let count = options.len();
             let items = options.into_iter().enumerate().map(|(i, label)| {
@@ -1068,6 +1069,7 @@ impl SettingsView {
                 // chosen one `--fill2`.
                 div()
                     .id(SharedString::from(format!("{id}-opt-{i}")))
+                    .child(crate::motion::press(crate::tokens::r2()))
                     .role(Role::ListBoxOption)
                     .aria_label(label.clone())
                     .aria_selected(on)
@@ -1137,31 +1139,35 @@ impl SettingsView {
                 .bottom_0()
                 .child(
                     deferred(
-                        anchored().position(point(px(0.), px(0.))).child(
-                            div()
-                                .id("pick-scrim")
-                                .w(size.width)
-                                .h(size.height)
-                                .occlude()
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(|this, _, _, cx| {
-                                        this.open_pick = None;
-                                        cx.stop_propagation();
-                                        cx.notify();
-                                    }),
-                                ),
+                        pop.layer(
+                            anchored().position(point(px(0.), px(0.))).child(
+                                div()
+                                    .id("pick-scrim")
+                                    .w(size.width)
+                                    .h(size.height)
+                                    .occlude()
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(|this, _, _, cx| {
+                                            this.open_pick = None;
+                                            cx.stop_propagation();
+                                            cx.notify();
+                                        }),
+                                    ),
+                            ),
                         ),
                     )
                     .with_priority(2),
                 )
                 .child(
                     deferred(
-                        anchored()
-                            .anchor(Anchor::TopRight)
-                            .snap_to_window_with_margin(cpx(8.))
-                            // `refresh-pop` 130ms.
-                            .child(crate::motion::rise_in(list, "pick-list-in", 130, 4.)),
+                        pop.wrap(
+                            anchored()
+                                .anchor(Anchor::TopRight)
+                                .snap_to_window_with_margin(cpx(8.))
+                                // `refresh-pop` 130ms.
+                                .child(crate::motion::rise_in(list, "pick-list-in", 130, 4.)),
+                        ),
                     )
                     .with_priority(3),
                 )
@@ -1177,7 +1183,7 @@ impl SettingsView {
     }
 
     /// One `prefs` row: a switch, a pick or a stepper, drawn the same way for every option.
-    fn pref_row(&mut self, item: &Item, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn pref_row(&mut self, item: &Item, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let off = item.needs_notify && !self.config.settings.notify_panes;
         let title = tr(item.title);
         let desc = item.desc.map(|d| SharedString::from(tr(d)));
@@ -1246,7 +1252,7 @@ impl SettingsView {
         &mut self,
         title: Option<&'static str>,
         items: &[Item],
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let hair = hair(cx);
@@ -1264,7 +1270,11 @@ impl SettingsView {
     }
 
     /// A page's sections, or the search's hits grouped by page.
-    fn body(&mut self, window: &Window, cx: &mut Context<Self>) -> (SharedString, Vec<AnyElement>) {
+    fn body(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (SharedString, Vec<AnyElement>) {
         let theme = cx.theme().clone();
         let query = self.query(cx);
         let sec_title = |t: &'static str| {
@@ -1367,7 +1377,7 @@ impl SettingsView {
     }
 
     /// `.set-pick`: a dropdown of the pages, 46% of the row.
-    fn page_picker(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn page_picker(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let pages = self.pages();
         let ids: Vec<PageId> = pages.iter().map(|p| p.id).collect();
         let pick = self.select_sized(
@@ -1397,7 +1407,7 @@ impl SettingsView {
             .into_any_element()
     }
 
-    fn nav(&mut self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn nav(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let theme = cx.theme().clone();
         let searching = !self.query(cx).is_empty();
         let narrow = self.narrow();

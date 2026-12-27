@@ -814,6 +814,7 @@ impl AboutView {
             .child(
                 div()
                     .id("ab-all")
+                    .child(crate::motion::press(crate::tokens::r1()))
                     .a11y_button(t!("Release notes on GitHub"))
                     .mt(z(10.))
                     .px(z(12.))

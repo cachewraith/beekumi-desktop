@@ -63,6 +63,7 @@ impl ToolsSection {
         let p = pal(cx);
         div()
             .id(id)
+            .child(crate::motion::press(crate::tokens::r2()))
             .role(Role::Switch)
             .aria_label(title)
             .aria_toggled(if on { Toggled::True } else { Toggled::False })

@@ -254,18 +254,20 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let (pane_id, at) = self.pane_menu.clone()?;
+        let ((pane_id, at), pop) =
+            crate::motion::kept("pane-menu-open", self.pane_menu.clone(), window)?;
         let items = self.pane_menu_items(&pane_id, cx);
-        let card = self.menu_card(
+        let card = self.menu_card_as(
             "pane-menu",
             t!("Pane actions"),
             items,
             None,
             |this, (id, act), window, cx| this.run_pane_act(id, act, window, cx),
+            pop,
             window,
             cx,
         );
-        Some(self.menu_layer("pane-menu-scrim", at, card, window, cx))
+        Some(self.menu_layer("pane-menu-scrim", at, card, pop, window, cx))
     }
 
     /// `closePane` from the UI: a pane still working asks first.

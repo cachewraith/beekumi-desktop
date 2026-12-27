@@ -1018,7 +1018,6 @@ impl ChatView {
     fn close_popovers(&mut self, cx: &mut Context<Self>) {
         self.picker = None;
         self.saved_menu = false;
-        self.model_tab = None;
         self.account_picker = None;
         self.x.close_later();
         self.x.bypass_confirm = false;
@@ -2011,6 +2010,8 @@ impl Render for ChatView {
         self.sync_announce();
         let question = cards::question_card(self, window, cx);
         let viewer = self.image_viewer(window, cx);
+        let reply = self.reply_button(window, cx);
+        let saved = self.saved_note(window, cx);
         let empty = self.thread.items.is_empty();
         let view = cx.entity();
         let thread = list(self.list.clone(), move |ix, window, cx| {
@@ -2091,7 +2092,7 @@ impl Render for ChatView {
                             .child(self.glide_layer(cx)),
                     )
                     .children(jump)
-                    .children(self.saved_note(cx))
+                    .children(saved)
                     .children(find),
             )
             .children(ghost)
@@ -2111,7 +2112,7 @@ impl Render for ChatView {
             .child(self.drop_veil(cx))
             .children(self.rewind_dialog(cx))
             .children(self.popover_scrim(window, cx))
-            .children(self.reply_button(cx))
+            .children(reply)
             .children(viewer)
             .child(self.announcer());
         match &self.side {
@@ -2218,9 +2219,14 @@ impl ChatView {
                 .map(|d| {
                     if ghost {
                         d.text_color(pal.mu)
-                            .hover(|d| d.bg(pal.fill).text_color(pal.tx))
+                            .child(crate::motion::glow(None, pal.fill, crate::tokens::r2()))
+                            .hover(|d| d.text_color(pal.tx))
                     } else {
-                        d.text_color(pal.tx).bg(pal.fill).hover(|d| d.bg(pal.fill2))
+                        d.text_color(pal.tx).child(crate::motion::glow(
+                            Some(pal.fill),
+                            pal.fill2,
+                            crate::tokens::r2(),
+                        ))
                     }
                 })
         };
@@ -2307,7 +2313,7 @@ impl ChatView {
 
     /// The box (`cc`): the `/` menu over it; quotes, reports, files and images; the text;
     /// then the chips, send later, race, mic, attach, stop and send.
-    fn composer_box(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn composer_box(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         // `.cc-box` (parts.css over refresh.css): no border, radius 16 on `--panel`; a hairline
         // ring of `--edge` (0.5px dark, 1px light) and a soft drop shadow; focused, the ring is
@@ -2333,10 +2339,11 @@ impl ChatView {
         let waits = busy && !self.steers();
         let can_send = self.can_send(cx);
         let menu = self.menu_list(window, cx).or_else(|| {
-            let n = self.drafts.stash.as_ref().map_or(0, |(l, _)| l.len());
-            let place = self.menu_place(30. * n as f32 + 64., 420.);
-            self.stash_menu(place.max_h, cx)
-                .map(|m| self.box_popup(m, place, false))
+            let open = self.drafts.stash.clone();
+            let ((list, at), pop) = crate::motion::kept("stash-open", open, window)?;
+            let place = self.menu_place(30. * list.len() as f32 + 64., 420.);
+            let menu = self.stash_menu(&list, at, place.max_h, cx);
+            Some(self.box_popup(pop.wrap(menu), place, false))
         });
         let images = (!self.images.is_empty()).then(|| self.image_row(cx));
         div()
@@ -2452,9 +2459,10 @@ impl ChatView {
                             .gap_1()
                             .when(collapsed, |d| d.flex_none())
                             .when(!collapsed, |d| {
-                                let mut extras = self.more_buttons(cx);
+                                let mut extras = self.more_buttons(window, cx);
                                 extras.push(self.mic_button(cx));
-                                let choices = self.fold_control(self.choices_row(cx), true, cx);
+                                let choices =
+                                    self.fold_control(self.choices_row(window, cx), true, cx);
                                 let tight = (1. ..=extras::TIGHT_BOX).contains(&self.box_w.get());
                                 d.when(tight, |d| d.flex_wrap())
                                     .child(if tight {
@@ -2613,6 +2621,7 @@ impl ChatView {
             rows.push(
                 div()
                     .id(SharedString::from(format!("menu-{i}")))
+                    .child(crate::motion::press(crate::tokens::r3()))
                     .role(Role::ListItem)
                     .aria_label(match item.group {
                         SlashGroup::Chat => format!("{}, {}", item.name, item.description),
@@ -2773,9 +2782,11 @@ impl ChatView {
                     this.open_viewer(all, i, window, cx)
                 }))
                 .child(img(image.clone()).size_full().object_fit(ObjectFit::Cover))
+                .child(crate::motion::press(crate::tokens::r2()))
                 .child(
                     div()
                         .id(SharedString::from(format!("unattach-{i}")))
+                        .child(crate::motion::press(px(999.)))
                         .a11y_button(t!("Remove image"))
                         // `.cc-img-x`: an 18px circle 3px in, black at 65%, a white 10px ×.
                         .absolute()

@@ -344,6 +344,7 @@ impl ChatView {
         let toggle = key.clone();
         let sum = div()
             .id(SharedString::from(format!("cfiles-{id}")))
+            .child(crate::motion::press(crate::tokens::r1()))
             .role(Role::Button)
             .aria_label(tn!(n, "{n} file changed", "{n} files changed"))
             .aria_expanded(open)
@@ -369,6 +370,7 @@ impl ChatView {
             }));
         let go = div()
             .id(SharedString::from(format!("cfiles-go-{id}")))
+            .child(crate::motion::press(crate::tokens::r1()))
             .a11y_button(t!("View diff"))
             .min_h(cpx(24.))
             .flex()
@@ -392,6 +394,7 @@ impl ChatView {
                     let tip: SharedString = t!("{path}: open the file", path = f.path).into();
                     div()
                         .id(SharedString::from(format!("cfile-{id}-{}", f.path)))
+                        .child(crate::motion::press(crate::tokens::r1()))
                         .a11y_button(tip.clone())
                         .min_h(cpx(24.))
                         .flex()
