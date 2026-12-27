@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-27
+
+- [chat] The 2.19 timeline is back for an agent's steps: a line, a dot per step, Working at its end; also in the side chat (#297) (files: chat_view.rs, chat_view/{timeline,steps,working,side,plan,cards,extras}.rs)
+- [agent-tools] A chat can list, read and search its project's other chats, read only and off by default; `@` names one, "Read chat …" opens it; `beekumi chats` (#298) (files: core/agent_tools/chats.rs, chat/{peers,cli_sessions,search}.rs, shell/peers.rs, docs/adr/0012-chats-read-chats.md, docs/GUIDE.md)
+- [terminal] A new CLI chat starts its process during the opening animation, says "Starting Claude…" after 150 ms, keeps early keys until the CLI reads them, answers colour and size questions, and no longer redraws the other terminals, files and diffs (#296) (files: terminal.rs, terminal/start.rs, shell.rs, shell/{grid_motion,sidebar,app_state}.rs, tests/fixtures/fake-cli-start.py)
+- [icons] Colour icons are drawn at the screen's exact pixels, nine empty or cut-off ones are whole, and a project can have your own picture, read in a process of its own (#295) (files: crates/icons, colour_icon.rs, main.rs, shell/sidebar.rs, shell/sidebar/own_icons.rs)
+- [sidebar] 14px icons on the rail (#294) (files: shell/sidebar/rail.rs, docs/ui-291/TOKENS.md)
+- [bots] Telegram answers arrive formatted (#292); voice notes become text on this computer (#293) (files: bots/src/{format,voice,brain,telegram,bots,book}.rs, voice/src/{note,lib}.rs, chat/src/{sent,acp}.rs, app/src/{voice,shell/bots}.rs)
+- [changes] History's text starts beside the graph; each row was as wide as the busiest one (#299) (files: changes/history.rs, git/src/commit_graph.rs)
+
 ## 2026-12-26
 
 - [release] 2.20.0 published; Homebrew, winget and AUR files point at it (files: packaging/{homebrew,winget,aur}/*, docs/TODO.md)

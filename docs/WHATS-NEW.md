@@ -1,3 +1,21 @@
+# What's new in the next version: CLI chats that open at once, chats that read each other, and your own project icons
+
+| New | What it does |
+|---|---|
+| CLI chats open faster | A new chat in a CLI's own screen starts while the pane is still opening, and says "Starting Claude…" if it takes a moment. What you type early waits until the CLI can read it |
+| Chats read each other | Turn on **Let chats read each other** on a project's page, then type `@` to name a chat. The agent reads what was said there. It can't send, start or change anything, and never sees another project |
+| Steps on a line | What an agent did is joined by a line again, with a dot that shows which step runs, waits or failed, and Working at its end |
+| Your own project icons | Add a picture from your computer as a project's icon: SVG, PNG, JPG, WebP or ICO. All project and file icons are sharper, and the ones that were empty are back |
+| Telegram | Answers arrive formatted: bold, lists, code, links and tables. Send a voice message and your computer turns it into text for the agent; the bot shows what it heard. Approvals stay on the buttons |
+
+| Fix | What changed |
+|---|---|
+| History | Commits stand right beside the graph, also when an old part has many branches |
+| Several terminals | One that prints no longer redraws the other terminals, files and diffs |
+| Icon rail | Its icons are a little smaller |
+
+---
+
 # What's new in 2.20.0: Wraithgrid is now Beekumi, with a new look and chats that keep running
 
 *v2.20.0 · 2026-12-26*
