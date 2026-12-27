@@ -848,6 +848,9 @@ impl Drop for SideChat {
     }
 }
 
+/// Between two rows of the side chat (CSS px).
+const GAP: f32 = 6.;
+
 impl Render for SideChat {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         cards::fit_verbs(window);
@@ -874,7 +877,19 @@ impl Render for SideChat {
                     .into_any_element(),
             );
         }
-        let live = super::steps::in_running_turn(&items, busy, self.thread.turn_started_at);
+        // The chat's timeline, with every step shown (the side chat folds no run).
+        let opened = std::collections::HashSet::new();
+        let mut o = super::steps::PlanOptions::new(busy, &opened, "", "");
+        o.turn_started_at = self.thread.turn_started_at;
+        o.thinking = super::steps::Thinking::Hidden;
+        o.fold = false;
+        let mut plan = super::steps::plan_steps(&items, &o);
+        // The chat's working line: no question waits and no answer streams in.
+        let working = busy && !waiting && streaming.is_none();
+        if working {
+            plan.run_to_working();
+        }
+        let scale = window.scale_factor();
         for (ix, it) in items.iter().enumerate() {
             match it {
                 ChatItem::User {
@@ -1010,7 +1025,18 @@ impl Render for SideChat {
                 }
                 // The chat's own tool card (`ToolCard`): a line that opens, its state, the
                 // question line when Claude asks.
-                ChatItem::Tool(t) => rows.push(cards::tool_card(self, ix, t, live(ix, it), cx)),
+                ChatItem::Tool(t) => {
+                    let row = &plan.rows[ix];
+                    let card = cards::tool_card(self, ix, t, row.current, cx);
+                    let card =
+                        super::timeline::on_timeline(&self.key, it, row, None, scale, card, cx);
+                    rows.push(if row.joined {
+                        // No gap, so the line is unbroken.
+                        div().mb(cpx(-GAP)).child(card).into_any_element()
+                    } else {
+                        card
+                    });
+                }
                 ChatItem::Notice { level, text, .. } if *level != ItemLevel::Divider => rows.push(
                     div()
                         .text_size(cpx(13.))
@@ -1032,13 +1058,14 @@ impl Render for SideChat {
                 _ => {}
             }
         }
-        // The chat's working line: the logo popping, "Working" / "Thinking", the time.
-        if busy && !waiting && streaming.is_none() {
+        // The logo popping, "Working" / "Thinking", the time.
+        if working {
             let (cli, name) = self.logo.clone();
             rows.push(super::working::working_row(
                 &self.key,
                 &self.thread,
                 (&cli, &name),
+                plan.tip.then_some(scale),
                 cx,
             ));
         }
@@ -1155,7 +1182,7 @@ impl Render for SideChat {
                             .pb(cpx(8.))
                             .flex()
                             .flex_col()
-                            .gap(cpx(6.))
+                            .gap(cpx(GAP))
                             .children(rows),
                     ),
             )

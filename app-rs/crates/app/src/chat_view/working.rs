@@ -232,7 +232,7 @@ impl ChatView {
 
     /// "Thinking" / "Working" under the last row while a turn runs, with its time
     /// (`chat-working`).
-    pub(super) fn working_line(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn working_line(&self, scale: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.working_shown() {
             return None;
         }
@@ -243,6 +243,7 @@ impl ChatView {
             &self.pane_id,
             &self.thread,
             (&self.setup.cli, &name),
+            self.plan.tip.then_some(scale),
             cx,
         ))
     }
@@ -250,11 +251,13 @@ impl ChatView {
 
 /// The working line of a thread that runs (`chat-working`): the CLI's logo popping, "Working"
 /// after a step or text, else "Thinking", and the turn's time from two seconds. Drawn by the
-/// chat and its side chat (#239); `key` keeps their animations apart.
+/// chat and its side chat (#239); `key` keeps their animations apart. `tip`, the screen's
+/// scale, when a run's line comes down into the logo (`sp-tip`).
 pub(super) fn working_row(
     key: &str,
     thread: &beekumi_chat::ChatThread,
     (cli, name): (&str, &str),
+    tip: Option<f32>,
     cx: &App,
 ) -> AnyElement {
     let label = match thread.items.last() {
@@ -273,6 +276,20 @@ pub(super) fn working_row(
         .items_center()
         .gap(cpx(9.))
         .text_size(cpx(13.))
+        .when_some(tip, |d, scale| {
+            use super::timeline::{spine, LINE_X};
+            let s = spine(crate::tokens::zoom(), scale, 26., 5.);
+            // The logo (15px) is centred on the line, which ends just above its middle.
+            d.pl(cpx(LINE_X - 7.5)).child(
+                div()
+                    .absolute()
+                    .left(px(s.line_left))
+                    .top_0()
+                    .h(cpx(11.))
+                    .w(px(s.line_w))
+                    .bg(cx.theme().input),
+            )
+        })
         .child(logo)
         .child(shimmer_label(
             label,
