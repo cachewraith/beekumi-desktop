@@ -17,7 +17,7 @@ use super::menu::MenuItem;
 use super::sidebar::pal;
 use super::*;
 use crate::chat_places::{row_state, RowTone};
-use crate::tokens::{radius, FILL, FILL2, PRESS, R2, TEXT_UI};
+use crate::tokens::{radius, FILL, FILL2, R2, TEXT_UI};
 
 /// The row's height.
 pub(super) const BAR: f32 = 40.;
@@ -564,7 +564,7 @@ impl Shell {
             Some(RowTone::Warn) if status == Some("login") => icon("Login", p.warn),
             Some(RowTone::Warn) => icon("Shield", p.warn),
             Some(RowTone::Bad) => icon("Error", p.err),
-            Some(RowTone::Working) if status != Some("starting") => {
+            Some(RowTone::Working) if status == Some("running") => {
                 sidebar::turning_logo(&cli, &name, 14., &p)
             }
             _ => sidebar::provider_logo(&cli, &name, 14., &p),
@@ -862,7 +862,6 @@ impl Shell {
             .cursor_pointer()
             .when(carried, |d| d.opacity(0.4))
             .hover(|s| s.text_color(p.tx))
-            .active(move |s| s.bg(p.tx.opacity(PRESS)))
             .child(crate::motion::glow(rest, p.tx.opacity(FILL2), r))
             .child(
                 canvas(
@@ -1001,7 +1000,6 @@ impl Shell {
             .justify_center()
             .rounded(r)
             .cursor_pointer()
-            .active(move |s| s.bg(p.tx.opacity(PRESS)))
             .child(crate::motion::glow(
                 open.then(|| p.tx.opacity(FILL2)),
                 p.tx.opacity(FILL2),
@@ -1056,7 +1054,8 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let (menu, at) = self.tabs.menu.clone()?;
+        let ((menu, at), pop) =
+            crate::motion::kept("tab-menu-open", self.tabs.menu.clone(), window)?;
         let p = pal(cx);
         let icon = |name: &str| crate::icons::named_or_blank(name, z(14.), p.mu);
         let (id, label, items) = match &menu {
@@ -1109,16 +1108,17 @@ impl Shell {
                 ("choice-menu", c.label, items)
             }
         };
-        let card = self.menu_card(
+        let card = self.menu_card_as(
             id,
             label,
             items,
             Some(MENU_W),
             |this, (key, act), window, cx| this.run_tab_menu(&key, act, window, cx),
+            pop,
             window,
             cx,
         );
-        Some(self.menu_layer("tab-menu-scrim", at, card, window, cx))
+        Some(self.menu_layer("tab-menu-scrim", at, card, pop, window, cx))
     }
 
     fn run_tab_menu(&mut self, key: &str, act: Act, window: &mut Window, cx: &mut Context<Self>) {
@@ -1259,7 +1259,6 @@ impl Shell {
             .justify_center()
             .rounded(r)
             .cursor_pointer()
-            .active(move |s| s.bg(p.tx.opacity(PRESS)))
             .child(crate::motion::glow(
                 on.then(|| p.tx.opacity(FILL2)),
                 p.tx.opacity(FILL2),

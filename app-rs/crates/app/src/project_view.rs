@@ -63,6 +63,7 @@ fn summary(folder: Option<String>, open: usize, history: usize) -> String {
 }
 
 /// Asked before a chat is deleted: (pane, title, open, busy).
+#[derive(Clone)]
 struct Confirm {
     pane: String,
     title: String,
@@ -246,8 +247,9 @@ impl ProjectView {
     }
 
     /// Open (or Reopen) and Delete chat…, like the row's click and its trash button.
-    fn row_menu(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (pane, open, at) = self.menu.clone()?;
+    fn row_menu(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let ((pane, open, at), pop) =
+            crate::motion::kept("pj-menu-open", self.menu.clone(), window)?;
         let p = pal(cx);
         let size = window.viewport_size();
         let item = |id: &'static str, label: &'static str, icon: Option<&str>, danger: bool| {
@@ -319,21 +321,23 @@ impl ProjectView {
         // A scrim over the window closes the menu on any click outside it.
         Some(
             deferred(
-                anchored().position(point(px(0.), px(0.))).child(
-                    div()
-                        .id("pj-scrim")
-                        .occlude()
-                        .w(size.width)
-                        .h(size.height)
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |this, _, _, cx| close(this, cx)),
-                        )
-                        .on_mouse_down(
-                            MouseButton::Right,
-                            cx.listener(move |this, _, _, cx| close(this, cx)),
-                        )
-                        .child(crate::motion::fade_in(menu, "pj-menu-in", 110)),
+                pop.wrap(
+                    anchored().position(point(px(0.), px(0.))).child(
+                        div()
+                            .id("pj-scrim")
+                            .occlude()
+                            .w(size.width)
+                            .h(size.height)
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |this, _, _, cx| close(this, cx)),
+                            )
+                            .on_mouse_down(
+                                MouseButton::Right,
+                                cx.listener(move |this, _, _, cx| close(this, cx)),
+                            )
+                            .child(crate::motion::fade_in(menu, "pj-menu-in", 110)),
+                    ),
                 ),
             )
             .with_priority(1)
@@ -356,53 +360,56 @@ impl ProjectView {
         let p = pal(cx);
         let del_label = t!("Delete {title}", title = title);
         let name = account.map_or("shell", |a| a.name.as_str());
-        let row = div()
-            .id(SharedString::from(id))
-            .a11y_button(format!("{title} ({name})"))
-            .cursor_pointer();
-        let row = page::line(row, 40., cx)
-            .flex_1()
-            .min_w(px(0.))
-            // Room for the trash button.
-            .pr(z(40.))
-            .child(match account {
-                Some(a) => crate::shell::provider_mark(a.cli.as_str(), &a.name, 14., cx),
-                None => crate::icons::named_or_blank("Terminal", z(14.), p.fa).into_any_element(),
-            })
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.))
-                    .truncate()
-                    .font_weight(if loud {
-                        FontWeight::MEDIUM
-                    } else {
-                        FontWeight::NORMAL
-                    })
-                    .text_color(p.tx)
-                    .child(title),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .max_w(z(150.))
-                    .truncate()
-                    .text_size(z(12.))
-                    .text_color(p.fa)
-                    .child(name.to_string()),
-            )
-            .child(
-                div()
-                    .min_w(z(72.))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_end()
-                    .gap(z(6.))
-                    .text_size(z(12.))
-                    .text_color(p.fa)
-                    .child(state),
-            );
+        let row = page::line(
+            div()
+                .id(SharedString::from(id))
+                .a11y_button(format!("{title} ({name})"))
+                .cursor_pointer(),
+            40.,
+            cx,
+        )
+        .flex_1()
+        .min_w(px(0.))
+        // Room for the trash button.
+        .pr(z(40.))
+        .child(match account {
+            Some(a) => crate::shell::provider_mark(a.cli.as_str(), &a.name, 14., cx),
+            None => crate::icons::named_or_blank("Terminal", z(14.), p.fa).into_any_element(),
+        })
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.))
+                .truncate()
+                .font_weight(if loud {
+                    FontWeight::MEDIUM
+                } else {
+                    FontWeight::NORMAL
+                })
+                .text_color(p.tx)
+                .child(title),
+        )
+        .child(
+            div()
+                .flex_none()
+                .max_w(z(150.))
+                .truncate()
+                .text_size(z(12.))
+                .text_color(p.fa)
+                .child(name.to_string()),
+        )
+        .child(
+            div()
+                .min_w(z(72.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_end()
+                .gap(z(6.))
+                .text_size(z(12.))
+                .text_color(p.fa)
+                .child(state),
+        );
         let trash = div()
             .id(SharedString::from(trash_id))
             .a11y_button(del_label)
@@ -453,6 +460,7 @@ impl Render for ProjectView {
             }
         }
         let row_menu = self.row_menu(window, cx);
+        let confirm = crate::motion::kept("pj-delete-open", self.confirm.clone(), window);
         let Some(ws) = self
             .config
             .workspaces
@@ -518,10 +526,11 @@ impl Render for ProjectView {
                 .text_color(color)
                 .when(busy, |d| {
                     let id = SharedString::from(format!("pj-spin-{}", pn.id));
+                    let working = crate::theme::working(cx);
                     d.child(if status == Some("background") {
-                        page::spinner_bg(id, 11., p.ok)
+                        page::spinner_bg(id, 11., working)
                     } else {
-                        page::spinner(id, 11., p.ok)
+                        page::spinner(id, 11., working)
                     })
                 })
                 .when(status == Some("background"), |d| {
@@ -710,7 +719,7 @@ impl Render for ProjectView {
                     .track_scroll(&self.scroll)
                     .child(crate::motion::rise_in(column, "pj-rise", 190, 6.)),
             )
-            .when_some(self.confirm.as_ref(), |d, c| {
+            .when_some(confirm, |d, (c, pop)| {
                 let (ws_id, pane) = (ws.id.clone(), c.pane.clone());
                 let body = if c.open {
                     t!(
@@ -776,6 +785,7 @@ impl Render for ProjectView {
                         this.confirm = None;
                         cx.notify();
                     }),
+                    pop,
                     window,
                     cx,
                 ))

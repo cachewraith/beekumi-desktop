@@ -369,6 +369,7 @@ impl AccountsView {
         let link = |id: &'static str, text: &'static str| {
             div()
                 .id(id)
+                .child(crate::motion::press(crate::tokens::r1()))
                 .a11y_button(text)
                 .text_size(z(13.))
                 .text_color(link_color)

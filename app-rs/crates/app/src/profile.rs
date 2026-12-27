@@ -1795,6 +1795,7 @@ impl FeedbackDialog {
                         let on = n <= self.rating;
                         div()
                             .id(SharedString::from(format!("fb-star-{n}")))
+                            .child(crate::motion::press(crate::tokens::r1()))
                             .role(Role::RadioButton)
                             .aria_label(t!("{at} of {n}", at = n, n = 5))
                             .aria_toggled(if self.rating == n {
@@ -1824,47 +1825,51 @@ impl FeedbackDialog {
 
     /// The pictures attached, full size over the window (`ImageViewer`): ← → step, Esc or a
     /// click closes.
-    fn image_viewer(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn image_viewer(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let images = self.images();
-        let at = self.viewer.filter(|i| *i < images.len())?;
+        let at = self.viewer.filter(|i| *i < images.len());
+        let (at, pop) = crate::motion::kept("fb-viewer-open", at, window)?;
+        let image = images.get(at)?.clone();
         let size = window.viewport_size();
         let theme = cx.theme().clone();
         Some(
             deferred(
-                anchored().position(point(px(0.), px(0.))).child(
-                    div()
-                        .id("fb-viewer")
-                        .a11y_dialog(t!("Image viewer"))
-                        .occlude()
-                        .cursor_pointer()
-                        .w(size.width)
-                        .h(size.height)
-                        .bg(hsla(0., 0., 0., 0.85))
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .justify_center()
-                        .gap_2()
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.viewer = None;
-                            cx.notify();
-                        }))
-                        .child(
-                            img(images[at].clone())
-                                .max_w(size.width * 0.9)
-                                .max_h(size.height * 0.85)
-                                .object_fit(ObjectFit::Contain),
-                        )
-                        .child(
-                            div()
-                                .text_size(rems(0.8125))
-                                .text_color(theme.muted_foreground)
-                                .child(t!(
-                                    "Image {at} of {images} · ← → · Esc closes",
-                                    at = at + 1,
-                                    images = images.len()
-                                )),
-                        ),
+                pop.wrap(
+                    anchored().position(point(px(0.), px(0.))).child(
+                        div()
+                            .id("fb-viewer")
+                            .a11y_dialog(t!("Image viewer"))
+                            .occlude()
+                            .cursor_pointer()
+                            .w(size.width)
+                            .h(size.height)
+                            .bg(hsla(0., 0., 0., 0.85))
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .justify_center()
+                            .gap_2()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.viewer = None;
+                                cx.notify();
+                            }))
+                            .child(
+                                img(image)
+                                    .max_w(size.width * 0.9)
+                                    .max_h(size.height * 0.85)
+                                    .object_fit(ObjectFit::Contain),
+                            )
+                            .child(
+                                div()
+                                    .text_size(rems(0.8125))
+                                    .text_color(theme.muted_foreground)
+                                    .child(t!(
+                                        "Image {at} of {images} · ← → · Esc closes",
+                                        at = at + 1,
+                                        images = images.len()
+                                    )),
+                            ),
+                    ),
                 ),
             )
             .with_priority(3)
@@ -1959,6 +1964,7 @@ impl Render for FeedbackDialog {
             let on = self.kind == i;
             div()
                 .id(SharedString::from(format!("fb-type-{i}")))
+                .child(crate::motion::press(crate::tokens::r1()))
                 .role(Role::RadioButton)
                 .aria_label(tr(label))
                 .aria_toggled(if on { Toggled::True } else { Toggled::False })

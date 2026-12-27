@@ -334,7 +334,7 @@ impl Shell {
                         SwitchAnswer::Switch { dont_ask } => (true, *dont_ask),
                         SwitchAnswer::Stay => (false, false),
                     };
-                    this.modal = None;
+                    this.leave_modal(cx);
                     this.answer_switch(&ask.pane_id, switch, dont_ask, window, cx);
                     this.close_modal(window, cx);
                 },
@@ -621,6 +621,7 @@ impl Render for AutoSwitchDialog {
                         .child(
                             div()
                                 .id("as-dont-label")
+                                .child(crate::motion::press(crate::tokens::r1()))
                                 .text_size(z(13.))
                                 .text_color(mu)
                                 .cursor_pointer()

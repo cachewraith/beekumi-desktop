@@ -127,6 +127,8 @@ pub struct ScheduledView {
     menu_mouse: Option<Point<Pixels>>,
     width: PageWidth,
     dialog: Option<Entity<JobDialog>>,
+    /// The one that just closed, for its fade.
+    away: Option<crate::motion::Away<Entity<JobDialog>>>,
 }
 
 impl ScheduledView {
@@ -150,6 +152,7 @@ impl ScheduledView {
             menu_focus: cx.focus_handle(),
             menu_mouse: None,
             dialog: None,
+            away: None,
             width: PageWidth::default(),
         }
     }
@@ -166,20 +169,30 @@ impl ScheduledView {
         let existing = id.and_then(|id| self.config.schedules.iter().find(|j| j.id == id).cloned());
         let (config, engine) = (self.config.clone(), self.engine.clone());
         let dialog = cx.new(|cx| JobDialog::new(&config, engine, existing, window, cx));
-        cx.subscribe_in(&dialog, window, |this, _, event: &JobEvent, window, cx| {
-            match event {
-                JobEvent::Save(job, folder) => {
-                    cx.emit(ScheduledEvent::Save(job.clone(), folder.clone()));
+        cx.subscribe_in(
+            &dialog,
+            window,
+            |this, from, event: &JobEvent, window, cx| {
+                // Closed already, and only fading.
+                if this.dialog.as_ref() != Some(from) {
+                    return;
                 }
-                JobEvent::OpenChat(ws, pane) => {
-                    cx.emit(ScheduledEvent::OpenChat(ws.clone(), pane.clone()));
+                match event {
+                    JobEvent::Save(job, folder) => {
+                        cx.emit(ScheduledEvent::Save(job.clone(), folder.clone()));
+                    }
+                    JobEvent::OpenChat(ws, pane) => {
+                        cx.emit(ScheduledEvent::OpenChat(ws.clone(), pane.clone()));
+                    }
+                    JobEvent::Cancel => {}
                 }
-                JobEvent::Cancel => {}
-            }
-            this.dialog = None;
-            window.focus(&this.focus, cx);
-            cx.notify();
-        })
+                if let Some(d) = this.dialog.take() {
+                    this.away = crate::motion::Away::new(d, cx, |this: &mut Self| &mut this.away);
+                }
+                window.focus(&this.focus, cx);
+                cx.notify();
+            },
+        )
         .detach();
         dialog.update(cx, |d, cx| d.focus(window, cx));
         self.dialog = Some(dialog);
@@ -286,7 +299,21 @@ impl ScheduledView {
 
     /// The job's menu (`ContextMenu`): Run now, Edit, Duplicate, Open last chat, Delete. Items
     /// are `.cm-it` (34px, 13.5px); ↑/↓ move between them, Enter picks, Esc or Tab closes.
-    fn job_menu(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn job_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        // While it fades out it is drawn as it was, in place of what is open now (nothing).
+        let (menu, pop) = crate::motion::kept("sch-menu-open", self.menu.clone(), window)?;
+        let now = self.menu.replace(menu);
+        let el = self.job_menu_as(pop, window, cx);
+        self.menu = now;
+        el
+    }
+
+    fn job_menu_as(
+        &self,
+        pop: crate::motion::Pop,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let (_, at) = self.menu.clone()?;
         let items = self.menu_items();
         if items.is_empty() {
@@ -383,21 +410,23 @@ impl ScheduledView {
             .children(list);
         Some(
             deferred(
-                anchored().position(point(px(0.), px(0.))).child(
-                    div()
-                        .id("sch-scrim")
-                        .occlude()
-                        .w(size.width)
-                        .h(size.height)
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _, window, cx| this.close_menu(window, cx)),
-                        )
-                        .on_mouse_down(
-                            MouseButton::Right,
-                            cx.listener(|this, _, window, cx| this.close_menu(window, cx)),
-                        )
-                        .child(crate::motion::fade_in(menu, "sch-menu-in", 110)),
+                pop.wrap(
+                    anchored().position(point(px(0.), px(0.))).child(
+                        div()
+                            .id("sch-scrim")
+                            .occlude()
+                            .w(size.width)
+                            .h(size.height)
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _, window, cx| this.close_menu(window, cx)),
+                            )
+                            .on_mouse_down(
+                                MouseButton::Right,
+                                cx.listener(|this, _, window, cx| this.close_menu(window, cx)),
+                            )
+                            .child(crate::motion::fade_in(menu, "sch-menu-in", 110)),
+                    ),
                 ),
             )
             .with_priority(1)
@@ -541,6 +570,7 @@ impl Render for ScheduledView {
 
         // Narrow, the last run goes and when it starts goes under the name.
         let wide = self.width.get() > 620.;
+        let working = crate::theme::working(cx);
         let job_rows: Vec<AnyElement> = jobs
             .iter()
             .map(|j| {
@@ -610,14 +640,14 @@ impl Render for ScheduledView {
                         .text_size(z(12.))
                         .text_color(p.fa)
                         .child(if r.result == "running" {
-                            // `.sch-r.working`: the sidebar's sweep on the word, in `--ok`.
+                            // `.sch-r.working`: the sidebar's sweep on the word, in `--working`.
                             crate::motion::sweep(
                                 div(),
                                 SharedString::from(format!("sch-run-{}", j.id)),
                                 result_word(&r.result),
-                                p.ok,
-                                p.ok,
-                                p.mu,
+                                working,
+                                working,
+                                working,
                             )
                         } else {
                             div()
@@ -673,6 +703,7 @@ impl Render for ScheduledView {
                 };
                 let row = div()
                     .id(SharedString::from(format!("job-{}", j.id)))
+                    .child(crate::motion::press(crate::tokens::r1()))
                     .role(Role::ListItem)
                     .aria_label(first_line(&j.prompt))
                     .cursor_pointer()
@@ -784,6 +815,13 @@ impl Render for ScheduledView {
                     .children(job_rows)
             });
 
+        let dialog = self.dialog.clone().or_else(|| {
+            let away = self.away.as_ref()?;
+            let pop = away.pop();
+            let dialog = away.value.clone()?;
+            dialog.update(cx, |d, _| d.pop = pop);
+            Some(dialog)
+        });
         div()
             .id("scheduled")
             .track_focus(&self.focus)
@@ -800,7 +838,7 @@ impl Render for ScheduledView {
                 }
             }))
             .child(outer.child(crate::motion::rise_in(column, "sch-rise", 190, 6.)))
-            .children(self.dialog.clone())
+            .children(dialog)
             .children(menu)
     }
 }
@@ -841,6 +879,8 @@ pub struct JobDialog {
     engine: Arc<Engine>,
     /// The select whose list is open.
     open_pick: Option<&'static str>,
+    /// How it is drawn: the page says when it leaves.
+    pop: crate::motion::Pop,
     focus: FocusHandle,
 }
 
@@ -948,6 +988,7 @@ impl JobDialog {
             event,
             engine,
             open_pick: None,
+            pop: crate::motion::Pop::open(),
             focus: cx.focus_handle(),
         };
         dialog.load_hook(cx);
@@ -1235,7 +1276,7 @@ impl JobDialog {
         options: Vec<String>,
         current: Option<usize>,
         on_pick: impl Fn(&mut Self, usize, &mut Context<Self>) + 'static,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let p = pal(cx);
@@ -1274,7 +1315,8 @@ impl JobDialog {
                 i.with_transformation(Transformation::rotate(radians(std::f32::consts::FRAC_PI_2)))
             }));
         let on_pick = std::rc::Rc::new(on_pick);
-        let list = open.then(|| {
+        let pop = crate::motion::kept_open(SharedString::from(format!("{id}-pop")), open, window);
+        let list = pop.map(|pop| {
             let size = window.viewport_size();
             let items = options.into_iter().enumerate().map(|(i, label)| {
                 let on = current == Some(i);
@@ -1325,30 +1367,34 @@ impl JobDialog {
                 .bottom_0()
                 .child(
                     deferred(
-                        anchored().position(point(px(0.), px(0.))).child(
-                            div()
-                                .id(SharedString::from(format!("{id}-scrim")))
-                                .occlude()
-                                .w(size.width)
-                                .h(size.height)
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(|this, _, _, cx| {
-                                        this.open_pick = None;
-                                        cx.stop_propagation();
-                                        cx.notify();
-                                    }),
-                                ),
+                        pop.layer(
+                            anchored().position(point(px(0.), px(0.))).child(
+                                div()
+                                    .id(SharedString::from(format!("{id}-scrim")))
+                                    .occlude()
+                                    .w(size.width)
+                                    .h(size.height)
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(|this, _, _, cx| {
+                                            this.open_pick = None;
+                                            cx.stop_propagation();
+                                            cx.notify();
+                                        }),
+                                    ),
+                            ),
                         ),
                     )
                     .with_priority(3),
                 )
                 .child(
                     deferred(
-                        anchored()
-                            .snap_to_window_with_margin(cpx(8.))
-                            // `refresh-pop` 130ms.
-                            .child(crate::motion::rise_in(list, "job-pick-in", 130, 4.)),
+                        pop.wrap(
+                            anchored()
+                                .snap_to_window_with_margin(cpx(8.))
+                                // `refresh-pop` 130ms.
+                                .child(crate::motion::rise_in(list, "job-pick-in", 130, 4.)),
+                        ),
                     )
                     .with_priority(4),
                 )
@@ -1539,6 +1585,7 @@ impl Render for JobDialog {
                     let on = days.contains(&i);
                     div()
                         .id(SharedString::from(format!("job-day-{d}")))
+                        .child(crate::motion::press(crate::tokens::r2()))
                         .a11y_toggle(tr(d).to_string(), on)
                         .w(z(34.))
                         .h(z(30.))
@@ -1735,6 +1782,7 @@ impl Render for JobDialog {
             let on = self.job.at_limit == value;
             div()
                 .id(SharedString::from(format!("job-limit-{value}")))
+                .child(crate::motion::press(crate::tokens::r1()))
                 .role(Role::RadioButton)
                 .aria_label(text)
                 .aria_toggled(if on { Toggled::True } else { Toggled::False })
@@ -1863,6 +1911,7 @@ impl Render for JobDialog {
             640.,
             vec![form.into_any_element()],
             cx.listener(|_, _, _, cx| cx.emit(JobEvent::Cancel)),
+            self.pop,
             window,
             cx,
         )

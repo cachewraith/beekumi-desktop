@@ -449,7 +449,7 @@ impl FilesView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let menu = self.menu.as_ref()?;
+        let (menu, pop) = crate::motion::kept("files-menu-open", self.menu.clone(), window)?;
         let row = menu.row.clone();
         let at = menu.at;
         let mut acts: Vec<(&'static str, Act)> = vec![];
@@ -519,24 +519,28 @@ impl FilesView {
                 .absolute()
                 .child(
                     deferred(
-                        anchored().position(point(px(0.), px(0.))).child(
-                            div()
-                                .id("files-menu-scrim")
-                                .occlude()
-                                .w(size.width)
-                                .h(size.height)
-                                .on_mouse_down(MouseButton::Left, cx.listener(close))
-                                .on_mouse_down(MouseButton::Right, cx.listener(close)),
+                        pop.layer(
+                            anchored().position(point(px(0.), px(0.))).child(
+                                div()
+                                    .id("files-menu-scrim")
+                                    .occlude()
+                                    .w(size.width)
+                                    .h(size.height)
+                                    .on_mouse_down(MouseButton::Left, cx.listener(close))
+                                    .on_mouse_down(MouseButton::Right, cx.listener(close)),
+                            ),
                         ),
                     )
                     .with_priority(3),
                 )
                 .child(
                     deferred(
-                        anchored()
-                            .position(at)
-                            .snap_to_window_with_margin(cpx(8.))
-                            .child(crate::motion::rise_in(card, "files-menu-in", 130, 4.)),
+                        pop.wrap(
+                            anchored()
+                                .position(at)
+                                .snap_to_window_with_margin(cpx(8.))
+                                .child(crate::motion::rise_in(card, "files-menu-in", 130, 4.)),
+                        ),
                     )
                     .with_priority(4),
                 )

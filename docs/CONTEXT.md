@@ -88,7 +88,8 @@ Elsewhere:
 - The look follows the 2.16 React app (tag above): one sheet + hairlines (the sidebar's chat cards are after Orca's, `cards.rs`), colour only for state,
   icons from `icons_svg.rs` via `svg()`, files and folders `file_icons.rs` (in colour), CSS motion via `motion.rs`; keep the Working animation.
   Sizes, radii and times come from `tokens.rs`; buttons are `page::btn`/`icon_shape`; what takes a
-  click sets a cursor (`ui_rules.rs` checks). Sign-in: `auth_gate.rs`, its bee `auth_gate/bee.rs`. The frame is `shell/sidebar/{rail,status}.rs`, tabs `shell/tabs.rs`,
+  click sets a cursor and has a press: `motion::glow`, `hover_fill` or `press` (`ui_rules.rs` checks both); a menu or list that closes goes
+  through `motion::kept` + `Pop::wrap`, same ids open and leaving. Sign-in: `auth_gate.rs`, its bee `auth_gate/bee.rs`. The frame is `shell/sidebar/{rail,status}.rs`, tabs `shell/tabs.rs`,
   the right panel `shell/tool_panel.rs`; pages use `page::{page_at,header,section_head,line,soft}`, dialogs `page::fit`; fonts `fonts::{ui,mono}()`.
 - The app reads and writes the same files as the Electron/Tauri apps (config.json, chats/, …), so old installs update in place.
 
@@ -137,16 +138,17 @@ Elsewhere:
 - Project memory: `<userData>/memory/<sha256 of the normalized folder>.md` (`~` expanded with HOME: a
   scratch HOME has other memory); claude `--append-system-prompt-file` (`memory/prompt/`) every start,
   codex `developerInstructions` on `thread/start`, agy first message; user-triggered only.
-- Never `Xvfb -displayfd` (it took over a running Xwayland's socket): `xvfb-run -a`. There, first `xrandr --output screen --off` (else the pointer
+- Never `Xvfb -displayfd` (it took over a running Xwayland's socket): `xvfb-run -a`, or `-n <own number>` when several run at once (`-a` can share one). There, first `xrandr --output screen --off` (else the pointer
   stops at x=1279) and unset `DBUS_SESSION_BUS_ADDRESS` (else file dialogs open on the real screen).
 - `beekumi icon-render` stays first in `main()`. Parse agents' Markdown with `chat::sent::tree` (the crate can panic or overflow the stack).
-  Terminals, files and diffs are redrawn only when notified or when `terminal::Looks` (`doc_as_drawn` in `shell/docs.rs`) changed: add new outside inputs there.
+- Sidebar motion reads `beat::phase()`: never `with_animation` there (60 fps for the whole window). State `motion` keeps is the app's: two
+  windows with one key fight over it and draw non-stop, so key it with `motion::in_view`. `in_window` brings the window to the front.
+- Terminals, files and diffs are redrawn only when notified or when `terminal::Looks` (`doc_as_drawn` in `shell/docs.rs`) changed: add new outside inputs there.
 - Single instance per user-data dir (`runtime::single_instance`); tests use
   `BEEKUMI_USER_DATA_DIR`. Relay: ping every 25 s, drop after 70 s silence.
 - Linux checks don't compile `#[cfg(windows)]`/`not(unix)` code: what only a `#[cfg(unix)]` test uses is imported inside
   that test. Before pushing such changes to main: `gh workflow run gpui.yml --ref <branch>` and wait for green.
 
 ## Current focus
-- v2.21.0 (2026-12-27) is the last release: #292–#299 (see CHANGELOG 2026-12-27); #296 and #298 are open for what is left.
-- v2.20.0 has #262–#291 and the new name. What nobody has tried yet, and what is left, is in TODO → Now and Next.
+- v2.21.0 (2026-12-27) is the last release (#292–#299); #300–#303 came after it. What nobody has tried yet, and what is left, is in TODO → Now and Next.
 - #287 waits for fluent speakers (km, pt-BR, id); #291 for a real Mac and Windows PC.

@@ -14,7 +14,7 @@ impl SettingsView {
     pub(super) fn draft_row(
         &mut self,
         h: Hand,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         match h {

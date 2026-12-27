@@ -109,6 +109,8 @@ A chat runs the same CLI without its terminal screen:
 When `claude` exits, the pane stays open with the exit code and last error line, and a
 **Restart** button. On the next launch your projects, layouts, accounts and folders come
 back and each pane starts `claude` again, continuing its conversation if you had prompted it.
+A plain shell closes when you leave it (`exit`, Ctrl+D), in its own tab or in a chat's terminal
+drawer. One that was stopped or couldn't start stays, and says why.
 
 **Agents that keep running.** Panes run in a small background process (`beekumi-host`), not
 in the window. The first time you close the window with agents running, Beekumi asks:

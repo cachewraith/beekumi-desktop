@@ -182,6 +182,7 @@ fn main() {
     app.run(move |cx| {
         gpui_kit::init(cx);
         fonts::load(cx);
+        motion::system::read(cx);
         lang::sync(&store.get().settings.prefs, cx);
         fonts::sync(&store.get().settings.prefs, cx);
         cx.set_app_identity(

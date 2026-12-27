@@ -216,6 +216,8 @@ pub struct AppState {
     pub(super) running_since: ById<Instant>,
     /// When each chat started working, for "done" after a real run (`alerts.rs`).
     pub(super) chat_since: ById<Instant>,
+    /// When each agent went to work, and the chats that finished unseen (`turns.rs`).
+    pub(super) turns: Shared<super::turns::Turns>,
     pub(super) _poll: Job,
     pub(super) save_task: Job,
     pub(super) gui_task: Job,
@@ -327,6 +329,7 @@ impl AppState {
             states: empty!(),
             running_since: empty!(),
             chat_since: empty!(),
+            turns: empty!(),
             _poll: empty!(),
             save_task: empty!(),
             gui_task: empty!(),

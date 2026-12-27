@@ -7,6 +7,7 @@ use beekumi_core::paths::{contract_home, home_dir, new_worktrees_root, resolve_u
 use beekumi_core::task_link::{TaskLink, TaskScope, TaskSource};
 use beekumi_git::{add_worktree, GitCli, WorktreeFrom};
 use beekumi_i18n::t;
+use beekumi_tasks::{ChatState, IssueChat};
 use gpui_kit::*;
 
 use super::Shell;
@@ -43,7 +44,57 @@ fn link_pane(c: &mut Config, pane_id: &str, link: Option<TaskLink>) {
     }
 }
 
+/// A chat's status as the issue list tells it.
+fn chat_state(status: Option<&str>) -> ChatState {
+    match status {
+        s if crate::chat_places::needs_you(s) => ChatState::NeedsYou,
+        Some("running" | "background") => ChatState::Working,
+        _ => ChatState::Idle,
+    }
+}
+
 impl Shell {
+    /// Every project's chats that have an issue, for the Tasks tab.
+    pub(super) fn issue_chats(&self) -> Vec<IssueChat> {
+        (self.config().workspaces.iter().flat_map(|w| &w.panes))
+            .filter_map(|p| {
+                Some(IssueChat {
+                    pane: p.id.clone(),
+                    title: p.title.clone(),
+                    link: p.task.clone()?,
+                    state: chat_state(self.pane_status(&p.id)),
+                })
+            })
+            .collect()
+    }
+
+    /// Goes to a chat of an issue, in whichever project and window it is.
+    pub(crate) fn open_issue_chat(
+        &mut self,
+        pane: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let ws = (self.config().workspaces.iter())
+            .find(|w| w.panes.iter().any(|p| p.id == pane))
+            .map(|w| w.id.clone());
+        if let Some(ws) = ws {
+            self.reveal_chat(&ws, pane, window, cx);
+        }
+    }
+
+    /// The name a worktree for `branch` gets: Settings' prefix before it.
+    pub(crate) fn task_branch(&self, branch: &str) -> String {
+        let prefix = beekumi_core::prefs::text(&self.config().settings.prefs, "branchPrefix");
+        format!("{prefix}{branch}")
+    }
+
+    /// Esc on an issue's page goes back to the list.
+    pub(super) fn leave_issue(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let panel = self.changes.clone();
+        panel.is_some_and(|c| c.update(cx, |c, cx| c.leave_issue(window, cx)))
+    }
+
     /// Starts the chat; `done` gets what went wrong, or None.
     pub(crate) fn start_task_chat(
         &mut self,
@@ -58,8 +109,7 @@ impl Shell {
             Ok((_, _, cwd)) => cwd,
             Err(e) => return done(Some(e), cx),
         };
-        let prefix = beekumi_core::prefs::text(&self.config().settings.prefs, "branchPrefix");
-        let Some(name) = chat.branch.as_ref().map(|b| format!("{prefix}{b}")) else {
+        let Some(name) = chat.branch.as_ref().map(|b| self.task_branch(b)) else {
             let err = self.open_task_chat(pane_id, None, &chat, window, cx);
             return done(err, cx);
         };
@@ -182,7 +232,20 @@ impl Shell {
 
 #[cfg(test)]
 mod tests {
-    use super::nth;
+    use super::{chat_state, nth, ChatState};
+
+    #[test]
+    fn a_chats_status_becomes_what_its_issue_shows() {
+        for s in ["approval", "login"] {
+            assert_eq!(chat_state(Some(s)), ChatState::NeedsYou);
+        }
+        for s in ["running", "background"] {
+            assert_eq!(chat_state(Some(s)), ChatState::Working);
+        }
+        for s in [Some("idle"), Some("exited"), Some("starting"), None] {
+            assert_eq!(chat_state(s), ChatState::Idle);
+        }
+    }
 
     #[test]
     fn a_second_start_gets_a_branch_of_its_own() {

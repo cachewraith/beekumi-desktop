@@ -81,6 +81,10 @@ impl ModalFocus {
     /// The handle to `track_focus` with; call once per render.
     pub fn keep(&mut self, window: &mut Window, cx: &mut App) -> FocusHandle {
         let handle = self.handle.get_or_insert_with(|| cx.focus_handle()).clone();
+        // Closed and fading out: the keyboard is the pane's again.
+        if crate::motion::leaving() {
+            return handle;
+        }
         if self.frames == 0 {
             self.frames = 1;
             if !self.child_first {
@@ -97,6 +101,10 @@ impl ModalFocus {
 /// on a clear layer of its own over the whole window, which takes those clicks before the
 /// window's backdrop sees them. Placed like the window's overlay places dialogs.
 pub(crate) fn hold_backdrop(content: AnyElement, window: &Window) -> AnyElement {
+    // Fading out it holds nothing, and a layer of its own wouldn't fade with the dialog.
+    if crate::motion::leaving() {
+        return content;
+    }
     let size = window.viewport_size();
     deferred(
         anchored().position(point(px(0.), px(0.))).child(
@@ -1092,6 +1100,7 @@ impl Render for NewPaneDialog {
         });
         let more = div()
             .id("more")
+            .child(crate::motion::press(crate::tokens::r1()))
             .role(Role::Button)
             .aria_label(t!("More options"))
             .aria_expanded(self.more)
@@ -1402,6 +1411,7 @@ fn toggle_row(
     let theme = cx.theme().clone();
     div()
         .id(id)
+        .child(crate::motion::press(crate::tokens::r2()))
         .role(Role::Switch)
         .aria_label(title)
         .aria_toggled(if on { Toggled::True } else { Toggled::False })
@@ -2346,6 +2356,7 @@ impl Render for Palette {
                                 .items_center()
                                 .gap(cpx(10.))
                                 .cursor_pointer()
+                                .child(crate::motion::press(crate::tokens::r2()))
                                 .map(|d| {
                                     crate::motion::fill_fade(
                                         d,
@@ -2616,7 +2627,7 @@ impl Render for QuitDialog {
             })
             .child(
                 div()
-                    .id("remember")
+                    .id("remember").child(crate::motion::press(crate::tokens::r1()))
                     .role(Role::CheckBox)
                     .aria_label(t!("Remember my choice (Settings → When the window closes)"))
                     .aria_toggled(if self.remember { Toggled::True } else { Toggled::False })

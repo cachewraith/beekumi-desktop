@@ -583,6 +583,7 @@ fn mod_name(id: String, name: &str, url: Option<String>, cx: &App) -> AnyElement
     let tip = url.clone();
     div()
         .id(SharedString::from(id))
+        .child(crate::motion::press(crate::tokens::r1()))
         .role(Role::Link)
         .aria_label(t!("Open the repository of {name}", name = name))
         .min_w(px(0.))
@@ -1389,6 +1390,7 @@ impl Render for ModsView {
         .pb(z(6.));
         let plugins = div()
             .id("mods-plugins")
+            .child(crate::motion::press(crate::tokens::r1()))
             .a11y_button(t!("Plugins for Beekumi’s own window are under Plugins"))
             .mb(z(18.))
             .text_size(z(13.))

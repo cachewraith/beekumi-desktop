@@ -58,7 +58,9 @@ fn built_ins_have_every_color_and_all_terminal_colors_set() {
         let v = serde_json::to_value(&t.theme).unwrap();
         assert!(parse_theme_file(&v).is_ok(), "{}", t.id);
         for &k in ThemeColor::ALL {
-            assert!(t.colors.get(k).is_some(), "{} {}", t.id, k.key());
+            // Working is one color for all of them, the default.
+            let own = k != ThemeColor::Working;
+            assert_eq!(t.colors.get(k).is_some(), own, "{} {}", t.id, k.key());
         }
         let term = t.terminal.as_ref().unwrap();
         let set = TerminalColor::ALL

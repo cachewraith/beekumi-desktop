@@ -321,6 +321,7 @@ impl ChatView {
                 d.child(
                     div()
                         .id(SharedString::from(format!("plan-more-{}", t.id)))
+                        .child(crate::motion::press(crate::tokens::r1()))
                         .role(Role::Button)
                         .aria_expanded(open)
                         .px(cpx(14.))

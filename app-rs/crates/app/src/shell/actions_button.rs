@@ -60,9 +60,10 @@ impl Shell {
         let p = pal(cx);
         let viewport = window.viewport_size();
         let open = self.actions_menu.at.is_some();
-        let menu = self.actions_menu.at.map(|at| {
+        let menu = crate::motion::kept("actions-menu-open", self.actions_menu.at, window);
+        let menu = menu.map(|(at, pop)| {
             let items = self.actions_items(cx);
-            let card = self.menu_card(
+            let card = self.menu_card_as(
                 "actions-menu",
                 t!("Actions"),
                 items,
@@ -74,13 +75,12 @@ impl Shell {
                         Act::Edit(ws) => this.open_project_page(ws, window, cx),
                     }
                 },
+                pop,
                 window,
                 cx,
             );
-            anchored()
-                .position(at)
-                .snap_to_window_with_margin(cpx(4.))
-                .child(card)
+            let at = anchored().position(at).snap_to_window_with_margin(cpx(4.));
+            (at.child(card), pop)
         });
         let bounds = self.actions_menu.bounds.clone();
         let tip = t!("Run a project action in a new terminal");
@@ -145,30 +145,32 @@ impl Shell {
                     this.menu_opened(e.is_keyboard());
                     cx.notify();
                 }))
-                .when_some(menu, |d, menu| {
+                .when_some(menu, |d, (menu, pop)| {
                     // A scrim over the window closes the menu on any click outside it.
                     d.child(
                         deferred(
-                            anchored().position(point(px(0.), px(0.))).child(
-                                div()
-                                    .id(SharedString::from(format!("actions-scrim-{ws_id}")))
-                                    .occlude()
-                                    .w(viewport.width)
-                                    .h(viewport.height)
-                                    .on_mouse_down(
-                                        MouseButton::Left,
-                                        cx.listener(|this, _, _, cx| {
-                                            this.close_menus(cx);
-                                            cx.stop_propagation();
-                                        }),
-                                    )
-                                    .on_mouse_down(
-                                        MouseButton::Right,
-                                        cx.listener(|this, _, _, cx| {
-                                            this.close_menus(cx);
-                                        }),
-                                    )
-                                    .child(menu),
+                            pop.wrap(
+                                anchored().position(point(px(0.), px(0.))).child(
+                                    div()
+                                        .id(SharedString::from(format!("actions-scrim-{ws_id}")))
+                                        .occlude()
+                                        .w(viewport.width)
+                                        .h(viewport.height)
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(|this, _, _, cx| {
+                                                this.close_menus(cx);
+                                                cx.stop_propagation();
+                                            }),
+                                        )
+                                        .on_mouse_down(
+                                            MouseButton::Right,
+                                            cx.listener(|this, _, _, cx| {
+                                                this.close_menus(cx);
+                                            }),
+                                        )
+                                        .child(menu),
+                                ),
                             ),
                         )
                         .with_priority(3),

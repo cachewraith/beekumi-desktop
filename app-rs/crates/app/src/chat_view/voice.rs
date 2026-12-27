@@ -524,7 +524,7 @@ impl ChatView {
             .border_color(line2)
             .when(since.is_some(), |d| {
                 d.cursor_pointer()
-                    .hover(|d| d.bg(raise))
+                    .child(crate::motion::glow(None, raise, px(999.)))
                     .on_click(cx.listener(|this, _, _, cx| this.voice_cancel(cx)))
             })
             .child(super::ic::ic("Close", 12., p.mu));
@@ -537,6 +537,7 @@ impl ChatView {
         .when(since.is_some(), |d| {
             d.cursor_pointer()
                 .hover(|d| d.opacity(0.85))
+                .child(crate::motion::press(px(999.)))
                 .on_click(cx.listener(|this, _, window, cx| this.voice_finish(window, cx)))
         })
         .child(super::ic::ic("Check", 12., p.bg));

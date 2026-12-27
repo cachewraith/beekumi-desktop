@@ -13,6 +13,7 @@ use gpui_kit::*;
 use super::icons::{small, z, Glyph};
 use super::sidebar::pal;
 use super::Shell;
+use crate::motion::Pop;
 
 /// One row (`MenuItem`).
 pub(super) struct MenuItem<A> {
@@ -134,6 +135,11 @@ impl Shell {
         open
     }
 
+    /// With the next frame the keyboard goes to the focused pane, unless something has it.
+    pub(super) fn keyboard_to_pane(&mut self) {
+        self.menu_nav.give_back = true;
+    }
+
     /// Per frame, after the menus are drawn: a closed menu hands the keyboard back.
     pub(super) fn menu_focus_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !std::mem::take(&mut self.menu_nav.give_back) || self.modal.is_some() {
@@ -161,6 +167,7 @@ impl Shell {
         id: &'static str,
         at: Point<Pixels>,
         card: AnyElement,
+        pop: Pop,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -170,38 +177,46 @@ impl Shell {
                 this.close_menus(cx);
             };
         deferred(
-            anchored().position(point(px(0.), px(0.))).child(
-                div()
-                    .id(id)
-                    .occlude()
-                    .w(size.width)
-                    .h(size.height)
-                    .on_mouse_down(MouseButton::Left, cx.listener(close))
-                    .on_mouse_down(MouseButton::Right, cx.listener(close))
-                    .child(
-                        anchored()
-                            .position(at)
-                            .snap_to_window_with_margin(cpx(4.))
-                            .child(card),
-                    ),
+            pop.wrap(
+                anchored().position(point(px(0.), px(0.))).child(
+                    div()
+                        .id(id)
+                        .occlude()
+                        .w(size.width)
+                        .h(size.height)
+                        .on_mouse_down(MouseButton::Left, cx.listener(close))
+                        .on_mouse_down(MouseButton::Right, cx.listener(close))
+                        .child(
+                            anchored()
+                                .position(at)
+                                .snap_to_window_with_margin(cpx(4.))
+                                .child(card),
+                        ),
+                ),
             ),
         )
         .with_priority(3)
         .into_any_element()
     }
 
+    /// The menu card, open or fading out (`motion::kept`).
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn menu_card<A: Clone + 'static>(
+    pub(super) fn menu_card_as<A: Clone + 'static>(
         &mut self,
         id: &'static str,
         label: &'static str,
         items: Vec<MenuItem<A>>,
         width: Option<f32>,
         run: MenuRun<A>,
+        pop: Pop,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let card = self.menu_card_inner(id, label, items, width, run, window, cx);
+        // What it was for went with the click (a deleted project): an empty card isn't drawn.
+        if pop.going() && items.is_empty() {
+            return Empty.into_any_element();
+        }
+        let card = self.menu_card_inner(id, label, items, width, run, pop, window, cx);
         // `refresh-pop`: menus fade in and rise 4px over 130ms on `--ui-ease`.
         crate::motion::rise(
             div().child(card),
@@ -220,6 +235,7 @@ impl Shell {
         items: Vec<MenuItem<A>>,
         width: Option<f32>,
         run: MenuRun<A>,
+        pop: Pop,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
@@ -233,7 +249,9 @@ impl Shell {
             .focus
             .get_or_insert_with(|| cx.focus_handle())
             .clone();
-        if std::mem::take(&mut self.menu_nav.take_focus) {
+        // A menu that fades out has given the keyboard back, maybe to the next menu.
+        let open = !pop.going();
+        if open && std::mem::take(&mut self.menu_nav.take_focus) {
             window.focus(&focus, cx);
         }
         let acts: Rc<Vec<Option<A>>> = Rc::new(
@@ -248,8 +266,10 @@ impl Shell {
             .lit
             .filter(|i| acts.get(*i).is_some_and(Option::is_some))
             .or_else(|| acts.iter().position(Option::is_some));
-        self.menu_nav.lit = lit;
-        let show_lit = self.menu_nav.keys;
+        if open {
+            self.menu_nav.lit = lit;
+        }
+        let show_lit = open && self.menu_nav.keys;
         // `.acct-menu` (polish.css): one-line rows sit at 11px with a 15px gap, and the menu
         // scrolls past min(520px, the window less 80px).
         let acct = label == t!("Accounts");
@@ -392,7 +412,7 @@ impl Shell {
             .id(id)
             .role(Role::Menu)
             .aria_label(label)
-            .track_focus(&focus)
+            .when(open, |d| d.track_focus(&focus))
             .occlude()
             .min_w(z(210.))
             .when_some(width, |d, w| d.w(z(w)))

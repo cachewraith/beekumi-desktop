@@ -1,34 +1,32 @@
-//! The sidebar's chat cards (#266), after Orca's: a roomy two-line block per chat, with no box
-//! of its own at rest. Line 1 is the chat and its state, or how long ago it was active; line 2
-//! its provider's logo in grey and where it runs. The pointer gives a card a soft fill, the
-//! open chat's is stronger; no card has an edge. A thin tree line joins a project to its cards. Only drawing; what line 2 says is
-//! `chat_places::card_line2`.
+//! The sidebar's chat cards (#266, #302), after Orca's: a roomy two-line block per chat, with no
+//! box of its own at rest. Line 1 is the chat and its state, or how long ago it was active; line
+//! 2 its provider's logo and where it runs, and while it works for how long. The pointer only
+//! makes the words and the cable brighter; the open chat has a thin outline, and a state colours
+//! the card (`cable.rs`, which also draws the cable from the project to its cards). Only drawing;
+//! what line 2 says is `chat_places::card_line2`.
 
 use super::*;
 use crate::chat_places::{CardLine2, CardPart, RowIcon, RowState};
 use beekumi_git::PrState;
 use beekumi_i18n::t;
 
-/// How far a project's cards sit in from the list's left edge, past the tree line (CSS px).
-pub(super) const TREE_INDENT: f32 = 24.;
-/// The tree line's x: under the middle of the project's icon.
-const TREE_X: f32 = 15.5;
-/// Where a branch meets a card (the middle of its line 1) and a plain row, below their top.
-pub(super) const CARD_Y: f32 = 17.;
-pub(super) const ROW_Y: f32 = 14.;
 /// The hover buttons, small enough to cover line 2 only.
 pub(super) const ACT_SIZE: f32 = 22.;
+/// How strong a loud state's label is on the card.
+pub(super) const LABEL: f32 = 0.15;
 
 pub(super) struct Card {
     pub title: String,
-    pub dim: bool,
-    pub on: bool,
+    pub inks: super::cable::Inks,
+    pub surface: super::cable::Surface,
     /// The state word with its icon.
     pub state: Option<AnyElement>,
     pub line2: CardLine2,
     pub pr: Option<(u64, Option<PrState>)>,
     /// "5m", where the state would be.
     pub time: Option<String>,
+    /// "2m 16s": how long its agent has worked, at the end of line 2.
+    pub worked: Option<String>,
     /// The provider's logo.
     pub mark: AnyElement,
     /// The room the hover buttons take on line 2.
@@ -38,59 +36,17 @@ pub(super) struct Card {
     pub acts_shown: bool,
 }
 
-/// One row of a project's list with its stretch of the tree line. Between rows the line runs on
-/// with a branch to each; into the last one it turns with a round corner. `y`: where the branch
-/// meets the row.
-pub(super) fn tree_row(row: AnyElement, y: f32, last: bool, p: &Pal) -> AnyElement {
-    const GAP: f32 = 1.;
-    let ink = p.tx.opacity(0.22);
-    let (y, reach) = (y + GAP, TREE_INDENT - TREE_X);
-    let line = || div().absolute().left(z(TREE_X));
-    div()
-        .relative()
-        .flex_none()
-        .pl(z(TREE_INDENT))
-        .py(z(GAP))
-        .map(|d| {
-            if last {
-                d.child(
-                    line()
-                        .top_0()
-                        .w(z(reach))
-                        .h(z(y))
-                        .border_l_1()
-                        .border_b_1()
-                        .border_color(ink)
-                        .rounded_bl(crate::tokens::r2()),
-                )
-            } else {
-                d.child(line().top_0().bottom_0().w(px(1.)).bg(ink))
-                    // Beside the line, not over it: two see-through strokes would show darker.
-                    .child(
-                        line()
-                            .ml(px(1.))
-                            .top(z(y))
-                            .w(z(reach - 1.))
-                            .h(px(1.))
-                            .bg(ink),
-                    )
-            }
-        })
-        .child(row)
-        .into_any_element()
-}
-
 /// A state as its icon alone, on a narrow row (the tooltip has the word).
-pub(super) fn state_icon(st: &RowState, p: &Pal) -> AnyElement {
-    let (g, color) = match st.icon {
-        Some(RowIcon::Approve) => (Glyph::Shield, p.warn),
-        Some(RowIcon::Login) => (Glyph::Login, p.warn),
-        Some(RowIcon::Done) => (Glyph::Check, p.ok),
-        Some(RowIcon::Failed) => (Glyph::Error, p.err),
+pub(super) fn state_icon(st: &RowState, ink: Hsla, p: &Pal) -> AnyElement {
+    let g = match st.icon {
+        Some(RowIcon::Approve) => Glyph::Shield,
+        Some(RowIcon::Login) => Glyph::Login,
+        Some(RowIcon::Done) => Glyph::Check,
+        Some(RowIcon::Failed) => Glyph::Error,
         // Background, the one state without its own.
-        None => (Glyph::Activity, p.ok),
+        None => Glyph::Activity,
     };
-    glyph(g, 12., color, p.side).flex_none().into_any_element()
+    glyph(g, 12., ink, p.side).flex_none().into_any_element()
 }
 
 /// "#42 open", for the tooltip.
@@ -114,13 +70,15 @@ pub(super) fn ago_words(ago: &str) -> String {
     crate::lang::ago_words(ago)
 }
 
-/// A card's fills under the pointer (or with its menu open) and selected; none at rest.
-pub(super) fn fills(p: &Pal) -> (Hsla, Hsla) {
-    (p.tx.opacity(0.055), p.tx.opacity(0.12))
-}
-
 /// A state that needs the user as a tinted label ("Needs you", "Failed").
-pub(super) fn pill(word: &'static str, icon: Option<Glyph>, color: Hsla, p: &Pal) -> Div {
+/// `ink`: `color` as it reads on the label.
+pub(super) fn pill(
+    word: &'static str,
+    icon: Option<Glyph>,
+    color: Hsla,
+    ink: Hsla,
+    p: &Pal,
+) -> Div {
     div()
         .flex_none()
         .h(z(17.))
@@ -129,12 +87,12 @@ pub(super) fn pill(word: &'static str, icon: Option<Glyph>, color: Hsla, p: &Pal
         .items_center()
         .gap(z(4.))
         .rounded(crate::tokens::r1())
-        .bg(color.opacity(0.15))
+        .bg(color.opacity(LABEL))
         .text_size(z(11.))
         .line_height(z(17.))
         .font_weight(FontWeight::SEMIBOLD)
-        .text_color(color)
-        .children(icon.map(|g| glyph(g, 10., color, p.side)))
+        .text_color(ink)
+        .children(icon.map(|g| glyph(g, 10., ink, p.side)))
         .child(word)
 }
 
@@ -150,7 +108,8 @@ pub(super) fn card_row(row: Stateful<Div>, c: Card, p: &Pal) -> Stateful<Div> {
                 // Never squeezed to nothing by the state beside it.
                 .min_w(z(48.))
                 .truncate()
-                .text_color(if c.dim && !c.on { p.mu } else { p.tx })
+                .text_color(c.inks.title)
+                .when(c.surface.open, |d| d.font_weight(FontWeight::MEDIUM))
                 .child(c.title),
         )
         .map(|d| match c.state {
@@ -159,7 +118,7 @@ pub(super) fn card_row(row: Stateful<Div>, c: Card, p: &Pal) -> Stateful<Div> {
                 div()
                     .flex_none()
                     .text_size(z(11.))
-                    .text_color(p.fa)
+                    .text_color(c.inks.line2)
                     .child(t)
             })),
         });
@@ -196,6 +155,16 @@ pub(super) fn card_row(row: Stateful<Div>, c: Card, p: &Pal) -> Stateful<Div> {
             .child(glyph(g, 12., color, p.side))
             .child(format!("#{n}"))
     });
+    let worked = c.worked.map(|t| {
+        div()
+            .flex_none()
+            .group_hover(c.group.clone(), |s| s.hidden())
+            .when(c.acts_shown, |d| d.hidden())
+            // Its digits all as wide, or it shakes as it counts.
+            .font_features(FontFeatures(std::sync::Arc::new(vec![("tnum".into(), 1)])))
+            .text_color(c.inks.state)
+            .child(t)
+    });
     let pad = c.hover_pad;
     let line2 = div()
         .h(z(16.))
@@ -205,7 +174,7 @@ pub(super) fn card_row(row: Stateful<Div>, c: Card, p: &Pal) -> Stateful<Div> {
         .overflow_hidden()
         .text_size(z(12.))
         .line_height(z(16.))
-        .text_color(p.fa)
+        .text_color(c.inks.line2)
         .group_hover(c.group.clone(), move |s| s.pr(z(pad)))
         .when(c.acts_shown, |d| d.pr(z(pad)))
         .child(
@@ -218,7 +187,8 @@ pub(super) fn card_row(row: Stateful<Div>, c: Card, p: &Pal) -> Stateful<Div> {
         )
         .children(c.line2.parts.into_iter().map(part))
         .child(div().flex_1())
-        .children(pr);
+        .children(pr)
+        .children(worked);
 
     row.flex()
         .flex_col()
@@ -228,6 +198,7 @@ pub(super) fn card_row(row: Stateful<Div>, c: Card, p: &Pal) -> Stateful<Div> {
         .rounded(crate::tokens::r3())
         .text_size(z(13.))
         .line_height(z(18.))
+        .child(super::cable::surface(c.surface, p))
         .child(line1)
         .child(line2)
 }

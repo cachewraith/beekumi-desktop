@@ -3,7 +3,7 @@
 //! bottom the account. 44px, 30px buttons, 14px icons that go from faint to the text colour.
 
 use super::*;
-use crate::tokens::{radius, FILL, FILL2, PRESS, R2, RAIL};
+use crate::tokens::{radius, FILL, FILL2, R2, RAIL};
 use beekumi_i18n::t;
 
 /// The folded rail closed: no button of it is pointed at any more.
@@ -101,7 +101,6 @@ impl Shell {
                 .justify_center()
                 .rounded(r2)
                 .cursor_pointer()
-                .active(move |s| s.bg(p.tx.opacity(PRESS)))
                 .tooltip(move |window, cx| crate::tooltip::tip(tip.clone()).build(window, cx))
                 .child(glyph(g, 14., ink, p.side));
             crate::motion::hover_fill(
@@ -219,7 +218,11 @@ impl Shell {
                     .opacity(0.)
                     .group_hover("side-search", |s| s.opacity(1.))
                     .child(kbd_el(search_hint, &p, cx)),
-            );
+            )
+            .map(|d| {
+                let (rest, lit) = (p.tx.opacity(FILL), p.tx.opacity(FILL2));
+                crate::motion::hover_fill(d, "side-search", Some(rest), lit)
+            });
         let new = div()
             .id("side-new-chat")
             .tab_ring(p.acct)
@@ -231,14 +234,14 @@ impl Shell {
             .justify_center()
             .rounded(r2)
             .cursor_pointer()
-            .active(move |s| s.bg(p.tx.opacity(PRESS)))
             .tooltip(move |window, cx| crate::tooltip::tip(tip.clone()).build(window, cx))
             .child(glyph(
                 Glyph::Compose,
                 16.,
                 crate::motion::hover_ink("side-new-chat", fa, p.tx),
                 p.side,
-            ));
+            ))
+            .map(|d| crate::motion::hover_fill(d, "side-new-chat", None, p.tx.opacity(FILL)));
         div()
             .flex_none()
             .h(z(40.))
@@ -246,19 +249,8 @@ impl Shell {
             .flex()
             .items_center()
             .gap(z(4.))
-            .child(
-                crate::motion::hover_fill(
-                    find,
-                    "side-search",
-                    Some(p.tx.opacity(FILL)),
-                    p.tx.opacity(FILL2),
-                )
-                .on_click(cx.listener(|this, _, window, cx| this.open_palette(window, cx))),
-            )
-            .child(
-                crate::motion::hover_fill(new, "side-new-chat", None, p.tx.opacity(FILL))
-                    .on_click(cx.listener(|this, _, window, cx| this.open_new_pane(window, cx))),
-            )
+            .child(find.on_click(cx.listener(|this, _, window, cx| this.open_palette(window, cx))))
+            .child(new.on_click(cx.listener(|this, _, window, cx| this.open_new_pane(window, cx))))
     }
 }
 

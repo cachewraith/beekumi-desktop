@@ -616,6 +616,7 @@ impl ChangesPanel {
                             .child(
                                 div()
                                     .id("dp-pr-draft")
+                                    .child(crate::motion::press(crate::tokens::r1()))
                                     .flex()
                                     .items_center()
                                     .gap(z(6.))
@@ -902,6 +903,7 @@ impl ChangesPanel {
                             .child(
                                 div()
                                     .id("dp-pr-link")
+                                    .child(crate::motion::press(crate::tokens::r1()))
                                     .text_color(p.tx)
                                     .underline()
                                     .cursor_pointer()

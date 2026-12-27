@@ -308,6 +308,7 @@ impl AccountsView {
                             .into_any_element(),
                         None => div()
                             .id(SharedString::from(format!("acc-grp-nm-{}", f.id)))
+                            .child(crate::motion::press(crate::tokens::r1()))
                             .cursor_pointer()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(mu(cx))
@@ -400,10 +401,11 @@ impl AccountsView {
     /// A folder heading's right-click menu.
     pub(super) fn folder_menu_layer(
         &self,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let (id, at) = self.folders.menu.clone()?;
+        let ((id, at), pop) =
+            crate::motion::kept("acc-fold-menu-open", self.folders.menu.clone(), window)?;
         let f = self
             .config
             .account_folders
@@ -441,6 +443,7 @@ impl AccountsView {
                 _ => this.folder_op(FolderOp::Delete(id.clone()), cx),
             },
             |this: &mut Self, _| this.folders.menu = None,
+            pop,
             window,
             cx,
         ))

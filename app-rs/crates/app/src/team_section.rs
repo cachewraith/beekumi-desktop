@@ -470,7 +470,7 @@ impl TeamSection {
             .into_any_element()
     }
 
-    fn form_view(&self, f: &AgentForm, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn form_view(&self, f: &AgentForm, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let tight = self.tight.get();
         // Little room: the fields under each other.
@@ -570,6 +570,7 @@ impl TeamSection {
             let on = a.folder == value;
             div()
                 .id(SharedString::from(format!("team-folder-{value}")))
+                .child(crate::motion::press(crate::tokens::r1()))
                 .role(Role::RadioButton)
                 .aria_label(value)
                 .aria_toggled(if on { Toggled::True } else { Toggled::False })
@@ -830,6 +831,7 @@ impl Render for TeamSection {
         let p = crate::page::pal(cx);
         let warn_at = self.config.settings.auto_switch_at;
         // (text, color).
+        let work_ink = crate::theme::working(cx);
         let state_of = |a: &TeamAgent| -> (&'static str, Hsla) {
             if editing.as_ref() == Some(&a.id) {
                 return ("editing", theme.muted_foreground);
@@ -845,7 +847,7 @@ impl Render for TeamSection {
             };
             match state_word(self.statuses.get(&pane.id).copied()) {
                 "needs you" => (t!("needs you"), theme.warning),
-                "working" => (t!("working"), theme.success),
+                "working" => (t!("working"), work_ink),
                 _ => (t!("idle"), theme.muted_foreground),
             }
         };
@@ -1013,6 +1015,7 @@ impl Render for TeamSection {
         let add = (new_form.is_none() && team.len() < TEAM_MAX).then(|| {
             div()
                 .id("team-add")
+                .child(crate::motion::press(crate::tokens::r1()))
                 .a11y_button(t!("Add agent"))
                 .h(crate::page::z(36.))
                 .flex()
@@ -1085,8 +1088,9 @@ impl Render for TeamSection {
         let menu = self
             .menu
             .clone()
-            .filter(|(id, _)| team.iter().any(|a| &a.id == id))
-            .map(|(id, at)| self.agent_menu(&id, at, cx));
+            .filter(|(id, _)| team.iter().any(|a| &a.id == id));
+        let menu = crate::motion::kept("team-menu-open", menu, window)
+            .map(|((id, at), pop)| (self.agent_menu(&id, at, cx), pop));
 
         div()
             .id("team")
@@ -1109,32 +1113,34 @@ impl Render for TeamSection {
                     .children(add),
             )
             .children(tasks)
-            .when_some(menu, |d, menu| {
+            .when_some(menu, |d, (menu, pop)| {
                 // A scrim over the window closes the menu on any click outside it.
                 d.child(
                     deferred(
-                        anchored().position(point(px(0.), px(0.))).child(
-                            div()
-                                .id("team-scrim")
-                                .occlude()
-                                .w(viewport.width)
-                                .h(viewport.height)
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(|this, _, _, cx| {
-                                        this.menu = None;
-                                        cx.stop_propagation();
-                                        cx.notify();
-                                    }),
-                                )
-                                .on_mouse_down(
-                                    MouseButton::Right,
-                                    cx.listener(|this, _, _, cx| {
-                                        this.menu = None;
-                                        cx.notify();
-                                    }),
-                                )
-                                .child(menu),
+                        pop.wrap(
+                            anchored().position(point(px(0.), px(0.))).child(
+                                div()
+                                    .id("team-scrim")
+                                    .occlude()
+                                    .w(viewport.width)
+                                    .h(viewport.height)
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(|this, _, _, cx| {
+                                            this.menu = None;
+                                            cx.stop_propagation();
+                                            cx.notify();
+                                        }),
+                                    )
+                                    .on_mouse_down(
+                                        MouseButton::Right,
+                                        cx.listener(|this, _, _, cx| {
+                                            this.menu = None;
+                                            cx.notify();
+                                        }),
+                                    )
+                                    .child(crate::motion::rise_in(menu, "team-menu-in", 130, 4.)),
+                            ),
                         ),
                     )
                     .with_priority(1),

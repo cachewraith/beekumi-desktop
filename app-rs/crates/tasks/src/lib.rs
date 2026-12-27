@@ -8,12 +8,14 @@
 use beekumi_core::task_link::{TaskLink, TaskScope, TaskSource, TASK_KEY_MAX, TASK_TITLE_MAX};
 
 mod adf;
+mod chats;
 mod connect;
 mod github;
 mod http;
 mod jira;
 mod linear;
 
+pub use chats::{chats_of, checklist, grouped, ChatState, IssueChat};
 pub use connect::{jira_base, Connection, Connections, Integrations};
 pub use github::{note as gh_note, Github};
 pub use http::{Fail, Http, NoAnswer, Request, Response};
@@ -52,11 +54,18 @@ pub struct Row {
     pub status: Status,
     /// Who has it (GitHub: who wrote it); '' when nobody.
     pub who: String,
+    /// `who` is the connected user, as far as the tracker says.
+    pub own: bool,
     pub labels: Vec<String>,
+    /// How many comments it has, where the list's own answer counts them.
+    pub comments: Option<usize>,
     /// Last change, Unix ms.
     pub updated: Option<i64>,
     /// Its page; '' when the tracker gave none we'd open.
     pub url: String,
+    /// GitHub's `owner/name` it was asked under, where the folder's remote still has the old name
+    /// of the repository in `url`.
+    pub asked: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -281,6 +290,9 @@ mod tests {
                 stage: Stage::Todo,
             },
             who: who.into(),
+            own: false,
+            asked: None,
+            comments: None,
             labels: labels.iter().map(|s| s.to_string()).collect(),
             updated: None,
             url: "https://linear.app/x/issue/ENG-1".into(),

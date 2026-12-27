@@ -869,8 +869,9 @@ impl BotsRow {
             } else {
                 vec![]
             };
-        let form =
-            (there.is_none() && self.form == Some(platform)).then(|| self.form_view(kind, cx));
+        let open = there.is_none() && self.form == Some(platform);
+        let fold = crate::motion::in_view(cx.entity_id(), id("form"));
+        let form = crate::motion::reveal(fold, open, || self.form_view(kind, cx));
         // A bot that can't start has nothing to set up.
         let setup = (there.as_ref())
             .filter(|v| !v.who.id.is_empty())

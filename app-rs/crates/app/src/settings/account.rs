@@ -104,7 +104,11 @@ impl ProfileState {
 }
 
 impl SettingsView {
-    pub(super) fn profile_rows(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn profile_rows(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let Some(cloud) = self.cloud.clone() else {
             return div().into_any_element();
         };

@@ -33,6 +33,7 @@ pub enum PluginsEvent {
 }
 
 /// The question before an install or an update.
+#[derive(Clone)]
 struct Asked {
     offer: Offer,
     /// The projects ticked in it.
@@ -410,6 +411,7 @@ impl PluginsView {
             .child(
                 div()
                     .id(SharedString::from(format!("plugin-{id}")))
+                    .child(crate::motion::press(crate::tokens::r1()))
                     .a11y_button(m.name.clone())
                     .aria_expanded(open)
                     .flex_1()
@@ -448,15 +450,16 @@ impl PluginsView {
                     .on_click(flip),
             );
         let problem = self.errors.get(&id).cloned().or(it.problem.clone());
+        let fold = crate::motion::in_view(cx.entity_id(), format!("plugin-det-{id}"));
         row(first, p)
             .child(head)
             .children(
                 problem
                     .map(|e| ui::err_line(format!("plugin-err-{id}"), e, cx).text_size(z(TEXT_UI))),
             )
-            .when(open, |d| {
-                d.child(self.details(it, newer.is_some(), w, p, window, cx))
-            })
+            .children(crate::motion::reveal(fold, open, || {
+                self.details(it, newer.is_some(), w, p, window, cx)
+            }))
             .into_any_element()
     }
 
@@ -927,7 +930,7 @@ impl PluginsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let a = self.asked.as_ref()?;
+        let (a, pop) = crate::motion::kept("plugin-ask-open", self.asked.clone(), window)?;
         let m = &a.offer.manifest;
         let title = match &a.offer.updates {
             Some(_) => t!(
@@ -1072,6 +1075,7 @@ impl PluginsView {
                 foot.into_any_element(),
             ],
             close,
+            pop,
             window,
             cx,
         ))
@@ -1123,6 +1127,7 @@ fn project_line(
     let dir = (pr.dir.as_ref()).map(|d| contract_home(&d.to_string_lossy(), &home));
     div()
         .id(SharedString::from(key))
+        .child(crate::motion::press(crate::tokens::r1()))
         .role(Role::CheckBox)
         .aria_label(pr.name.clone())
         .aria_toggled(if on { Toggled::True } else { Toggled::False })
@@ -1173,6 +1178,7 @@ impl Render for PluginsView {
         );
         let mods = div()
             .id("plugins-mods")
+            .child(crate::motion::press(crate::tokens::r1()))
             .a11y_button(t!("Mods for claude’s own screen are under Claude mods"))
             .mt(z(6.))
             .text_size(z(TEXT_UI))

@@ -232,6 +232,7 @@ fn shared_note(cli: AgentCli) -> Option<&'static str> {
 }
 
 /// "Remove account …?" (`RemoveAccountDialog`).
+#[derive(Clone)]
 struct Removing {
     id: String,
     delete_dir: bool,
@@ -256,6 +257,8 @@ pub struct AccountsView {
     name_error: Option<String>,
     removing: Option<Removing>,
     add: Option<add::AddDialog>,
+    /// The Add dialog that just closed, for its fade (its sign-in stopped at the click).
+    add_away: Option<crate::motion::Away<add::AddDialog>>,
     /// What the window could not do, shown where it was asked.
     pub error: Option<String>,
     folders: folders::Folders,
@@ -286,6 +289,7 @@ impl AccountsView {
             name_error: None,
             removing: None,
             add: None,
+            add_away: None,
             error: None,
             folders: folders::Folders::default(),
             add_from_env: false,
@@ -988,7 +992,7 @@ impl AccountsView {
     }
 
     /// The selected account's details (`Details`).
-    fn details(&self, a: &Account, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn details(&self, a: &Account, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let info = self.info.get(&a.id).cloned().unwrap_or_default();
         let faint = fa(cx);
@@ -1013,6 +1017,7 @@ impl AccountsView {
                 // `.cpick .c`: a 24px square, radius 6, ringed in `--tx` when picked, a dark tick.
                 div()
                     .id(SharedString::from(format!("acc-color-{name}")))
+                    .child(crate::motion::press(crate::tokens::r2()))
                     .role(Role::RadioButton)
                     .aria_label(*name)
                     .aria_toggled(if on { Toggled::True } else { Toggled::False })
@@ -1328,8 +1333,8 @@ impl AccountsView {
     }
 
     /// "Remove account …?" over the page.
-    fn remove_dialog(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let r = self.removing.as_ref()?;
+    fn remove_dialog(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (r, pop) = crate::motion::kept("acc-rm-open", self.removing.clone(), window)?;
         let a = self.config.account(&r.id)?;
         let theme = cx.theme().clone();
         let uses = panes_of(&self.config, &a.id);
@@ -1444,13 +1449,14 @@ impl AccountsView {
                 this.removing = None;
                 cx.notify();
             }),
+            pop,
             window,
             cx,
         ))
     }
 
-    fn row_menu_layer(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (id, at) = self.menu.clone()?;
+    fn row_menu_layer(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let ((id, at), pop) = crate::motion::kept("acc-menu-open", self.menu.clone(), window)?;
         let a = self.config.account(&id)?.clone();
         let (items, acts): (Vec<MenuItem>, Vec<RowAct>) = self.row_menu(&a).into_iter().unzip();
         Some(menu_layer(
@@ -1465,6 +1471,7 @@ impl AccountsView {
                 }
             },
             |this: &mut Self, _| this.menu = None,
+            pop,
             window,
             cx,
         ))

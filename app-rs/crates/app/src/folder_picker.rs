@@ -400,6 +400,7 @@ impl Render for FolderPicker {
                 let path = join_path(&here, &e.name);
                 div()
                     .id(SharedString::from(format!("fp-it-{i}")))
+                    .child(crate::motion::press(crate::tokens::r2()))
                     .role(Role::ListItem)
                     .aria_label(if e.git {
                         format!("{} (git)", e.name)

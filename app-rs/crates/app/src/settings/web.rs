@@ -54,7 +54,7 @@ impl SettingsView {
         self.web(WebAction::CancelLink, cx);
     }
 
-    pub(super) fn web_row(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn web_row(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let s = cx.try_global::<WebStatus>().cloned().unwrap_or_default();
         if !s.signed_in {
             self.web_pairing = false;
@@ -249,9 +249,9 @@ impl SettingsView {
                 this.web(WebAction::Pair, cx)
             }))
         });
-        let dialog = (self.web_pairing && !busy)
-            .then(|| self.web_pair_dialog(&s, window, cx))
-            .flatten();
+        let open = (self.web_pairing && !busy).then(|| s.clone());
+        let dialog = crate::motion::kept("web-pair-open", open, window)
+            .and_then(|(s, pop)| self.web_pair_dialog(&s, pop, window, cx));
 
         base.child(
             // `.ctl.relay`: one column, 10 between its parts.
@@ -261,7 +261,11 @@ impl SettingsView {
                 .items_start()
                 .gap(z(10.))
                 .child(enable)
-                .when(on, |d| d.child(approvals))
+                .children(crate::motion::reveal(
+                    crate::motion::in_view(cx.entity_id(), "web-approvals"),
+                    on,
+                    || approvals,
+                ))
                 .when(!paired.is_empty(), |d| {
                     d.child(
                         div()
@@ -296,6 +300,7 @@ impl SettingsView {
     fn web_pair_dialog(
         &mut self,
         s: &WebStatus,
+        pop: crate::motion::Pop,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -436,6 +441,7 @@ impl SettingsView {
                 foot.into_any_element(),
             ],
             cx.listener(|this, _, _, cx| this.web_close_pairing(cx)),
+            pop,
             window,
             cx,
         ))

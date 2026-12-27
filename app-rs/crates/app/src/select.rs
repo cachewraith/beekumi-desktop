@@ -23,7 +23,7 @@ pub fn select<V: 'static>(
     open: bool,
     on_open: impl Fn(&mut V, bool, &mut Context<V>) + 'static,
     on_pick: impl Fn(&mut V, usize, &mut Context<V>) + 'static,
-    window: &Window,
+    window: &mut Window,
     cx: &mut Context<V>,
 ) -> AnyElement {
     let id: SharedString = id.into();
@@ -61,7 +61,8 @@ pub fn select<V: 'static>(
             i.with_transformation(Transformation::rotate(radians(std::f32::consts::FRAC_PI_2)))
         }));
     let on_pick = Rc::new(on_pick);
-    let list = open.then(|| {
+    let pop = crate::motion::kept_open(SharedString::from(format!("{id}-pop")), open, window);
+    let list = pop.map(|pop| {
         let size = window.viewport_size();
         let items = options.into_iter().enumerate().map(|(i, label)| {
             let on = current == Some(i);
@@ -113,35 +114,39 @@ pub fn select<V: 'static>(
             .bottom_0()
             .child(
                 deferred(
-                    anchored().position(point(px(0.), px(0.))).child(
-                        div()
-                            .id(SharedString::from(format!("{id}-scrim")))
-                            .occlude()
-                            .w(size.width)
-                            .h(size.height)
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |this, _, _, cx| {
-                                    close(this, false, cx);
-                                    cx.stop_propagation();
-                                    cx.notify();
-                                }),
-                            ),
+                    pop.layer(
+                        anchored().position(point(px(0.), px(0.))).child(
+                            div()
+                                .id(SharedString::from(format!("{id}-scrim")))
+                                .occlude()
+                                .w(size.width)
+                                .h(size.height)
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |this, _, _, cx| {
+                                        close(this, false, cx);
+                                        cx.stop_propagation();
+                                        cx.notify();
+                                    }),
+                                ),
+                        ),
                     ),
                 )
                 .with_priority(3),
             )
             .child(
                 deferred(
-                    anchored()
-                        .snap_to_window_with_margin(cpx(8.))
-                        // `refresh-pop` 130ms.
-                        .child(crate::motion::rise_in(
-                            list,
-                            SharedString::from(format!("{id}-in")),
-                            130,
-                            4.,
-                        )),
+                    pop.wrap(
+                        anchored()
+                            .snap_to_window_with_margin(cpx(8.))
+                            // `refresh-pop` 130ms.
+                            .child(crate::motion::rise_in(
+                                list,
+                                SharedString::from(format!("{id}-in")),
+                                130,
+                                4.,
+                            )),
+                    ),
                 )
                 .with_priority(4),
             )

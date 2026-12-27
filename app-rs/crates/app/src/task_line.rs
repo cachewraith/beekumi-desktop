@@ -15,6 +15,7 @@ use beekumi_git::GitCli;
 use beekumi_tasks::{Fail, Github, Integrations, Move, Stage, Status, Tracker};
 
 use crate::a11y::A11y as _;
+use crate::motion::Pop;
 use crate::page::{pal, z};
 
 /// The status popup's content.
@@ -146,7 +147,7 @@ impl TaskLine {
         .detach();
     }
 
-    fn popup(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn popup(&self, pop: Pop, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let p = pal(cx);
         let note = |text: String, color: Hsla| {
             div()
@@ -231,30 +232,34 @@ impl TaskLine {
             .top_0()
             .child(
                 deferred(
-                    anchored().position(point(px(0.), px(0.))).child(
-                        div()
-                            .id("task-status-scrim")
-                            .occlude()
-                            .w(size.width)
-                            .h(size.height)
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|this, _, _, cx| {
-                                    this.open = false;
-                                    cx.stop_propagation();
-                                    cx.notify();
-                                }),
-                            ),
+                    pop.layer(
+                        anchored().position(point(px(0.), px(0.))).child(
+                            div()
+                                .id("task-status-scrim")
+                                .occlude()
+                                .w(size.width)
+                                .h(size.height)
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.open = false;
+                                        cx.stop_propagation();
+                                        cx.notify();
+                                    }),
+                                ),
+                        ),
                     ),
                 )
                 .with_priority(3),
             )
             .child(
                 deferred(
-                    anchored()
-                        .anchor(Anchor::BottomRight)
-                        .snap_to_window_with_margin(cpx(8.))
-                        .child(crate::motion::rise_in(list, "task-status-in", 130, 4.)),
+                    pop.wrap(
+                        anchored()
+                            .anchor(Anchor::BottomRight)
+                            .snap_to_window_with_margin(cpx(8.))
+                            .child(crate::motion::rise_in(list, "task-status-in", 130, 4.)),
+                    ),
                 )
                 .with_priority(4),
             )
@@ -288,6 +293,7 @@ impl Render for TaskLine {
             .known
             .as_ref()
             .map_or_else(|| t!("Status").to_string(), |s| s.name.clone());
+        let pop = crate::motion::kept_open("task-status-open", self.open, window);
         let status = div()
             .relative()
             .flex_none()
@@ -314,7 +320,7 @@ impl Render for TaskLine {
                     }))
                     .on_click(cx.listener(|this, _, _, cx| this.toggle(cx))),
             )
-            .when(self.open, |d| d.child(self.popup(window, cx)));
+            .children(pop.map(|pop| self.popup(pop, window, cx)));
         div()
             .id("task-line")
             .role(Role::Group)
@@ -333,6 +339,7 @@ impl Render for TaskLine {
             .child(
                 div()
                     .id("task-open")
+                    .child(crate::motion::press(crate::tokens::r1()))
                     .a11y_button(t!("Open {key}", key = key))
                     .flex_1()
                     .min_w(px(0.))

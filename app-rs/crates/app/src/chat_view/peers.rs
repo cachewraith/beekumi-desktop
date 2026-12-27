@@ -113,6 +113,7 @@ pub(super) fn link<V: CardHost>(
     };
     div()
         .id(SharedString::from(format!("peer-open-{}", t.id)))
+        .child(crate::motion::press(crate::tokens::r1()))
         .role(Role::Link)
         .aria_label(t!("Open chat {title}", title = peer.title))
         .tab_ring(cx.theme().ring)

@@ -22,7 +22,7 @@ use beekumi_core::shortcuts::{
 use beekumi_core::types::ShortcutId;
 
 impl SettingsView {
-    pub(super) fn keymap(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn keymap(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let saved = self.config.settings.shortcuts.clone();
         let map = entries(&saved);

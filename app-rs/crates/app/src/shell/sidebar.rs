@@ -13,6 +13,7 @@ use std::path::Path;
 use std::sync::OnceLock;
 
 use crate::keymap::bindings;
+use crate::motion::Pop;
 use beekumi_core::config::{Pane, Workspace};
 use beekumi_core::paths::{home_dir, resolve_user_path};
 use beekumi_core::shortcuts::Binding;
@@ -32,6 +33,8 @@ use crate::a11y::A11y as _;
 use crate::colour_icon::{colour_icon, own_missing, Drawing, Source, FRAMES};
 use crate::team_section::team_pane_ids;
 
+mod beat;
+mod cable;
 mod cards;
 mod chats;
 mod own_icons;
@@ -108,6 +111,11 @@ pub(super) struct SidebarState {
     /// The chat rows drawn last frame, and the one holding the keyboard (its buttons show).
     chats_drawn: Vec<String>,
     focus_row: Option<String>,
+    /// It is on the row itself, not one of its buttons.
+    focus_card: bool,
+    /// The clock of what moves while an agent works, and where its loops are this frame.
+    beat: Option<beat::Beat>,
+    phase: beat::Phase,
     /// The whole sidebar (`aside.side`), for F6.
     area: Option<FocusHandle>,
 }
@@ -131,6 +139,7 @@ struct Rename {
     _sub: Subscription,
 }
 
+#[derive(Clone)]
 struct Picker {
     ws: String,
     general: bool,
@@ -143,7 +152,7 @@ struct Picker {
     grid: FocusHandle,
     cursor: usize,
     scroll: ScrollHandle,
-    _sub: Subscription,
+    _sub: std::rc::Rc<Subscription>,
 }
 
 /// What a menu item does.
@@ -192,6 +201,8 @@ pub(super) struct Pal {
     pub hover: Hsla,
     pub raise: Hsla,
     pub ok: Hsla,
+    /// `--working`: an agent at work (#302). Done is `ok`.
+    pub working: Hsla,
     pub warn: Hsla,
     pub err: Hsla,
     pub acc: Hsla,
@@ -226,6 +237,7 @@ pub(super) fn pal(cx: &App) -> Pal {
         hover: t.secondary,
         raise: t.muted,
         ok: t.success,
+        working: crate::theme::working(cx),
         warn: t.warning,
         err: t.danger,
         acc: t.ring,
@@ -415,74 +427,13 @@ pub(super) fn provider_logo(cli: &str, name: &str, size: f32, p: &Pal) -> AnyEle
     }
 }
 
-/// [`provider_logo`] in grey, for a chat at rest: colour is for one at work.
-fn quiet_logo(cli: &str, name: &str, size: f32, p: &Pal) -> AnyElement {
-    match provider_logos().get(cli) {
-        Some(logo) => div()
-            .flex_none()
-            .opacity(0.75)
-            .child(colour_icon(logo.drawing(), size, p.tx, None, true))
-            .into_any_element(),
-        None => initial(name, size, p).into_any_element(),
-    }
-}
-
 // ---- Working icons ----------------------------------------------------------------------
-
-/// The frame of `ui-icon-pop` (1600ms, `chat_view/working.rs`) showing now. Every working
-/// icon in the sidebar reads this one clock, so they turn together and no row keeps a timer
-/// of its own. None with motion off or reduced.
-fn pop_now() -> Option<(usize, std::time::Duration)> {
-    static EPOCH: OnceLock<std::time::Instant> = OnceLock::new();
-    let period = crate::motion::ms(1600)?.as_secs_f64();
-    let step = period / FRAMES as f64;
-    let at = EPOCH
-        .get_or_init(std::time::Instant::now)
-        .elapsed()
-        .as_secs_f64();
-    let frame = ((at % period) / step) as usize;
-    let wait = step - at % step;
-    Some((
-        frame.min(FRAMES - 1),
-        std::time::Duration::from_secs_f64(wait.max(0.001)),
-    ))
-}
-
-thread_local! {
-    /// A redraw for the next frame is on its way.
-    static POP_TICK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-/// Asks for the window to redraw at the next frame of the pop, only while the icon it sits
-/// on is on screen (a closed list, a scrolled-away row or another page draw nothing). One
-/// redraw serves every icon; a window already animating draws them on its own frames.
-fn pop_tick(wait: std::time::Duration) -> impl IntoElement {
-    canvas(
-        move |bounds, window, cx| {
-            if !window.content_mask().bounds.intersects(&bounds) || POP_TICK.get() {
-                return;
-            }
-            POP_TICK.set(true);
-            // Only what holds the icon: a `refresh` would draw every pane again too (#296).
-            let holder = window.current_view();
-            cx.spawn(async move |cx| {
-                cx.background_executor().timer(wait).await;
-                POP_TICK.set(false);
-                cx.update(|cx| cx.notify(holder));
-            })
-            .detach();
-        },
-        |_, _, _, _| {},
-    )
-    .absolute()
-    .size_full()
-}
 
 /// A working icon (`.side-chat.busy .provider-logo`, `.proj.working .pj-icon`,
 /// `.rail-ws.working .pj-icon`, ui.css): it pops and turns about its centre. `icon` None is
 /// the outlined folder. Still with motion off or reduced.
 fn turning(icon: Option<Source>, size: f32, color: Hsla) -> Option<AnyElement> {
-    let (frame, wait) = pop_now()?;
+    let frame = beat::pose()?;
     let el = div().relative().flex_none().size(z(size));
     let el = match icon {
         Some(icon) => el.child(colour_icon(icon, size, color, Some(frame), false)),
@@ -496,7 +447,10 @@ fn turning(icon: Option<Source>, size: f32, color: Hsla) -> Option<AnyElement> {
             )
         }
     };
-    Some(el.child(pop_tick(wait)).into_any_element())
+    Some(
+        el.child(beat::tick(cable::Look::Working))
+            .into_any_element(),
+    )
 }
 
 /// `provider_logo` turning while its chat works.
@@ -961,12 +915,14 @@ impl Shell {
     ) -> AnyElement {
         self.side_sync(cx);
         // Focus anywhere in a chat row (the row or one of its buttons) shows its buttons.
-        self.sidebar.focus_row = self
-            .sidebar
-            .chat_focus
-            .iter()
+        let focus = (self.sidebar.chat_focus.iter())
             .find(|(_, (wrap, _))| wrap.contains_focused(window, cx))
-            .map(|(id, _)| id.clone());
+            .map(|(id, (_, row))| (id.clone(), row.is_focused(window)));
+        // As `focus_visible` draws the ring.
+        self.sidebar.focus_card =
+            window.last_input_was_keyboard() && focus.as_ref().is_some_and(|(_, card)| *card);
+        self.sidebar.focus_row = focus.map(|(id, _)| id);
+        self.sidebar.phase = beat::phase();
         self.sidebar.chats_drawn.clear();
         let area = self
             .sidebar
@@ -1032,15 +988,18 @@ impl Shell {
         // Folded, the rail comes with the list.
         let folded = self.rail_width(window) == 0.;
         let drawer_w = DRAWER_W.min(f32::from(viewport.width) / zoom - DRAWER_REST);
-        let drawer = (narrow && self.sidebar.drawer).then(|| self.side_list(drawer_w, cx));
-        let listed = !collapsed || drawer.is_some();
+        let drawer_open = narrow && self.sidebar.drawer;
+        let drawer = crate::motion::kept_open("side-drawer-open", drawer_open, window)
+            .filter(|_| narrow)
+            .map(|pop| (self.side_list(drawer_w, cx), pop));
+        let listed = !collapsed || drawer_open;
         if folded && drawer.is_none() {
             rail::let_go();
         }
         let mut rail = (!folded || drawer.is_some()).then(|| self.rail(narrow, listed, window, cx));
         let beside = if folded { None } else { rail.take() };
-        let menu = self.side_menu_layer(viewport, window, cx);
-        let chat_menu = self.chat_menu_layer(viewport, window, cx);
+        let menu = self.side_menu_layer(window, cx);
+        let chat_menu = self.chat_menu_layer(window, cx);
         let undo = self.undo_layer(viewport, window, cx);
         let picker = self.icon_picker_layer(viewport, window, cx);
         let reorder = self.reorder_frame(window, cx);
@@ -1125,7 +1084,7 @@ impl Shell {
                         ),
                 )
             })
-            .when_some(drawer, |d, drawer| {
+            .when_some(drawer, |d, (drawer, pop)| {
                 // Beside the rail, which stays clickable.
                 let within = rail;
                 let rail = z(self.rail_width(window)).to_pixels(window.rem_size());
@@ -1176,7 +1135,8 @@ impl Shell {
                                 SIDE_T,
                                 ease(),
                                 |d, t| d.bg(hsla(0., 0., 0., 0.4 * t)),
-                            )),
+                            ))
+                            .map(|d| pop.wrap(d)),
                     )
                     .with_priority(1),
                 )
@@ -1431,18 +1391,10 @@ impl Shell {
                     .items_center()
                     .gap(z(8.))
                     .rounded(r2)
-                    .when(on, |d| d.bg(p.tx.opacity(on_a)))
                     .map(|d| {
-                        if on || menu_open {
-                            d.when(!on, |d| d.bg(p.tx.opacity(0.055)))
-                        } else {
-                            crate::motion::row_fill(
-                                d,
-                                format!("ws-row-{}", w.id),
-                                None,
-                                p.tx.opacity(0.055),
-                            )
-                        }
+                        let lit = p.tx.opacity(if on { on_a } else { 0.055 });
+                        let rest = (on || menu_open).then_some(lit);
+                        crate::motion::row_fill(d, format!("ws-row-{}", w.id), rest, lit)
                     })
                     .child(
                         div()
@@ -1463,7 +1415,7 @@ impl Shell {
                             // every name starts at one line. A closed working project's icon
                             // turns; open, its chats' logos do.
                             .child(div().group_hover(group.clone(), |s| s.opacity(0.)).child(
-                                if !open && (running || background) {
+                                if !open && running {
                                     turning_project_icon(&w.icon, 16., p.mu)
                                 } else if icon_source(&w.icon).is_none() && open {
                                     glyph(Glyph::FolderOpen, 16., p.mu, p.side).into_any_element()
@@ -1548,12 +1500,14 @@ impl Shell {
                                 // A closed project says it's working; approvals show on the chat (#75).
                                 if !open && (running || background) {
                                     // `.ws-row > .sch-st::first-letter`: "Working".
-                                    d.child(working_word(
-                                        tag,
-                                        t!("Working"),
-                                        format!("ws-working-{}", w.id),
-                                        &p,
-                                    ))
+                                    let t = self.sidebar.phase.word;
+                                    let ink = crate::theme::readable_on(p.working, p.side);
+                                    // Work left running in the background stands still, as on its card.
+                                    let (word, t) = match running {
+                                        true => (t!("Working"), t),
+                                        false => (t!("Background"), None),
+                                    };
+                                    d.child(working_word(tag, word, t, ink, &p))
                                 } else if counts && !open && count > 1 {
                                     // One chat goes without saying, and open they are seen.
                                     d.child(tag.text_color(p.fa).child(count.to_string()))
@@ -1639,7 +1593,7 @@ impl Shell {
                     .child({
                         let act = |key: &str, g: Glyph, tip: String| {
                             let k = SharedString::from(format!("ws-{key}-{}", w.id));
-                            let el = div()
+                            div()
                                 .id(k.clone())
                                 .a11y_button(tip.clone())
                                 .size(z(22.))
@@ -1666,13 +1620,11 @@ impl Shell {
                                     14.,
                                     crate::motion::hover_ink(k.clone(), p.fa, p.tx),
                                     p.side,
-                                ));
-                            crate::motion::hover_fill(
-                                el,
-                                k,
-                                None,
-                                p.tx.opacity(crate::tokens::FILL2),
-                            )
+                                ))
+                                .map(|d| {
+                                    let lit = p.tx.opacity(crate::tokens::FILL2);
+                                    crate::motion::hover_fill(d, k, None, lit)
+                                })
                         };
                         let page_id = w.id.clone();
                         div()
@@ -1717,7 +1669,8 @@ impl Shell {
             .when(!renaming_now, |d| {
                 d.children({
                     // `sch-in`: the project's chats come in as it opens.
-                    let fold = format!("ws-list-{}", w.id);
+                    // Held in one window only, so each has its own.
+                    let fold = crate::motion::in_view(cx.entity_id(), format!("ws-list-{}", w.id));
                     let list = crate::motion::folding(fold.clone(), open)
                         .then(|| self.project_chat_list(w, cx));
                     crate::motion::reveal(fold, open, move || div().children(list))
@@ -1753,9 +1706,10 @@ impl Shell {
             .menu
             .as_ref()
             .is_some_and(|m| m.kind == MenuKind::Accounts);
-        let menu = open.then(|| {
+        let menu = crate::motion::kept_open("account-menu-open", open, window).map(|pop| {
             let items = self.account_items(&p);
-            self.menu_list(t!("Accounts"), items, Some(312.), window, cx)
+            let card = self.menu_list(t!("Accounts"), items, Some(312.), pop, window, cx);
+            (card, pop)
         });
         let tip = match &me {
             Some(name) => t!("{name}. Account menu", name = name),
@@ -1807,15 +1761,17 @@ impl Shell {
                     .into_any_element(),
             })
             // Opens upwards from the switcher, (`ContextMenu above`).
-            .when_some(menu, |d, menu| {
+            .when_some(menu, |d, (menu, pop)| {
                 d.child(
                     div().absolute().top_0().left_0().child(
                         deferred(
-                            anchored()
-                                .anchor(Anchor::BottomLeft)
-                                .offset(point(px(0.), cpx(-6.)))
-                                .snap_to_window_with_margin(cpx(4.))
-                                .child(menu),
+                            pop.wrap(
+                                anchored()
+                                    .anchor(Anchor::BottomLeft)
+                                    .offset(point(px(0.), cpx(-6.)))
+                                    .snap_to_window_with_margin(cpx(4.))
+                                    .child(menu),
+                            ),
                         )
                         .with_priority(3),
                     ),
@@ -1857,6 +1813,7 @@ impl Shell {
                         .text_color(p.mu)
                         .cursor_pointer()
                         .hover(|s| s.text_color(p.tx))
+                        .child(crate::motion::press(crate::tokens::r1()))
                         .child(label)
                         .on_click(cx.listener(move |this, _, window, cx| {
                             if run {
@@ -1877,6 +1834,7 @@ impl Shell {
                             .text_color(p.fa)
                             .cursor_pointer()
                             .hover(|s| s.text_color(p.tx))
+                            .child(crate::motion::press(crate::tokens::r1()))
                             .child("×")
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.updated_to.set(None);
@@ -2110,15 +2068,17 @@ impl Shell {
         label: &'static str,
         items: Vec<MenuItem<Act>>,
         width: Option<f32>,
+        pop: Pop,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        self.menu_card(
+        self.menu_card_as(
             "side-menu",
             label,
             items,
             width,
             |this, act, window, cx| this.run_side_menu(act, window, cx),
+            pop,
             window,
             cx,
         )
@@ -2142,60 +2102,43 @@ impl Shell {
         cx.notify();
     }
 
-    /// A scrim that closes the open menu, and a project's menu at the pointer.
+    /// A project's menu at the pointer, or the scrim that closes the account menu (drawn by
+    /// its button).
     fn side_menu_layer(
         &mut self,
-        viewport: Size<Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
-        let Some(menu) = &self.sidebar.menu else {
-            return vec![];
-        };
-        let project = match &menu.kind {
-            MenuKind::Project(ws) => Some((menu.at, ws.clone(), menu.confirm)),
+    ) -> Option<AnyElement> {
+        let menu = self.sidebar.menu.as_ref();
+        let project = menu.and_then(|m| match &m.kind {
+            MenuKind::Project(ws) => Some((m.at, ws.clone(), m.confirm)),
             MenuKind::Accounts => None,
-        };
-        let mut out = vec![deferred(
-            anchored().position(point(px(0.), px(0.))).child(
-                div()
-                    .id("side-menu-scrim")
-                    .occlude()
-                    .w(viewport.width)
-                    .h(viewport.height)
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, _, cx| {
-                            this.close_menus(cx);
-                            cx.stop_propagation();
-                        }),
-                    )
-                    .on_mouse_down(
-                        MouseButton::Right,
-                        cx.listener(|this, _, _, cx| {
-                            this.close_menus(cx);
-                        }),
-                    ),
-            ),
-        )
-        .with_priority(2)
-        .into_any_element()];
-        if let Some((at, ws, confirm)) = project {
-            let p = pal(cx);
-            let items = self.project_items(&ws, confirm, &p);
-            let card = self.menu_list(t!("Project"), items, None, window, cx);
-            out.push(
-                deferred(
-                    anchored()
-                        .position(at)
-                        .snap_to_window_with_margin(cpx(4.))
-                        .child(card),
-                )
-                .with_priority(3)
-                .into_any_element(),
+        });
+        let accounts = menu.is_some() && project.is_none();
+        let project = crate::motion::kept("project-menu-open", project, window);
+        if accounts {
+            let size = window.viewport_size();
+            let close =
+                |this: &mut Self, _: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>| {
+                    this.close_menus(cx);
+                };
+            let scrim = div()
+                .id("side-menu-scrim")
+                .occlude()
+                .w(size.width)
+                .h(size.height)
+                .on_mouse_down(MouseButton::Left, cx.listener(close))
+                .on_mouse_down(MouseButton::Right, cx.listener(close));
+            return Some(
+                deferred(anchored().position(point(px(0.), px(0.))).child(scrim))
+                    .with_priority(2)
+                    .into_any_element(),
             );
         }
-        out
+        let ((at, ws, confirm), pop) = project?;
+        let items = self.project_items(&ws, confirm, &pal(cx));
+        let card = self.menu_list(t!("Project"), items, None, pop, window, cx);
+        Some(self.menu_layer("project-menu-scrim", at, card, pop, window, cx))
     }
 
     /// The footer's account menu open (`BEEKUMI_OPEN=account-menu`, for screenshots).
@@ -2353,7 +2296,7 @@ impl Shell {
             grid: cx.focus_handle(),
             cursor: 0,
             scroll: ScrollHandle::new(),
-            _sub: sub,
+            _sub: sub.into(),
         });
         cx.notify();
     }
@@ -2371,10 +2314,7 @@ impl Shell {
 
     /// The picker's cells in grid order: the suggested ones and the person's own (no query),
     /// then the tab's.
-    fn picker_cells(&self, cx: &App) -> [Vec<String>; 3] {
-        let Some(pk) = self.sidebar.picker.as_ref() else {
-            return Default::default();
-        };
+    fn picker_cells(pk: &Picker, cx: &App) -> [Vec<String>; 3] {
         let query = pk.query.read(cx).value().to_string();
         let (suggested, own) = if query.trim().is_empty() {
             (pk.suggested.clone(), pk.own.clone())
@@ -2387,11 +2327,11 @@ impl Shell {
     /// Keys in the picker (`ProjectIconPicker`): ArrowDown from the search goes to the grid,
     /// arrows move through it 7 to a row, Enter (or Space) picks.
     fn picker_key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let cells = self.picker_cells(cx);
-        let sections = cells.each_ref().map(Vec::len);
         let Some(pk) = self.sidebar.picker.as_mut() else {
             return;
         };
+        let cells = Self::picker_cells(pk, cx);
+        let sections = cells.each_ref().map(Vec::len);
         let key = e.keystroke.key.as_str();
         let len: usize = sections.iter().sum();
         if !pk.grid.is_focused(window) {
@@ -2433,11 +2373,12 @@ impl Shell {
     fn icon_picker_layer(
         &mut self,
         viewport: Size<Pixels>,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let [suggested, own, shown] = self.picker_cells(cx);
-        let picker = self.sidebar.picker.as_ref()?;
+        let picker = self.sidebar.picker.clone();
+        let (picker, pop) = crate::motion::kept("icon-picker-open", picker, window)?;
+        let [suggested, own, shown] = Self::picker_cells(&picker, cx);
         let notice = picker.notice.clone();
         let w = self
             .config()
@@ -2535,7 +2476,7 @@ impl Shell {
                 .cursor_pointer()
                 .text_size(z(13.))
                 .text_color(if on { p.tx } else { p.fa })
-                .when(on, |d| d.bg(sel))
+                .child(crate::motion::chosen(on, sel, crate::tokens::r2()))
                 .child(label)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if let Some(pk) = this.sidebar.picker.as_mut() {
@@ -2567,160 +2508,173 @@ impl Shell {
         body.extend(rows(ns + no, shown, cx));
         let tech_tab = tab("pip-tech", t!("Tech"), !general, cx);
         let general_tab = tab("pip-general", t!("General"), general, cx);
+        use crate::motion::{fade_in, rise_in, DIALOG};
         Some(
             deferred(
-                anchored().position(point(px(0.), px(0.))).child(
-                    div()
-                        .id("pip-overlay")
-                        .occlude()
-                        .w(viewport.width)
-                        .h(viewport.height)
-                        .flex()
-                        .justify_center()
-                        .items_start()
-                        .pt(cpx(90.))
-                        .bg(hsla(0., 0., 0., 0.45))
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _, _, cx| {
-                                this.sidebar.picker = None;
-                                cx.notify();
-                            }),
-                        )
-                        .child(
-                            // `.dlg.pip`: min(380px, 100vw - 32px), no padding.
-                            div()
-                                .id("pip")
-                                .a11y_dialog(t!("Icon for {name}", name = w.name))
-                                .w(z(380.))
-                                .max_w(viewport.width - cpx(32.))
-                                .max_h(viewport.height - cpx(140.))
-                                .flex()
-                                .flex_col()
-                                .rounded(crate::tokens::r3())
-                                .bg(p.panel)
-                                .shadow(crate::page::pop_shadow(cx))
-                                .text_size(z(13.))
-                                .text_color(p.tx)
-                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                .capture_key_down(cx.listener(Self::picker_key))
-                                .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
-                                    if e.keystroke.key == "escape" {
-                                        this.sidebar.picker = None;
-                                        cx.stop_propagation();
-                                        cx.notify();
-                                    }
-                                }))
-                                .child(
-                                    // `.pip-search`: 42px, a hairline under it.
-                                    div()
-                                        .flex_none()
-                                        .h(z(42.))
-                                        .px(z(14.))
-                                        .flex()
-                                        .items_center()
-                                        .gap(z(8.))
-                                        .border_b_1()
-                                        .border_color(line)
-                                        .child(glyph(Glyph::Search, 14., p.fa, p.panel))
-                                        .child(div().flex_1().min_w(px(0.)).child(
-                                            Input::new(&input).appearance(false).px_0().small(),
-                                        )),
-                                )
-                                .child(
-                                    div()
-                                        .flex_none()
-                                        .pt(z(8.))
-                                        .px(z(10.))
-                                        .flex()
-                                        .gap(z(2.))
-                                        .child(tech_tab)
-                                        .child(general_tab),
-                                )
-                                .child(
-                                    // `.pip-body`: up to 330px, then it scrolls.
-                                    div()
-                                        .id("pip-body")
-                                        .track_focus(&grid_focus)
-                                        .track_scroll(&scroll)
-                                        .min_h(px(0.))
-                                        .max_h(z(330.))
-                                        .overflow_y_scroll()
-                                        .children(body)
-                                        .when(none, |d| {
-                                            d.child(
+                anchored()
+                    .position(point(px(0.), px(0.)))
+                    .child(
+                        div()
+                            .id("pip-overlay")
+                            .occlude()
+                            .w(viewport.width)
+                            .h(viewport.height)
+                            .flex()
+                            .justify_center()
+                            .items_start()
+                            .pt(cpx(90.))
+                            .bg(hsla(0., 0., 0., 0.45))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _, _, cx| {
+                                    this.sidebar.picker = None;
+                                    cx.notify();
+                                }),
+                            )
+                            .child(
+                                // `.dlg.pip`: min(380px, 100vw - 32px), no padding.
+                                div()
+                                    .id("pip")
+                                    .a11y_dialog(t!("Icon for {name}", name = w.name))
+                                    .w(z(380.))
+                                    .max_w(viewport.width - cpx(32.))
+                                    .max_h(viewport.height - cpx(140.))
+                                    .flex()
+                                    .flex_col()
+                                    .rounded(crate::tokens::r3())
+                                    .bg(p.panel)
+                                    .shadow(crate::page::pop_shadow(cx))
+                                    .text_size(z(13.))
+                                    .text_color(p.tx)
+                                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                        cx.stop_propagation()
+                                    })
+                                    .capture_key_down(cx.listener(Self::picker_key))
+                                    .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
+                                        if e.keystroke.key == "escape" {
+                                            this.sidebar.picker = None;
+                                            cx.stop_propagation();
+                                            cx.notify();
+                                        }
+                                    }))
+                                    .child(
+                                        // `.pip-search`: 42px, a hairline under it.
+                                        div()
+                                            .flex_none()
+                                            .h(z(42.))
+                                            .px(z(14.))
+                                            .flex()
+                                            .items_center()
+                                            .gap(z(8.))
+                                            .border_b_1()
+                                            .border_color(line)
+                                            .child(glyph(Glyph::Search, 14., p.fa, p.panel))
+                                            .child(div().flex_1().min_w(px(0.)).child(
+                                                Input::new(&input).appearance(false).px_0().small(),
+                                            )),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_none()
+                                            .pt(z(8.))
+                                            .px(z(10.))
+                                            .flex()
+                                            .gap(z(2.))
+                                            .child(tech_tab)
+                                            .child(general_tab),
+                                    )
+                                    .child(
+                                        // `.pip-body`: up to 330px, then it scrolls.
+                                        div()
+                                            .id("pip-body")
+                                            .track_focus(&grid_focus)
+                                            .track_scroll(&scroll)
+                                            .min_h(px(0.))
+                                            .max_h(z(330.))
+                                            .overflow_y_scroll()
+                                            .children(body)
+                                            .when(none, |d| {
+                                                d.child(
+                                                    div()
+                                                        .mx(z(14.))
+                                                        .my(z(8.))
+                                                        .text_size(z(13.))
+                                                        .text_color(p.fa)
+                                                        .child(t!(
+                                                            "No icon matches “{query}”.",
+                                                            query = query.trim()
+                                                        )),
+                                                )
+                                            }),
+                                    )
+                                    .children(notice.map(|said| {
+                                        div()
+                                            .flex_none()
+                                            .px(z(14.))
+                                            .pt(z(8.))
+                                            .text_color(cx.theme().danger)
+                                            .child(said)
+                                    }))
+                                    .child(
+                                        // `.pip-ft`: a quiet Remove icon, Add from computer, the
+                                        // current icon's name.
+                                        div()
+                                            .flex_none()
+                                            .mt(z(10.))
+                                            .flex()
+                                            .items_center()
+                                            .gap(z(10.))
+                                            .px(z(14.))
+                                            .py(z(10.))
+                                            .border_t_1()
+                                            .border_color(line)
+                                            .child(
                                                 div()
-                                                    .mx(z(14.))
-                                                    .my(z(8.))
-                                                    .text_size(z(13.))
-                                                    .text_color(p.fa)
-                                                    .child(t!(
-                                                        "No icon matches “{query}”.",
-                                                        query = query.trim()
-                                                    )),
+                                                    .id("pip-remove")
+                                                    .a11y_button(t!("Remove icon"))
+                                                    .h(z(30.))
+                                                    .px(z(13.))
+                                                    .flex()
+                                                    .items_center()
+                                                    .rounded(crate::tokens::r2())
+                                                    .text_color(p.mu)
+                                                    .when(!has_icon, |d| d.opacity(0.5))
+                                                    .when(has_icon, |d| {
+                                                        d.cursor_pointer()
+                                                            .child(crate::motion::glow(
+                                                                None,
+                                                                hover,
+                                                                z(8.),
+                                                            ))
+                                                            .hover(|d| d.text_color(p.tx))
+                                                            .on_click(cx.listener(
+                                                                |this, _, _, cx| {
+                                                                    this.pick_icon(
+                                                                        String::new(),
+                                                                        cx,
+                                                                    )
+                                                                },
+                                                            ))
+                                                    })
+                                                    .child(t!("Remove icon")),
                                             )
-                                        }),
-                                )
-                                .children(notice.map(|said| {
-                                    div()
-                                        .flex_none()
-                                        .px(z(14.))
-                                        .pt(z(8.))
-                                        .text_color(cx.theme().danger)
-                                        .child(said)
-                                }))
-                                .child(
-                                    // `.pip-ft`: a quiet Remove icon, Add from computer, the
-                                    // current icon's name.
-                                    div()
-                                        .flex_none()
-                                        .mt(z(10.))
-                                        .flex()
-                                        .items_center()
-                                        .gap(z(10.))
-                                        .px(z(14.))
-                                        .py(z(10.))
-                                        .border_t_1()
-                                        .border_color(line)
-                                        .child(
-                                            div()
-                                                .id("pip-remove")
-                                                .a11y_button(t!("Remove icon"))
-                                                .h(z(30.))
-                                                .px(z(13.))
-                                                .flex()
-                                                .items_center()
-                                                .rounded(crate::tokens::r2())
-                                                .text_color(p.mu)
-                                                .when(!has_icon, |d| d.opacity(0.5))
-                                                .when(has_icon, |d| {
-                                                    d.cursor_pointer()
-                                                        .child(crate::motion::glow(
-                                                            None,
-                                                            hover,
-                                                            z(8.),
-                                                        ))
-                                                        .hover(|d| d.text_color(p.tx))
-                                                        .on_click(cx.listener(|this, _, _, cx| {
-                                                            this.pick_icon(String::new(), cx)
-                                                        }))
-                                                })
-                                                .child(t!("Remove icon")),
-                                        )
-                                        .child(own_icons::add_button(&p, hover, cx))
-                                        .child(
-                                            div()
-                                                .ml_auto()
-                                                .min_w(px(0.))
-                                                .truncate()
-                                                .font_family(crate::fonts::mono())
-                                                .text_size(z(12.))
-                                                .text_color(p.fa)
-                                                .child(current),
-                                        ),
-                                ),
-                        ),
-                ),
+                                            .child(own_icons::add_button(&p, hover, cx))
+                                            .child(
+                                                div()
+                                                    .ml_auto()
+                                                    .min_w(px(0.))
+                                                    .truncate()
+                                                    .font_family(crate::fonts::mono())
+                                                    .text_size(z(12.))
+                                                    .text_color(p.fa)
+                                                    .child(current),
+                                            ),
+                                    )
+                                    .map(|d| rise_in(d, "pip-in", DIALOG.come, 6.)),
+                            )
+                            .map(|d| fade_in(d, "pip-dim", DIALOG.come)),
+                    )
+                    .map(|d| pop.wrap(d)),
             )
             .with_priority(4)
             .into_any_element(),
@@ -2743,10 +2697,13 @@ fn lifted<E: Styled>(d: E, p: &Pal) -> E {
         .spread_radius(cpx(-18.))])
 }
 
-/// A Working / Background word: a light sweeps across it (#75, `sch-sweep`) rather than it
-/// carrying a dot.
-fn working_word(el: Div, word: &'static str, id: String, p: &Pal) -> AnyElement {
-    crate::motion::sweep(el, SharedString::from(id), word, p.ok, p.fa, p.mu)
+/// "Working" with the light passing over it at `t`; still with motion off, in the same colour.
+fn working_word(el: Div, word: &'static str, t: Option<f32>, ink: Hsla, p: &Pal) -> Div {
+    let el = el.text_color(ink);
+    match t {
+        Some(t) => el.child(crate::motion::swept(word, t, ink, p.tx)),
+        None => el.child(word),
+    }
 }
 
 /// A shortcut hint (`kbd` in parts.css): no box, 12px in the UI font, faint.

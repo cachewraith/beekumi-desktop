@@ -116,11 +116,12 @@ impl ChatView {
     }
 
     /// The button by the message box, and its menu while open.
-    pub(super) fn saved_button(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn saved_button(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let on = self.saved_menu;
         let fa = crate::theme::faint(cx);
-        let list = on.then(|| self.saved_menu_list(cx));
+        let list = crate::motion::kept_open("saved-open", on, window)
+            .map(|pop| self.saved_menu_list(pop, cx));
         super::extras::box_btn(
             SharedString::from(format!("saved-{}", self.pane_id)),
             t!("Saved prompts and commands"),
@@ -149,7 +150,7 @@ impl ChatView {
         .into_any_element()
     }
 
-    fn saved_menu_list(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn saved_menu_list(&self, pop: crate::motion::Pop, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let fa = crate::theme::faint(cx);
         let items = self.saved_here();
@@ -243,7 +244,7 @@ impl ChatView {
                 )
                 .on_click(ask(SavedAsk::Manage)),
             );
-        super::pickers::pop_at(list, true, at)
+        super::pickers::pop_at(list, true, at, pop)
     }
 
     /// "Save as prompt" beside a sent message, shown with its Rewind on hover.

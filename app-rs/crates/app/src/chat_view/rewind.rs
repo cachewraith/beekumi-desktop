@@ -451,6 +451,7 @@ impl ChatView {
             // 10px apart; one that can't be used at half strength.
             div()
                 .id(SharedString::from(format!("rw-mode-{}", m.label())))
+                .child(crate::motion::press(crate::tokens::r3()))
                 .role(Role::RadioButton)
                 .aria_label(m.label())
                 .aria_toggled(if on { Toggled::True } else { Toggled::False })

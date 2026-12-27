@@ -10,7 +10,7 @@ use beekumi_themes::{Accent, TerminalPalette, ThemeName, ThemePreference};
 use gpui_kit::component::{ActiveTheme as _, Theme, ThemeMode};
 use gpui_kit::*;
 
-fn hsla(c: ThemeRgba) -> Hsla {
+pub(crate) fn hsla(c: ThemeRgba) -> Hsla {
     Rgba {
         r: c.r,
         g: c.g,
@@ -106,12 +106,13 @@ pub struct TerminalColors {
 impl Global for TerminalColors {}
 
 /// Theme colours the component theme has no slot for: `--user-bg` (your messages),
-/// `--code-bg` (code and command boxes) and `--fa` (the faint text under `--mu`).
+/// `--code-bg` (code and command boxes), `--fa` (the faint text under `--mu`) and `--working`.
 #[derive(Clone, Copy)]
 pub struct ChatColors {
     pub user_bubble: Hsla,
     pub code_block: Hsla,
     pub faint: Hsla,
+    pub working: Hsla,
     /// `--chat-size`: the theme's answer text size (14.5px unless the theme sets one).
     pub text_size: f32,
 }
@@ -232,6 +233,46 @@ pub fn faint(cx: &App) -> Hsla {
     chat_colors(cx).faint
 }
 
+fn hex(c: Hsla) -> String {
+    let c = Rgba::from(c);
+    let (r, g, b) = (c.r, c.g, c.b);
+    ThemeRgba { r, g, b, a: 1. }.to_hex()
+}
+
+/// WCAG contrast of two opaque colours.
+#[cfg(test)]
+pub(crate) fn contrast(a: Hsla, b: Hsla) -> f64 {
+    beekumi_themes::contrast_ratio(&hex(a), &hex(b))
+}
+
+/// `fg`, moved toward black or white until it has the 4.5:1 text needs on `bg` (a tinted card,
+/// #302). Both opaque; each pair is worked out once.
+pub fn readable_on(fg: Hsla, bg: Hsla) -> Hsla {
+    use std::collections::HashMap;
+    thread_local! {
+        static KNOWN: std::cell::RefCell<HashMap<(u32, u32), Hsla>> = Default::default();
+    }
+    let key = (u32::from(Rgba::from(fg)), u32::from(Rgba::from(bg)));
+    KNOWN.with_borrow_mut(|known| {
+        // Colours under way between two themes would pile up.
+        if known.len() > 500 {
+            known.clear();
+        }
+        *known.entry(key).or_insert_with(|| {
+            let (f, b) = (hex(fg), hex(bg));
+            if beekumi_themes::contrast_ratio(&f, &b) >= 4.5 {
+                return fg;
+            }
+            ThemeRgba::from_hex(&beekumi_themes::passing_color(&f, &b, 4.5)).map_or(fg, hsla)
+        })
+    })
+}
+
+/// `--working` (#302): an agent at work, everywhere the app says so. Done stays `success`.
+pub fn working(cx: &App) -> Hsla {
+    chat_colors(cx).working
+}
+
 pub fn chat_colors(cx: &App) -> ChatColors {
     cx.try_global::<ChatColors>()
         .copied()
@@ -239,6 +280,7 @@ pub fn chat_colors(cx: &App) -> ChatColors {
             user_bubble: cx.theme().muted,
             code_block: cx.theme().secondary,
             faint: cx.theme().muted_foreground.opacity(0.72),
+            working: cx.theme().success,
             text_size: 14.5,
         })
 }
@@ -332,6 +374,7 @@ pub fn apply(r: &ResolvedTheme, window: Option<&mut Window>, cx: &mut App) {
         user_bubble: hsla(c.user_bubble),
         code_block: hsla(c.code_block),
         faint: hsla(c.faint),
+        working: hsla(c.working),
         text_size: r.style.chat_text_size,
     });
     cx.set_global(DiffColors {

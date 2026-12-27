@@ -1338,10 +1338,15 @@ impl Shell {
 impl Shell {
     /// One-click pairing, over everything (`RelayRequestDialog`): a browser signed in to this
     /// account asks to use this computer; Allow only when it shows the same code.
-    pub(super) fn web_request_dialog(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn web_request_dialog(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         use crate::a11y::A11y as _;
         use gpui_kit::component::ActiveTheme as _;
-        let r = self.web.read().request.clone()?;
+        let r = self.web.read().request.clone();
+        let (r, pop) = crate::motion::kept("web-request-open", r, window)?;
         let theme = cx.theme().clone();
         let fg = theme.foreground;
         let button = |id: &'static str, label: &'static str, primary: bool| {
@@ -1423,25 +1428,24 @@ impl Shell {
                         |this, _, _, cx| this.web_action(WebAction::Answer(true), cx),
                     ))),
             );
-        Some(
-            crate::motion::animate(
-                div()
-                    .id("web-request-scrim")
-                    .absolute()
-                    .inset_0()
-                    .flex()
-                    .justify_center()
-                    .items_start()
-                    .pt(cpx(96.))
-                    .occlude()
-                    .child(card),
-                "web-request-in",
-                180,
-                crate::motion::ui_ease(),
-                |d, t| d.bg(hsla(0., 0., 0., 0.45 * t)),
-            )
-            .into_any_element(),
-        )
+        // The whole layer comes and goes as one, so its way out shades with the card's.
+        let layer = pop.wrap(crate::motion::animate(
+            div()
+                .id("web-request-scrim")
+                .absolute()
+                .inset_0()
+                .flex()
+                .justify_center()
+                .items_start()
+                .pt(cpx(96.))
+                .occlude()
+                .child(card),
+            "web-request-in",
+            180,
+            crate::motion::ui_ease(),
+            |d, t| d.bg(hsla(0., 0., 0., 0.45 * t)),
+        ));
+        Some(layer.absolute().inset_0().into_any_element())
     }
 }
 

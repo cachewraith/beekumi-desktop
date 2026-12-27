@@ -193,11 +193,8 @@ case "$1" in
         exit 0 ;;
   pr) [ -e "$FAKE_GH_DIR/no-pr" ] && { echo 'no pull requests found for branch "feat/x"' >&2; exit 1; }
       echo '{"number":9,"title":"Feat","body":"Body","state":"OPEN","isDraft":false,"url":"https://github.com/acme/app/pull/9","headRefName":"feat/x","baseRefName":"main","reviewDecision":"APPROVED","statusCheckRollup":[{"__typename":"CheckRun","name":"ci","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://github.com/acme/app/actions/runs/1"}],"reviews":[],"comments":[],"mergeable":"MERGEABLE"}' ;;
-  issue) if [ "$2" = list ]; then
-           echo '[{"number":3,"title":"Bug","labels":[{"name":"bug"}],"author":{"login":"ann"},"updatedAt":"2026-12-01T00:00:00Z","url":"https://github.com/acme/app/issues/3"}]'
-         else
-           echo '{"number":3,"title":"Bug","body":"It breaks","author":{"login":"ann"},"labels":[],"comments":[{"author":{"login":"bo"},"body":"+1","createdAt":"2026-12-02T00:00:00Z"}],"url":"https://github.com/acme/app/issues/3"}'
-         fi ;;
+  api) echo '[{"number":3,"title":"Bug","labels":[{"name":"bug"}],"author":{"login":"ann"},"updatedAt":"2026-12-01T00:00:00Z","url":"https://github.com/acme/app/issues/3","comments":2,"own":true}]' ;;
+  issue) echo '{"number":3,"title":"Bug","body":"It breaks","author":{"login":"ann"},"labels":[],"comments":[{"author":{"login":"bo"},"body":"+1","createdAt":"2026-12-02T00:00:00Z"}],"url":"https://github.com/acme/app/issues/3"}' ;;
   *) exit 2 ;;
 esac
 "#;
@@ -253,7 +250,13 @@ esac
 
         let list = issue_list(&w.git, &gh, &w.dir, false, false).unwrap();
         assert_eq!(list.issues[0].title, "Bug");
-        assert!(args(&ghdir).contains(&"--state=open".to_string()));
+        assert_eq!(
+            (list.issues[0].comments, list.issues[0].own),
+            (Some(2), true)
+        );
+        let a = args(&ghdir);
+        assert_eq!(&a[..3], ["api", "--hostname=github.com", "graphql"]);
+        assert_eq!(&a[a.len() - 3..], ["owner=acme", "-f", "name=app"]);
         let one = issue_view(&w.git, &gh, &w.dir, 3).unwrap();
         assert_eq!(one.comments[0].body, "+1");
         assert_eq!(&args(&ghdir)[..3], ["issue", "view", "3"]);

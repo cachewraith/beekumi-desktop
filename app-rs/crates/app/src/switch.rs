@@ -116,6 +116,7 @@ impl RenderOnce for Switch {
         let handler = self.handler.clone();
         div()
             .id(self.id)
+            .child(crate::motion::press(crate::tokens::r1()))
             .role(Role::Switch)
             .aria_label(name)
             .aria_toggled(if checked {

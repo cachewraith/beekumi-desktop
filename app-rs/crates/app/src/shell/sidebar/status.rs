@@ -4,7 +4,7 @@
 //! when there is one. Colour only where a limit runs low. Settings → Appearance turns it off.
 
 use super::*;
-use crate::tokens::{radius, FILL, PRESS, R1, STATUS, TEXT_META};
+use crate::tokens::{radius, FILL, R1, STATUS, TEXT_META};
 use beekumi_i18n::t;
 use beekumi_usage::format::{shown_pct, side_account};
 use beekumi_usage::model::{live_window, UsageWindow};
@@ -150,7 +150,7 @@ impl Shell {
             .and_then(|v| v.as_bool())
             .unwrap_or(true);
         let button = |id: SharedString, name: String, tip: String| {
-            let el = div()
+            div()
                 .id(id.clone())
                 .tab_ring(p.acct)
                 .a11y_button(name)
@@ -162,9 +162,8 @@ impl Shell {
                 .gap(z(6.))
                 .rounded(r1)
                 .cursor_pointer()
-                .active(move |s| s.bg(p.tx.opacity(PRESS)))
-                .tooltip(move |window, cx| crate::tooltip::tip(tip.clone()).build(window, cx));
-            crate::motion::hover_fill(el, id, None, p.tx.opacity(FILL))
+                .tooltip(move |window, cx| crate::tooltip::tip(tip.clone()).build(window, cx))
+                .map(|d| crate::motion::hover_fill(d, id, None, p.tx.opacity(FILL)))
         };
         let now = beekumi_usage::now_ms();
         let mut accounts: Vec<AnyElement> = vec![];

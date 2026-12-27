@@ -1,6 +1,8 @@
 # TODO
 
 ## Now
+- #300–#303 (2026-12-27, not released): unit tests + seen headless on Linux with fake CLIs. Not verified: Windows and macOS by hand (`exit` in PowerShell and cmd, #301; the system's reduced motion, #300), how smooth it is on a real GPU, real Linear and Jira (#303), a real sign-in cancelled (#300), a shell ending while Beekumi is in the tray (#301)
+- Known after #300–#303: on Windows a shell killed with code 1 can't be told from `exit 1` and closes; a CLI terminal already working when the app first sees it shows no time; after a repository's rename and a changed remote, chats from before don't show at their issues
 - 2.21.0 published 2026-12-27 (v2.21.0 latest). The 2.20.0 AppImage updated itself to it (headless; chat, settings and the running terminal kept). Not yet: an update from 2.20.0 by hand on a real Windows PC and Mac; the deb, rpm, pacman and Windows installers of this version weren't installed; sending the refreshed Homebrew/winget/AUR files to their stores (H8)
 - #292–#299 (2026-12-27, released in 2.21.0): unit tests on all three systems (CI) + seen headless on Linux with fake CLIs. Not verified: Windows and macOS by hand, real accounts, the real Telegram, Khmer speech (#293, no recording), adding an icon through the system's file dialog and icons at 200% (#295), the opening animation's frame rate on a real GPU (#296), a remote pane after the last #296 change, how well real Claude and Codex use the chat tools (#298), the new km/pt-BR/id texts by a fluent reader
 - Known after #292–#299: with approvals from Telegram off, typed text and buttons can still answer a permission asked as a list of choices (older; Cursor asks ordinary questions the same way); with "Continue conversation on restore" turned off, restarted and on again, a claude terminal's older conversation is what others read until the next restart; on Windows, ConPTY's own start-up output probably counts as the CLI's screen set-up, so keys typed early may still go out after 1 s of quiet (#296, untested); Windows has no memory limit for `icon-render`; own SVGs with filters (drop shadows) are refused
@@ -80,6 +82,10 @@
 - Claude mascot ("pet") not animating in panes: needs a repro from the user (which animation, when)
 
 ## Next
+- Two older tests in `core` fail now and then: `preview::tests::runs_reads_and_stops_a_server` probes the killed group before it is reaped; `agent_tools::preview::tests::it_looks_whether_something_listens` expects a freed port to stay free while other tests bind ports
+- Left from #296: a normal chat beside a terminal that prints is still redrawn; times with the real CLIs were never measured
+- Left from #298: a Codex conversation in its own screen (CLI) can't be read by other chats
+- Settings → Bots: the Telegram form's instructions stop after "send /newbot to" (older); Esc doesn't close a chat's model list opened with the mouse (older)
 - Sign the rpm packages (a key in CI), then drop `--nosignature` from the in-app update
 - Computer use (#289): the clipboard isn't guarded (an agent can paste and read what the user copied last); apps without AT-SPI are mostly unusable; try a compositor, GTK 4 and Wine
 - agy as a coordinator: if its `--help` probe fails it starts without `--no-server`, and a shared agy server might keep that run's team secret; check with the real agy (#282)
