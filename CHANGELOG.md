@@ -2,6 +2,12 @@
 
 ## 2026-12-27
 
+- [ui] Every click answers smoothly: presses and fills fade, dialogs, menus, lists, toasts and the right panel close with a fade, the system's reduced motion wins (#300) (files: motion.rs, motion/{leave,press,system}.rs, shell/{leaving,tool_panel,toasts}.rs, ui_rules.rs)
+- [sidebar] Cable with plugs, mint for working, cards coloured by state with a light from the project, time worked, Done until opened in any window (#302) (files: shell/sidebar/{cable,beat,cards,chats}.rs, shell/turns.rs, theme.rs)
+- [tasks] Quieter issue list with each issue's chat and Start chat, the issue as a page with a fixed button bar (#303) (files: changes/tasks.rs, changes/tasks/{list,page}.rs, shell/tasks.rs, tasks/src/chats.rs, git/src/review.rs)
+- [terminal] Leaving a shell (`exit`, Ctrl+D) closes its drawer or tab; one that was killed or couldn't start stays and says why (#301) (files: runtime.rs, terminal.rs, terminal/start.rs, shell/drawer.rs, docs/GUIDE.md)
+- [themes] `working`, a colour for an agent at work (#302, #303) (files: themes/src/{theme,resolve}.rs, theme.rs, theme_editor.rs, docs/THEMES.md)
+- [docs] #300–#303 filed, #302 and #303 from previews (files: docs/{TODO,DECISIONS}.md)
 - [packaging] Homebrew, winget and AUR files point at 2.21.0 (files: packaging/{aur/PKGBUILD,homebrew/beekumi.rb,winget/*.yaml}, docs/TODO.md)
 - [release] 2.21.0: everything since 2.20.0, #292–#299 (files: app/Cargo.toml, Cargo.lock, docs/{WHATS-NEW,CONTEXT,TODO}.md)
 - [chat] The 2.19 timeline is back for an agent's steps: a line, a dot per step, Working at its end; also in the side chat (#297) (files: chat_view.rs, chat_view/{timeline,steps,working,side,plan,cards,extras}.rs)
