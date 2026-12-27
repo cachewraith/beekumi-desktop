@@ -60,11 +60,13 @@ fn row_h(cx: &App) -> f32 {
 }
 
 /// A row of a run on its timeline: the gutter with the line and the step's dot. `key` keeps
-/// the blinking dots of a chat and its side chat apart.
+/// the blinking dots of a chat and its side chat apart. `mid`, where the dot sits below the
+/// row's top (CSS px) when the row isn't a step's line.
 pub(super) fn on_timeline(
     key: &str,
     item: &ChatItem,
     plan: &RowPlan,
+    mid: Option<f32>,
     scale: f32,
     row: AnyElement,
     cx: &App,
@@ -84,7 +86,8 @@ pub(super) fn on_timeline(
         _ => (theme.input, 4., false),
     };
     let hollow = size == 7.;
-    let s = spine(crate::tokens::zoom(), scale, row_h(cx), size);
+    let height = mid.map_or_else(|| row_h(cx), |m| m * 2.);
+    let s = spine(crate::tokens::zoom(), scale, height, size);
     let line_top = if plan.cont { 0. } else { s.mid };
     let line = div()
         .absolute()

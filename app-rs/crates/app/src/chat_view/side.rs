@@ -1028,7 +1028,8 @@ impl Render for SideChat {
                 ChatItem::Tool(t) => {
                     let row = &plan.rows[ix];
                     let card = cards::tool_card(self, ix, t, row.current, cx);
-                    let card = super::timeline::on_timeline(&self.key, it, row, scale, card, cx);
+                    let card =
+                        super::timeline::on_timeline(&self.key, it, row, None, scale, card, cx);
                     rows.push(if row.joined {
                         // No gap, so the line is unbroken.
                         div().mb(cpx(-GAP)).child(card).into_any_element()

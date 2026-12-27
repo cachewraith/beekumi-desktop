@@ -1839,16 +1839,6 @@ impl ChatView {
         if self.working_shown() {
             self.plan.run_to_working();
         }
-        // Working at the run's end is its last node: the run's last row doesn't end the line.
-        if self.working_shown() {
-            if let Some(last) = self.plan.rows.iter().rposition(|r| !r.skip && !r.folded) {
-                let r = &mut self.plan.rows[last];
-                if r.run.is_some() {
-                    r.end = false;
-                    r.joined = true;
-                }
-            }
-        }
         let now: Vec<bool> = self.plan.rows.iter().map(|r| r.folded).collect();
         let n = now.len().min(self.folded_prev.len());
         let mut i = 0;
@@ -1884,7 +1874,12 @@ impl ChatView {
                 .flatten()
                 .map(|r| {
                     let item = &self.thread.items[ix];
-                    timeline::on_timeline(&self.pane_id, item, &plan, scale, r, cx)
+                    // A proposed plan is a card: its dot is level with the card's head.
+                    let head = match item {
+                        ChatItem::Tool(t) => plan::plan_of(t).map(|_| plan::HEAD_MID),
+                        _ => None,
+                    };
+                    timeline::on_timeline(&self.pane_id, item, &plan, head, scale, r, cx)
                 })
                 .map(|r| self.quote_flash(ix, r, cx));
             // A run's rows come in as it opens (`useFold`, `.cstep-in`).
