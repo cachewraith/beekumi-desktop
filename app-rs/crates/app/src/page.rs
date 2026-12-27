@@ -488,7 +488,6 @@ pub fn shape(
         .whitespace_nowrap()
         .when(enabled, |d| {
             d.cursor_pointer()
-                .active(|s| s.opacity(0.8))
                 .when(kind == Btn::Ghost, |d| d.hover(move |s| s.text_color(i.tx)))
                 .child(crate::motion::glow(rest, lit, r2))
         })
@@ -548,7 +547,6 @@ pub fn icon_inked(
         .text_color(p.mu)
         .when(enabled, |d| {
             d.cursor_pointer()
-                .active(|s| s.opacity(0.8))
                 .hover(move |s| s.text_color(p.tx))
                 .child(crate::motion::glow(None, p.tx.opacity(FILL2), r2))
         })

@@ -99,7 +99,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.modal = None;
+        self.leave_modal(cx);
         let config = self.config();
         let found = config.settings.saved_prompts.iter().find(|i| i.id == id);
         let Some(item) = found.cloned() else {

@@ -185,7 +185,12 @@ impl Render for MemorySection {
         for (i, n) in self.memory.notes.iter().enumerate() {
             if editing == Some(i) {
                 if let Some(e) = self.editing.as_ref() {
-                    rows.push(self.form(e, cx));
+                    rows.push(crate::motion::rise_in(
+                        self.form(e, cx),
+                        "pm-form-in",
+                        160,
+                        4.,
+                    ));
                 }
                 continue;
             }
@@ -197,6 +202,7 @@ impl Render for MemorySection {
                     .child(
                         div()
                             .id(SharedString::from(format!("pm-text-{i}")))
+                            .child(crate::motion::press(crate::tokens::r1()))
                             .flex_1()
                             .min_w_0()
                             .line_height(relative(1.5))
@@ -240,7 +246,7 @@ impl Render for MemorySection {
             .editing
             .as_ref()
             .filter(|e| e.index.is_none())
-            .map(|e| self.form(e, cx));
+            .map(|e| crate::motion::rise_in(self.form(e, cx), "pm-form-in", 160, 4.));
         let add = (self.editing.is_none()).then(|| {
             add_row("pm-add", t!("Add a note"), cx)
                 .on_click(cx.listener(|this, _, window, cx| this.edit(None, window, cx)))

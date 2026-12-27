@@ -628,6 +628,7 @@ pub enum RunningEvent {
     Picked,
 }
 
+#[derive(Clone)]
 struct Ask {
     rows: Vec<RunRow>,
     title: String,
@@ -1324,6 +1325,7 @@ impl RunningView {
                                 let u2 = u.clone();
                                 div()
                                     .id("rp-url")
+                                    .child(crate::motion::press(crate::tokens::r1()))
                                     .a11y_button(u.clone())
                                     .truncate()
                                     .text_color(p.tx)
@@ -1475,106 +1477,106 @@ impl RunningView {
     }
 
     /// The question before a Stop that cuts something short (`alertdialog`).
-    fn ask_layer(&self, window: &Window, p: Pal, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let ask = self.ask.as_ref()?;
+    fn ask_layer(&self, window: &mut Window, p: Pal, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (ask, pop) = crate::motion::kept("run-ask-open", self.ask.clone(), window)?;
         let size = window.viewport_size();
         let rows = ask.rows.clone();
         Some(
             deferred(
-                anchored().position(point(px(0.), px(0.))).child(
-                    div()
-                        .id("run-ask-scrim")
-                        .occlude()
-                        .w(size.width)
-                        .h(size.height)
-                        .flex()
-                        .justify_center()
-                        .pt(cpx(120.))
-                        .bg(hsla(0., 0., 0., 0.45))
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _, _, cx| {
-                                this.ask = None;
-                                cx.notify();
-                            }),
-                        )
-                        .child(
-                            div()
-                                .id("run-ask")
-                                .role(Role::AlertDialog)
-                                .aria_label(ask.title.clone())
-                                .occlude()
-                                .w(z(400.))
-                                .max_w(crate::page::fit(window))
-                                .h_auto()
-                                .flex()
-                                .flex_col()
-                                .rounded(crate::tokens::r3())
-                                .border_1()
-                                .border_color(p.line2)
-                                .bg(p.panel)
-                                .text_color(p.tx)
-                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                .child(
-                                    div()
-                                        .px(z(18.))
-                                        .pt(z(16.))
-                                        .pb(z(6.))
-                                        .text_size(z(16.))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .child(ask.title.clone()),
-                                )
-                                .child(
-                                    div()
-                                        .px(z(18.))
-                                        .pb(z(14.))
-                                        .text_size(z(13.))
-                                        .text_color(p.mu)
-                                        .child(ask.body.clone()),
-                                )
-                                .child(
-                                    div()
-                                        .flex()
-                                        .justify_end()
-                                        .gap(z(8.))
-                                        .px(z(18.))
-                                        .py(z(12.))
-                                        .border_t_1()
-                                        .border_color(p.line)
-                                        .child(
-                                            btn(
-                                                "run-ask-no",
-                                                ask.cancel,
-                                                Btn::Ghost,
-                                                false,
-                                                true,
-                                                p,
-                                            )
-                                            .on_click(
-                                                cx.listener(|this, _, _, cx| {
+                pop.wrap(
+                    anchored().position(point(px(0.), px(0.))).child(
+                        div()
+                            .id("run-ask-scrim")
+                            .occlude()
+                            .w(size.width)
+                            .h(size.height)
+                            .flex()
+                            .justify_center()
+                            .pt(cpx(120.))
+                            .bg(hsla(0., 0., 0., 0.45))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _, _, cx| {
+                                    this.ask = None;
+                                    cx.notify();
+                                }),
+                            )
+                            .child(
+                                div()
+                                    .id("run-ask")
+                                    .role(Role::AlertDialog)
+                                    .aria_label(ask.title.clone())
+                                    .occlude()
+                                    .w(z(400.))
+                                    .max_w(crate::page::fit(window))
+                                    .h_auto()
+                                    .flex()
+                                    .flex_col()
+                                    .rounded(crate::tokens::r3())
+                                    .border_1()
+                                    .border_color(p.line2)
+                                    .bg(p.panel)
+                                    .text_color(p.tx)
+                                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                        cx.stop_propagation()
+                                    })
+                                    .child(
+                                        div()
+                                            .px(z(18.))
+                                            .pt(z(16.))
+                                            .pb(z(6.))
+                                            .text_size(z(16.))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .child(ask.title.clone()),
+                                    )
+                                    .child(
+                                        div()
+                                            .px(z(18.))
+                                            .pb(z(14.))
+                                            .text_size(z(13.))
+                                            .text_color(p.mu)
+                                            .child(ask.body.clone()),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .justify_end()
+                                            .gap(z(8.))
+                                            .px(z(18.))
+                                            .py(z(12.))
+                                            .border_t_1()
+                                            .border_color(p.line)
+                                            .child(
+                                                btn(
+                                                    "run-ask-no",
+                                                    ask.cancel,
+                                                    Btn::Ghost,
+                                                    false,
+                                                    true,
+                                                    p,
+                                                )
+                                                .on_click(cx.listener(|this, _, _, cx| {
                                                     this.ask = None;
                                                     cx.notify();
-                                                }),
-                                            ),
-                                        )
-                                        .child(
-                                            btn(
-                                                "run-ask-yes",
-                                                ask.confirm,
-                                                Btn::Danger,
-                                                false,
-                                                true,
-                                                p,
+                                                })),
                                             )
-                                            .on_click(
-                                                cx.listener(move |this, _, _, cx| {
+                                            .child(
+                                                btn(
+                                                    "run-ask-yes",
+                                                    ask.confirm,
+                                                    Btn::Danger,
+                                                    false,
+                                                    true,
+                                                    p,
+                                                )
+                                                .on_click(cx.listener(move |this, _, _, cx| {
                                                     this.ask = None;
                                                     this.stop(rows.clone(), cx);
-                                                }),
+                                                })),
                                             ),
-                                        ),
-                                ),
-                        ),
+                                    ),
+                            ),
+                    ),
                 ),
             )
             .with_priority(8)

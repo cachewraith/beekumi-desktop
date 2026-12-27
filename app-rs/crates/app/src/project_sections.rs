@@ -281,6 +281,7 @@ fn add_row(id: &'static str, label: &'static str, cx: &App) -> Stateful<Div> {
     let p = pal(cx);
     div()
         .id(id)
+        .child(crate::motion::press(crate::tokens::r1()))
         .a11y_button(label)
         .h(z(36.))
         .flex()
@@ -366,14 +367,19 @@ impl Render for ActionsSection {
                     .into_any_element(),
             );
             if let Some(f) = self.form.as_ref().filter(|f| f.id == a.id) {
-                rows.push(self.form_view(f, cx));
+                rows.push(crate::motion::rise_in(
+                    self.form_view(f, cx),
+                    "pa-form-in",
+                    160,
+                    4.,
+                ));
             }
         }
         let new_form = self
             .form
             .as_ref()
             .filter(|f| f.new)
-            .map(|f| self.form_view(f, cx));
+            .map(|f| crate::motion::rise_in(self.form_view(f, cx), "pa-form-in", 160, 4.));
         let add = (new_form.is_none() && n < ACTIONS_MAX).then(|| {
             add_row("pa-add", t!("Add action"), cx).on_click(cx.listener(|this, _, window, cx| {
                 let a = ProjectAction {
@@ -1360,6 +1366,7 @@ impl Render for CliSessionsSection {
         let open = self.open && !remote;
         let toggle = div()
             .id("cli-tog")
+            .child(crate::motion::press(crate::tokens::r1()))
             .role(Role::Button)
             .aria_label(title.clone())
             .aria_expanded(open)
@@ -1484,9 +1491,11 @@ impl Render for CliSessionsSection {
                         )
                     }),
             )
-            .when(open && !rows.is_empty(), |d| {
-                d.child(div().flex().flex_col().children(list))
-            })
+            .children(crate::motion::reveal(
+                crate::motion::in_view(cx.entity_id(), "cli-list"),
+                open && !rows.is_empty(),
+                || div().flex().flex_col().children(list),
+            ))
     }
 }
 

@@ -87,6 +87,7 @@ impl ChatView {
             let group = SharedString::from(format!("ccq-{i}"));
             div()
                 .id(SharedString::from(format!("quote-{}-{i}", self.pane_id)))
+                .child(crate::motion::press(crate::tokens::r3()))
                 .group(group.clone())
                 .role(Role::Button)
                 .aria_label(t!("Quote {i}", i = i + 1))
@@ -149,6 +150,7 @@ impl ChatView {
                 .child(
                     div()
                         .id(SharedString::from(format!("unquote-{}-{i}", self.pane_id)))
+                        .child(crate::motion::press(px(999.)))
                         .a11y_button(t!("Remove quote {i}", i = i + 1))
                         .cursor_pointer()
                         .absolute()
@@ -261,6 +263,7 @@ impl ChatView {
             .child(
                 div()
                     .id(SharedString::from(format!("cmq-t-{id}-{k}")))
+                    .child(crate::motion::press(crate::tokens::r3()))
                     .role(Role::Button)
                     .aria_label(if long {
                         if open {
@@ -322,6 +325,7 @@ impl ChatView {
             .child(
                 div()
                     .id(SharedString::from(format!("cmq-go-{id}-{k}")))
+                    .child(crate::motion::press(crate::tokens::r1()))
                     .a11y_button(t!("Show in chat"))
                     .flex_none()
                     .text_size(cpx(12.))

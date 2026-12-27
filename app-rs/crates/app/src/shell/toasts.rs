@@ -26,12 +26,19 @@ struct Toast {
     /// Bumped when the pointer comes or goes: an older timer finds it changed and does nothing.
     timer: u64,
     hover: bool,
+    /// Closed, and drawn until it has faded and its space is closed (#300).
+    gone: bool,
 }
 
 #[derive(Default)]
 pub(super) struct Toasts {
     list: Vec<Toast>,
     seq: u64,
+}
+
+/// The fold of a note's row: ids count from 1 in every window.
+fn fold(shell: EntityId, id: u64) -> SharedString {
+    crate::motion::in_view(shell, format!("toast-fold-{id}"))
 }
 
 impl Shell {
@@ -46,6 +53,7 @@ impl Shell {
         let t = &mut self.toasts;
         t.seq += 1;
         let id = t.seq;
+        // The one it had goes at once: this one is in its place.
         t.list.retain(|n| n.pane != pane);
         t.list.push(Toast {
             id,
@@ -54,9 +62,12 @@ impl Shell {
             body,
             timer: 0,
             hover: false,
+            gone: false,
         });
-        let over = t.list.len().saturating_sub(TOASTS_MAX);
-        t.list.drain(..over);
+        let over = (t.list.iter().filter(|n| !n.gone).count()).saturating_sub(TOASTS_MAX);
+        for n in t.list.iter_mut().filter(|n| !n.gone).take(over) {
+            n.gone = true;
+        }
         self.start_toast_timer(id, cx);
         cx.notify();
     }
@@ -77,10 +88,9 @@ impl Shell {
                 .timer(Duration::from_millis(TOAST_MS))
                 .await;
             let _ = this.update(cx, |this, cx| {
-                let list = &mut this.toasts.list;
-                let before = list.len();
-                list.retain(|n| n.id != id || n.timer != timer || n.hover);
-                if list.len() != before {
+                let mut list = this.toasts.list.iter_mut();
+                if let Some(n) = list.find(|n| n.id == id && n.timer == timer && !n.hover) {
+                    n.gone = true;
                     cx.notify();
                 }
             });
@@ -105,23 +115,25 @@ impl Shell {
 
     /// `closeToast(id, open)`: gone, and with `open` its chat is shown.
     fn close_toast(&mut self, id: u64, open: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(at) = self.toasts.list.iter().position(|n| n.id == id) else {
+        let mut list = self.toasts.list.iter_mut();
+        let Some(n) = list.find(|n| n.id == id && !n.gone) else {
             return;
         };
-        let n = self.toasts.list.remove(at);
-        if open && n.pane == super::bots::NOTICE {
+        n.gone = true;
+        let pane = n.pane.clone();
+        if open && pane == super::bots::NOTICE {
             self.show_bots_page(window, cx);
-        } else if open && n.pane == super::plugins::NOTICE {
+        } else if open && pane == super::plugins::NOTICE {
             self.show_plugins_page(window, cx);
         } else if open {
             let ws = self
                 .config()
                 .workspaces
                 .iter()
-                .find(|w| w.panes.iter().any(|p| p.id == n.pane))
+                .find(|w| w.panes.iter().any(|p| p.id == pane))
                 .map(|w| w.id.clone());
             if let Some(ws) = ws {
-                self.reveal_chat(&ws, &n.pane, window, cx);
+                self.reveal_chat(&ws, &pane, window, cx);
             }
         }
         cx.notify();
@@ -131,11 +143,18 @@ impl Shell {
     /// Stop stay in reach), `min(340px, 100vw - 28px)` wide; one card, rows on hairlines.
     pub(super) fn toasts_layer(
         &mut self,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if self.toasts.list.is_empty() {
+        let me = cx.entity_id();
+        let any = self.toasts.list.iter().any(|n| !n.gone);
+        // The last one goes with its card, one of several folds its row.
+        let Some(pop) = crate::motion::kept_open("toasts-open", any, window) else {
+            self.toasts.list.clear();
             return None;
+        };
+        if any {
+            (self.toasts.list).retain(|n| crate::motion::folding(fold(me, n.id), !n.gone));
         }
         let p = pal(cx);
         let hair = p.tx.opacity(0.08);
@@ -143,8 +162,8 @@ impl Shell {
         let viewport = window.viewport_size();
         let w = (340. * zoom).min(f32::from(viewport.width) - 28.);
         let rows = self.toasts.list.iter().enumerate().map(|(i, n)| {
-            let id = n.id;
-            crate::motion::rise(
+            let (id, gone) = (n.id, n.gone);
+            let row = crate::motion::rise(
                 div()
                     .id(SharedString::from(format!("toast-{id}")))
                     .a11y_button(format!("{} {}", n.title, n.body))
@@ -185,7 +204,10 @@ impl Shell {
                 180,
                 -4.,
                 crate::motion::ui_ease(),
-            )
+            );
+            crate::motion::reveal(fold(me, id), !gone || !any, || {
+                crate::motion::inert(gone, row)
+            })
         });
         let card = div()
             .id("toasts")
@@ -199,7 +221,7 @@ impl Shell {
             .bg(p.panel)
             .shadow(crate::page::pop_shadow(cx))
             .overflow_hidden()
-            .children(rows);
+            .children(rows.flatten().collect::<Vec<_>>());
         Some(
             deferred(
                 anchored()
@@ -208,7 +230,7 @@ impl Shell {
                         viewport.height - px(132. * zoom),
                     ))
                     .anchor(Anchor::BottomLeft)
-                    .child(card),
+                    .child(pop.wrap(card)),
             )
             .with_priority(6)
             .into_any_element(),

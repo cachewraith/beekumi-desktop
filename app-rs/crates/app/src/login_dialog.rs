@@ -361,8 +361,10 @@ impl LoginDialog {
         self.start(cx);
     }
 
-    /// Ends a login still running.
+    /// Ends a login still running. Its end isn't heard either: `finish` would run the CLI in a
+    /// folder that may be on its way out, while the dialog still fades (#300).
     pub(crate) fn cancel(&mut self) {
+        self._rx = None;
         if let Some((mut child, _)) = self.child.lock().unwrap().take() {
             let _ = child.kill();
             let _ = child.wait();

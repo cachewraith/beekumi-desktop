@@ -465,7 +465,7 @@ impl Shell {
             return;
         };
         self.side_show_grid();
-        self.modal = None;
+        self.leave_modal(cx);
         let rows = self.race_rows(&ws_id, &race, cx);
         let view = cx.new(|cx| RaceView::new(race, rows, cx));
         let id = race_id.to_string();
@@ -773,6 +773,7 @@ impl Shell {
                 .child(
                     div()
                         .id("race-compare")
+                        .child(crate::motion::press(crate::tokens::r2()))
                         .a11y_button(t!("Compare"))
                         .px(cpx(10.))
                         .py(cpx(3.))

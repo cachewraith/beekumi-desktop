@@ -228,7 +228,7 @@ impl JobDialog {
             .into_any_element()
     }
 
-    pub(super) fn event_cells(&self, window: &Window, cx: &mut Context<Self>) -> Vec<Cell> {
+    pub(super) fn event_cells(&self, window: &mut Window, cx: &mut Context<Self>) -> Vec<Cell> {
         let p = pal(cx);
         let f = &self.event;
         let problems = self.event_problems(cx);
@@ -501,6 +501,7 @@ impl JobDialog {
                 let full = SharedString::from(text.clone());
                 div()
                     .id(SharedString::from(format!("job-run-{i}")))
+                    .child(crate::motion::press(crate::tokens::r1()))
                     .role(Role::ListItem)
                     .aria_label(format!("{} {text}", r.result))
                     .h(z(30.))

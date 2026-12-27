@@ -191,7 +191,7 @@ impl SettingsView {
         self.theme_row_with(&picked, &drawn, dark_os, cx)
     }
 
-    pub(super) fn accent_row(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn accent_row(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let (picked, _) = self.picked_and_drawn(crate::theme::system_dark(window));
         row(
             t!("Accent color"),
@@ -202,7 +202,11 @@ impl SettingsView {
         .into_any_element()
     }
 
-    pub(super) fn palette_row(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn palette_row(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let s = self.config.settings.clone();
         let theme = cx.theme().clone();
         let (_, drawn) = self.picked_and_drawn(crate::theme::system_dark(window));
@@ -222,6 +226,7 @@ impl SettingsView {
                     let sel = crate::motion::mix(theme.background, theme.foreground, 0.105);
                     div()
                         .id(SharedString::from(format!("palette-{}", p.as_str())))
+                        .child(crate::motion::press(crate::tokens::r3()))
                         .role(Role::RadioButton)
                         .aria_label(beekumi_themes::palette_label(tp))
                         .aria_toggled(if on { Toggled::True } else { Toggled::False })
@@ -298,7 +303,7 @@ impl SettingsView {
         .into_any_element()
     }
 
-    pub(super) fn font_row(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn font_row(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let s = self.config.settings.clone();
         let theme = cx.theme().clone();
         let (_, drawn) = self.picked_and_drawn(crate::theme::system_dark(window));
@@ -444,6 +449,7 @@ impl SettingsView {
             };
             div()
                 .id(SharedString::from(format!("accent-{}", a.as_str())))
+                .child(crate::motion::press(px(999.)))
                 .group(group.clone())
                 .role(Role::RadioButton)
                 .aria_label(label.clone())
@@ -554,6 +560,7 @@ impl SettingsView {
                 let group = SharedString::from(format!("theme-card-{}", t.id));
                 div()
                     .id(SharedString::from(format!("theme-{}", t.id)))
+                    .child(crate::motion::press(crate::tokens::r1()))
                     .group(group.clone())
                     .role(Role::RadioButton)
                     .aria_label(t.name.clone())
@@ -706,10 +713,11 @@ impl SettingsView {
     /// The Theme row's menus, over a scrim that closes them.
     pub(super) fn theme_menu_layer(
         &self,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let (menu, at) = self.theme_menu.clone()?;
+        let ((menu, at), pop) =
+            crate::motion::kept("theme-menu-open", self.theme_menu.clone(), window)?;
         let theme = cx.theme().clone();
         let size = window.viewport_size();
         // `.cm-it` (parts.css): 34px, 4px 12px 4px 10px, radius 7, `--fill2` under the
@@ -871,21 +879,23 @@ impl SettingsView {
         }
         Some(
             deferred(
-                anchored().position(point(px(0.), px(0.))).child(
-                    div()
-                        .id("theme-scrim")
-                        .occlude()
-                        .w(size.width)
-                        .h(size.height)
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |this, _, _, cx| close(this, cx)),
-                        )
-                        .on_mouse_down(
-                            MouseButton::Right,
-                            cx.listener(move |this, _, _, cx| close(this, cx)),
-                        )
-                        .child(list),
+                pop.wrap(
+                    anchored().position(point(px(0.), px(0.))).child(
+                        div()
+                            .id("theme-scrim")
+                            .occlude()
+                            .w(size.width)
+                            .h(size.height)
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |this, _, _, cx| close(this, cx)),
+                            )
+                            .on_mouse_down(
+                                MouseButton::Right,
+                                cx.listener(move |this, _, _, cx| close(this, cx)),
+                            )
+                            .child(crate::motion::rise_in(list, "theme-menu-in", 130, 4.)),
+                    ),
                 ),
             )
             .with_priority(1)

@@ -33,13 +33,14 @@ pub struct AccountChoice {
     pub plan: Option<String>,
 }
 
+#[derive(Clone)]
 pub(super) struct AccountPicker {
     query: Entity<InputState>,
     tab: String,
     active: usize,
     /// The account picked, waiting on "Continue" (`switchChatAccount`'s confirm).
     confirm: Option<AccountChoice>,
-    _sub: Subscription,
+    _sub: std::rc::Rc<Subscription>,
 }
 
 const ORDER: [&str; 8] = [
@@ -249,7 +250,7 @@ impl ChatView {
             tab: cur.cli,
             active: 0,
             confirm: None,
-            _sub: sub,
+            _sub: std::rc::Rc::new(sub),
         });
         cx.notify();
     }
@@ -261,11 +262,12 @@ impl ChatView {
     }
 
     /// The providers shown (in ORDER), and the accounts listed now, grouped by provider.
-    fn account_view(&self, cx: &App) -> (Vec<String>, Vec<AccountChoice>, String) {
+    fn account_view(
+        &self,
+        p: &AccountPicker,
+        cx: &App,
+    ) -> (Vec<String>, Vec<AccountChoice>, String) {
         let Some(cur) = self.current_choice() else {
-            return (vec![], vec![], String::new());
-        };
-        let Some(p) = &self.account_picker else {
             return (vec![], vec![], String::new());
         };
         let q = p.query.read(cx).value().trim().to_lowercase();
@@ -323,7 +325,10 @@ impl ChatView {
     }
 
     fn account_key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let (_, shown, _) = self.account_view(cx);
+        let Some(p) = &self.account_picker else {
+            return;
+        };
+        let (_, shown, _) = self.account_view(p, cx);
         let Some(p) = &mut self.account_picker else {
             return;
         };
@@ -354,7 +359,10 @@ impl ChatView {
 
     /// Tab / Shift+Tab: the next or previous provider. The search box binds them as actions.
     fn account_tab(&mut self, step: isize, cx: &mut Context<Self>) {
-        let (tabs, _, q) = self.account_view(cx);
+        let Some(p) = &self.account_picker else {
+            return;
+        };
+        let (tabs, _, q) = self.account_view(p, cx);
         let Some(p) = &mut self.account_picker else {
             return;
         };
@@ -420,11 +428,17 @@ impl ChatView {
     }
 
     /// The chip, first in the row under the thread.
-    pub(super) fn account_chip(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn account_chip(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let cur = self.current_choice()?.clone();
         // Over the chip, or under the box when there is more room there (#260).
         let at = self.chip_place(380., 380.);
-        let list = self.account_list(at.0.max_h, cx);
+        let picker = self.account_picker.clone();
+        let list = crate::motion::kept("account-open", picker, window)
+            .and_then(|(p, pop)| Some((self.account_list(&p, at.0.max_h, cx)?, pop)));
         let theme = cx.theme();
         let open = self.account_picker.is_some();
         let faint = crate::theme::faint(cx);
@@ -460,15 +474,19 @@ impl ChatView {
                 .when(open, |d| {
                     d.child(self.geo.measure(super::place::Part::Chip))
                 })
-                .children(list.map(|l| super::pickers::pop_at(l, false, at)))
+                .children(list.map(|(l, pop)| super::pickers::pop_at(l, false, at, pop)))
                 .into_any_element(),
         )
     }
 
-    fn account_list(&self, max_h: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let p = self.account_picker.as_ref()?;
+    fn account_list(
+        &self,
+        p: &AccountPicker,
+        max_h: f32,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let cur = self.current_choice()?.clone();
-        let (tabs, shown, q) = self.account_view(cx);
+        let (tabs, shown, q) = self.account_view(p, cx);
         let pal = crate::page::pal(cx);
         let theme = cx.theme().clone();
         let (sel, hover, hair) = (pal.fill2, pal.fill, pal.hair);
@@ -559,7 +577,10 @@ impl ChatView {
                 .rounded(crate::tokens::r2())
                 .text_size(cpx(13.))
                 .when(disabled, |d| d.opacity(0.5))
-                .when(!disabled, |d| d.cursor_pointer());
+                .when(!disabled, |d| {
+                    d.cursor_pointer()
+                        .child(crate::motion::press(crate::tokens::r2()))
+                });
             crate::motion::fill_fade(el, format!("acct-fill-{}", a.id), active, None, sel)
                 .child(crate::shell::provider_mark(&a.cli, &a.name, 14., cx))
                 .child(
@@ -713,12 +734,9 @@ impl ChatView {
                         .rounded(crate::tokens::r2())
                         .cursor_pointer()
                         .text_size(cpx(13.))
-                        .text_color(if on { pal.tx } else { pal.mu });
-                    let el = if on {
-                        el.bg(sel)
-                    } else {
-                        crate::motion::hover_fill(el, format!("acct-tab-hover-{t}"), None, hover)
-                    };
+                        .text_color(if on { pal.tx } else { pal.mu })
+                        .child(crate::motion::glow(None, hover, crate::tokens::r2()))
+                        .child(crate::motion::chosen(on, sel, crate::tokens::r2()));
                     el.child(crate::shell::provider_mark(t, t, 14., cx))
                         .child(div().flex_1().min_w_0().truncate().child(provider(t)))
                         .child(
@@ -764,6 +782,7 @@ impl ChatView {
                 d.child(
                     div()
                         .id("acct-clear")
+                        .child(crate::motion::press(crate::tokens::r1()))
                         .a11y_button(t!("Clear the search"))
                         .flex_none()
                         .text_size(cpx(12.))
@@ -811,7 +830,7 @@ impl ChatView {
                 let asked = switch_question(&a, &cur.cli);
                 let bold: Vec<_> = asked.ranges().map(|r| (r, strong)).collect();
                 let text = asked.text;
-                let btn = |id: &'static str, label: &'static str| {
+                let btn = |id: &'static str, label: &'static str, rest, lit| {
                     div()
                         .id(id)
                         .a11y_button(label)
@@ -824,6 +843,7 @@ impl ChatView {
                         .text_size(cpx(13.))
                         .font_weight(FontWeight::MEDIUM)
                         .cursor_pointer()
+                        .child(crate::motion::glow(rest, lit, crate::tokens::r2()))
                         .child(label)
                 };
                 div()
@@ -847,29 +867,27 @@ impl ChatView {
                             .child(StyledText::new(text).with_highlights(bold)),
                     )
                     .child(
-                        crate::motion::hover_fill(
-                            btn("acct-confirm-no", t!("Cancel")),
-                            "acct-no",
-                            None,
-                            hover,
-                        )
-                        .text_color(pal.mu)
-                        .hover(|d| d.text_color(pal.tx))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            if let Some(p) = &mut this.account_picker {
-                                p.confirm = None;
-                            }
-                            cx.notify();
-                        })),
+                        btn("acct-confirm-no", t!("Cancel"), None, hover)
+                            .text_color(pal.mu)
+                            .hover(|d| d.text_color(pal.tx))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if let Some(p) = &mut this.account_picker {
+                                    p.confirm = None;
+                                }
+                                cx.notify();
+                            })),
                     )
                     .child(
-                        btn("acct-confirm-yes", t!("Continue"))
-                            .bg(pal.solid)
-                            .text_color(pal.on_solid)
-                            .hover(|d| d.bg(pal.solid_hover))
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.confirm_account(window, cx)),
-                            ),
+                        btn(
+                            "acct-confirm-yes",
+                            t!("Continue"),
+                            Some(pal.solid),
+                            pal.solid_hover,
+                        )
+                        .text_color(pal.on_solid)
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.confirm_account(window, cx)),
+                        ),
                     )
                     .into_any_element()
             }

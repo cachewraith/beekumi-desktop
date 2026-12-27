@@ -472,6 +472,7 @@ impl ChangesPanel {
                                 .opacity(0.)
                                 .cursor_pointer()
                                 .group_hover(group, |s| s.opacity(1.))
+                                .child(crate::motion::press(crate::tokens::r1()))
                                 .child(match crate::icons::named("Plus", z(12.), p.on_solid) {
                                     Some(svg) => svg.into_any_element(),
                                     None => div().into_any_element(),

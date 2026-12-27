@@ -382,6 +382,7 @@ impl ChatView {
                         .border_color(theme.border)
                         .cursor_pointer()
                         .child(img(image.clone()).size_full().object_fit(ObjectFit::Cover))
+                        .child(crate::motion::press(crate::tokens::r2()))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.open_sent_viewer(&mid, all.clone(), i, window, cx)
                         }))

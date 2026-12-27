@@ -238,7 +238,7 @@ impl RaceDialog {
         options: Vec<String>,
         current: Option<usize>,
         on_pick: impl Fn(&mut Self, usize, &mut Window, &mut Context<Self>) + 'static,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let open = self.open_pick.as_ref() == Some(&id);
@@ -260,7 +260,7 @@ impl RaceDialog {
         &self,
         i: usize,
         slug: &str,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let p = pal(cx);
@@ -617,6 +617,7 @@ impl Render for RaceDialog {
                             div().flex().child(
                                 div()
                                     .id("race-add")
+                                    .child(crate::motion::press(crate::tokens::r1()))
                                     .a11y_button(t!("Add a runner"))
                                     .h(z(40.))
                                     .px(z(10.))

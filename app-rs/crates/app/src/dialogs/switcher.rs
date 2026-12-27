@@ -389,7 +389,7 @@ impl Render for WorkspaceSwitcher {
                     .child(
                         // `.go`: icon, name (+ "current"), meta, account dots.
                         div()
-                            .id(SharedString::from(format!("wsr-go-{}", row.id)))
+                            .id(SharedString::from(format!("wsr-go-{}", row.id))).child(crate::motion::press(crate::tokens::r2()))
                             .role(Role::ListBoxOption)
                             .aria_label(row.name.clone())
                             .aria_selected(on)

@@ -161,7 +161,7 @@ pub(crate) fn select<V: 'static>(
     open: bool,
     toggle: impl Fn(&mut V, Option<SharedString>) + 'static,
     on_pick: impl Fn(&mut V, usize, &mut Window, &mut Context<V>) + 'static,
-    window: &Window,
+    window: &mut Window,
     cx: &mut Context<V>,
 ) -> AnyElement {
     let p = pal(cx);
@@ -196,7 +196,8 @@ pub(crate) fn select<V: 'static>(
             i.with_transformation(Transformation::rotate(radians(std::f32::consts::FRAC_PI_2)))
         }));
     let on_pick = std::rc::Rc::new(on_pick);
-    let list = open.then(|| {
+    let pop = crate::motion::kept_open(SharedString::from(format!("{id}-pop")), open, window);
+    let list = pop.map(|pop| {
         let size = window.viewport_size();
         let items = options.into_iter().enumerate().map(|(i, label)| {
             let on = current == Some(i);
@@ -247,30 +248,34 @@ pub(crate) fn select<V: 'static>(
             .bottom_0()
             .child(
                 deferred(
-                    anchored().position(point(px(0.), px(0.))).child(
-                        div()
-                            .id(SharedString::from(format!("{id}-scrim")))
-                            .occlude()
-                            .w(size.width)
-                            .h(size.height)
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |this, _, _, cx| {
-                                    t3(this, None);
-                                    cx.stop_propagation();
-                                    cx.notify();
-                                }),
-                            ),
+                    pop.layer(
+                        anchored().position(point(px(0.), px(0.))).child(
+                            div()
+                                .id(SharedString::from(format!("{id}-scrim")))
+                                .occlude()
+                                .w(size.width)
+                                .h(size.height)
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |this, _, _, cx| {
+                                        t3(this, None);
+                                        cx.stop_propagation();
+                                        cx.notify();
+                                    }),
+                                ),
+                        ),
                     ),
                 )
                 .with_priority(3),
             )
             .child(
                 deferred(
-                    anchored()
-                        .snap_to_window_with_margin(cpx(8.))
-                        // `refresh-pop` 130ms.
-                        .child(crate::motion::rise_in(list, "race-pick-in", 130, 4.)),
+                    pop.wrap(
+                        anchored()
+                            .snap_to_window_with_margin(cpx(8.))
+                            // `refresh-pop` 130ms.
+                            .child(crate::motion::rise_in(list, "race-pick-in", 130, 4.)),
+                    ),
                 )
                 .with_priority(4),
             )
@@ -1026,7 +1031,7 @@ impl RaceView {
 
     /// `.race-cmp`: Diff, the runner, "against", the base or another runner, Refresh; then the
     /// files.
-    fn compare_panel(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn compare_panel(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (a, b) = self.compare_pair()?;
         let p = pal(cx);
         let name = |r: &RunnerRow| format!("#{} {}", r.n, r.branch);
@@ -1211,6 +1216,7 @@ impl RaceView {
                         let on = *how == pick;
                         div()
                             .id(SharedString::from(format!("keep-{pick:?}")))
+                            .child(crate::motion::press(crate::tokens::r2()))
                             .role(Role::RadioButton)
                             .aria_label(title.clone())
                             .aria_toggled(if on { Toggled::True } else { Toggled::False })
@@ -1346,6 +1352,7 @@ impl RaceView {
                         Some(
                             div()
                                 .id(SharedString::from(format!("clean-{}", r.id)))
+                                .child(crate::motion::press(crate::tokens::r1()))
                                 .role(Role::CheckBox)
                                 .aria_label(format!("#{} {}", r.n, r.branch))
                                 .aria_toggled(if on { Toggled::True } else { Toggled::False })

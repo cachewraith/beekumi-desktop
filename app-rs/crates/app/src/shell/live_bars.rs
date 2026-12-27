@@ -418,6 +418,7 @@ impl Shell {
                     d.child(
                         div()
                             .id(SharedString::from(format!("live-note-open-{id}")))
+                            .child(crate::motion::press(crate::tokens::r1()))
                             .a11y_button(t!("Open"))
                             .tab_ring(p.acct)
                             .self_start()

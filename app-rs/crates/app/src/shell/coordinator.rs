@@ -809,7 +809,10 @@ impl Shell {
         cx.subscribe_in(
             &dialog,
             window,
-            move |this, _, e: &Option<String>, window, cx| {
+            move |this, d, e: &Option<String>, window, cx| {
+                if !this.is_open(d.entity_id()) {
+                    return;
+                }
                 this.close_modal(window, cx);
                 let Some(line) = e else { return };
                 if let Some(b) = this.teams.write().boards.get_mut(&ws) {

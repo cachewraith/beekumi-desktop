@@ -669,6 +669,7 @@ impl SideChat {
                 .child(
                     div()
                         .id(SharedString::from(format!("sc-unattach-{i}")))
+                        .child(crate::motion::press(px(999.)))
                         .a11y_button(t!("Remove image"))
                         .absolute()
                         .top(cpx(3.))
@@ -1138,6 +1139,7 @@ impl Render for SideChat {
                 .child(
                     div()
                         .id("sc-again")
+                        .child(crate::motion::press(crate::tokens::r2()))
                         .a11y_button(t!("Start again"))
                         .px(cpx(8.))
                         .py(cpx(3.))

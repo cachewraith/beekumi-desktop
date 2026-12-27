@@ -517,6 +517,7 @@ impl ChangesPanel {
         let has_tools = !tools.is_empty();
         let head = div()
             .id(SharedString::from(format!("df-hd-{src:?}-{i}")))
+            .child(crate::motion::press(crate::tokens::r1()))
             .role(Role::Button)
             .aria_label(format!("{title}, {what}"))
             .aria_expanded(open)

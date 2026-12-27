@@ -66,6 +66,7 @@ pub(super) fn step_path<T: CardHost>(
     };
     div()
         .id(SharedString::from(format!("tool-open-{}", t.id)))
+        .child(crate::motion::press(crate::tokens::r1()))
         .role(Role::Link)
         .aria_label(t!("Open {path}", path = target.path))
         .cursor_pointer()

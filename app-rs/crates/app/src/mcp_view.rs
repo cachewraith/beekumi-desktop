@@ -238,6 +238,7 @@ impl Transport {
 }
 
 /// The Add dialog's fields as typed (`McpForm`), the values of pairs in masked fields.
+#[derive(Clone)]
 struct AddForm {
     name: Entity<InputState>,
     transport: Transport,
@@ -917,7 +918,21 @@ impl McpView {
             .into_any_element()
     }
 
-    fn add_dialog(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn add_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        // While it fades out it is drawn as it was, in place of what is open now (nothing).
+        let (form, pop) = crate::motion::kept("mcp-add-open", self.adding.clone(), window)?;
+        let now = self.adding.replace(form);
+        let el = self.add_dialog_as(pop, window, cx);
+        self.adding = now;
+        el
+    }
+
+    fn add_dialog_as(
+        &self,
+        pop: crate::motion::Pop,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let f = self.adding.as_ref()?;
         let theme = cx.theme().clone();
         let accounts = self.accounts();
@@ -1032,6 +1047,7 @@ impl McpView {
         let all_able = able.clone();
         let mut picks: Vec<AnyElement> = vec![div()
             .id("mcp-pick-all")
+            .child(crate::motion::press(crate::tokens::r1()))
             .role(Role::CheckBox)
             .aria_label(t!("All accounts"))
             .aria_toggled(if all { Toggled::True } else { Toggled::False })
@@ -1057,6 +1073,7 @@ impl McpView {
             picks.push(
                 div()
                     .id(SharedString::from(format!("mcp-pick-{}", a.id)))
+                    .child(crate::motion::press(crate::tokens::r1()))
                     .role(Role::CheckBox)
                     .aria_label(a.name.clone())
                     .aria_toggled(if on { Toggled::True } else { Toggled::False })
@@ -1182,6 +1199,7 @@ impl McpView {
                 this.adding = None;
                 cx.notify();
             }),
+            pop,
             window,
             cx,
         ))

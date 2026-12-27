@@ -296,6 +296,9 @@ impl ChatView {
             .gap(px(6.))
             .rounded(px(10.))
             .bg(theme.popover)
+            .when(on, |d| {
+                d.child(crate::motion::glow(None, theme.muted, px(10.)))
+            })
             .border_1()
             .border_color(theme.foreground.opacity(0.1))
             .text_color(theme.foreground)
@@ -305,9 +308,7 @@ impl ChatView {
             .child(super::ic::ic("ArrowDown", 14., theme.foreground))
             .when(!narrow, |d| d.child(label))
             .when(on, |d| {
-                let raise = theme.muted;
                 d.cursor_pointer()
-                    .hover(|d| d.bg(raise))
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.start_jump();
                         // Back to the box, as a click on the pill leaves it.

@@ -50,6 +50,8 @@ impl Kind {
 pub(super) struct ExportState {
     /// The export menu open, by its key (an answer's or a plan's).
     menu: Option<String>,
+    /// The one that just closed, for its fade.
+    away: Option<crate::motion::Away<String>>,
     /// The file just saved, shown with "Show in folder", and which save it was.
     saved: Option<(PathBuf, u64)>,
     seq: u64,
@@ -246,7 +248,7 @@ impl ChatView {
         kind: Kind,
         cx: &mut Context<Self>,
     ) {
-        self.exp.menu = None;
+        self.close_export(cx);
         let title = self.plan_title();
         let name = beekumi_docs::file_name(prefix, &title, kind.ext());
         let dir = self.setup.cwd.clone();
@@ -362,8 +364,13 @@ impl ChatView {
     }
 
     /// The note after a save, at the foot of the chat.
-    pub(super) fn saved_note(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (path, seq) = self.exp.saved.clone()?;
+    pub(super) fn saved_note(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let ((path, seq), pop) =
+            crate::motion::kept("saved-note-open", self.exp.saved.clone(), window)?;
         let theme = cx.theme().clone();
         let name = path
             .file_name()
@@ -374,49 +381,51 @@ impl ChatView {
                 .absolute()
                 .bottom(cpx(12.))
                 .right(cpx(16.))
-                .child(crate::motion::rise_in(
-                    div()
-                        .id(SharedString::from(format!("saved-{}", self.pane_id)))
-                        .role(Role::Status)
-                        .aria_label(t!("Saved {name}", name = name))
-                        .occlude()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .px_3()
-                        .py_1p5()
-                        .rounded(crate::tokens::r2())
-                        .border_1()
-                        .border_color(theme.border)
-                        .bg(theme.popover)
-                        .text_xs()
-                        .child(super::ic::ic("Check", 12., theme.muted_foreground))
-                        .child(
-                            div()
-                                .max_w(cpx(260.))
-                                .truncate()
-                                .text_color(theme.muted_foreground)
-                                .child(t!("Saved {name}", name = name)),
-                        )
-                        .child(
-                            div()
-                                .id(SharedString::from(format!("saved-show-{}", self.pane_id)))
-                                .a11y_button(t!("Show in folder"))
-                                .px_1()
-                                .rounded(crate::tokens::r1())
-                                .cursor_pointer()
-                                .child(crate::motion::glow(None, theme.secondary, rems(0.25)))
-                                .child(t!("Show in folder"))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    cx.reveal_path(&path);
-                                    this.exp.saved = None;
-                                    cx.notify();
-                                })),
-                        ),
-                    SharedString::from(format!("saved-note-{seq}")),
-                    200,
-                    6.,
-                ))
+                .child(
+                    pop.wrap(crate::motion::rise_in(
+                        div()
+                            .id(SharedString::from(format!("saved-{}", self.pane_id)))
+                            .role(Role::Status)
+                            .aria_label(t!("Saved {name}", name = name))
+                            .occlude()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .px_3()
+                            .py_1p5()
+                            .rounded(crate::tokens::r2())
+                            .border_1()
+                            .border_color(theme.border)
+                            .bg(theme.popover)
+                            .text_xs()
+                            .child(super::ic::ic("Check", 12., theme.muted_foreground))
+                            .child(
+                                div()
+                                    .max_w(cpx(260.))
+                                    .truncate()
+                                    .text_color(theme.muted_foreground)
+                                    .child(t!("Saved {name}", name = name)),
+                            )
+                            .child(
+                                div()
+                                    .id(SharedString::from(format!("saved-show-{}", self.pane_id)))
+                                    .a11y_button(t!("Show in folder"))
+                                    .px_1()
+                                    .rounded(crate::tokens::r1())
+                                    .cursor_pointer()
+                                    .child(crate::motion::glow(None, theme.secondary, rems(0.25)))
+                                    .child(t!("Show in folder"))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        cx.reveal_path(&path);
+                                        this.exp.saved = None;
+                                        cx.notify();
+                                    })),
+                            ),
+                        SharedString::from(format!("saved-note-{seq}")),
+                        200,
+                        6.,
+                    )),
+                )
                 .into_any_element(),
         )
     }
@@ -427,6 +436,7 @@ impl ChatView {
         key: &str,
         md: &str,
         prefix: &'static str,
+        pop: crate::motion::Pop,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = cx.theme().clone();
@@ -447,7 +457,7 @@ impl ChatView {
                 .child(kind.label())
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if kind == Kind::Markdown && prefix == "plan" {
-                        this.exp.menu = None;
+                        this.close_export(cx);
                         this.save_plan(md.clone(), cx);
                     } else {
                         this.export_doc(md.clone(), prefix, kind, cx);
@@ -456,8 +466,7 @@ impl ChatView {
         });
         let frame = super::pickers::pop_frame(SharedString::from(format!("expm-{key}")), 160., cx)
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                this.exp.menu = None;
-                cx.notify();
+                this.close_export(cx);
             }))
             .child(
                 div()
@@ -475,11 +484,13 @@ impl ChatView {
             .right_0()
             .child(
                 deferred(
-                    anchored()
-                        .anchor(Anchor::TopRight)
-                        .offset(point(px(0.), cpx(4.)))
-                        .snap_to_window_with_margin(cpx(8.))
-                        .child(crate::motion::rise_in(frame, "pop", 200, -6.)),
+                    pop.wrap(
+                        anchored()
+                            .anchor(Anchor::TopRight)
+                            .offset(point(px(0.), cpx(4.)))
+                            .snap_to_window_with_margin(cpx(8.))
+                            .child(crate::motion::rise_in(frame, "pop", 200, -6.)),
+                    ),
                 )
                 .with_priority(2),
             )
@@ -487,12 +498,29 @@ impl ChatView {
     }
 
     fn toggle_export(&mut self, key: &str, cx: &mut Context<Self>) {
-        self.exp.menu = if self.exp.menu.as_deref() == Some(key) {
-            None
+        if self.exp.menu.as_deref() == Some(key) {
+            self.close_export(cx);
         } else {
-            Some(key.to_string())
-        };
+            self.exp.menu = Some(key.to_string());
+        }
         cx.notify();
+    }
+
+    fn close_export(&mut self, cx: &mut Context<Self>) {
+        if let Some(key) = self.exp.menu.take() {
+            self.exp.away = crate::motion::Away::new(key, cx, |this: &mut Self| &mut this.exp.away);
+            cx.notify();
+        }
+    }
+
+    /// How the menu under the button `key` is drawn, if it is.
+    fn export_pop(&self, key: &str) -> Option<crate::motion::Pop> {
+        if self.exp.menu.as_deref() == Some(key) {
+            return Some(crate::motion::Pop::open());
+        }
+        let away = self.exp.away.as_ref();
+        away.filter(|a| a.value.as_deref() == Some(key))
+            .map(|a| a.pop())
     }
 
     /// Under an answer: its export (PDF, Word, Markdown).
@@ -526,9 +554,9 @@ impl ChatView {
                     .child(super::ic::ic("Export", 14., crate::theme::faint(cx)))
                     .on_click(cx.listener(move |this, _, _, cx| this.toggle_export(&k, cx))),
             )
-            .when(open, |d| {
-                d.child(self.export_menu(&key, text, "answer", cx))
-            })
+            .children(
+                (self.export_pop(&key)).map(|pop| self.export_menu(&key, text, "answer", pop, cx)),
+            )
             .into_any_element()
     }
 
@@ -549,7 +577,9 @@ impl ChatView {
                 base.aria_expanded(open)
                     .on_click(cx.listener(move |this, _, _, cx| this.toggle_export(&k, cx))),
             )
-            .when(open, |d| d.child(self.export_menu(&key, plan, "plan", cx)))
+            .children(
+                (self.export_pop(&key)).map(|pop| self.export_menu(&key, plan, "plan", pop, cx)),
+            )
             .into_any_element()
     }
 

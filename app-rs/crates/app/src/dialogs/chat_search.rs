@@ -447,6 +447,7 @@ impl ChatSearch {
         Some(
             div()
                 .id(SharedString::from(format!("found-{}", chat.panes[0])))
+                .child(crate::motion::press(crate::tokens::r2()))
                 .role(Role::ListBoxOption)
                 .aria_label(format!("{}, {place}. {said}", chat.title))
                 .aria_selected(on)

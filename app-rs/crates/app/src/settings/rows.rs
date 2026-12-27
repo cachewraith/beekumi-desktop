@@ -42,7 +42,7 @@ impl SettingsView {
     pub(super) fn hand_row(
         &mut self,
         h: Hand,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let s = self.config.settings.clone();

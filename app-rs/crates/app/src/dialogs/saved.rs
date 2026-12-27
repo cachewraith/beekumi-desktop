@@ -239,6 +239,7 @@ impl SavedDialog {
         let add = |id: &'static str, label: &'static str, kind: SavedKind| {
             div()
                 .id(id)
+                .child(crate::motion::press(crate::tokens::r1()))
                 .a11y_button(label)
                 .h(z(40.))
                 .px(z(10.))
@@ -270,7 +271,7 @@ impl SavedDialog {
         out
     }
 
-    fn form_view(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn form_view(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let f = self.form.as_ref()?;
         let p = pal(cx);
         let command = f.kind == SavedKind::Command;

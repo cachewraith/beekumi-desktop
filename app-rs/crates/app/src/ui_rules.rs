@@ -1,5 +1,5 @@
 //! Rules every screen keeps, checked on the source itself: what can be clicked says so with
-//! the pointer (#291).
+//! the pointer (#291), and answers the press (#300).
 
 use std::path::{Path, PathBuf};
 
@@ -67,7 +67,24 @@ fn closed(m: &[u8], i: usize) -> usize {
     m.len()
 }
 
-/// The end of the method chain that goes on at `i`, and the names it calls.
+/// What gives an element a press that fades (`motion.rs`), as its child and around it.
+const PRESS_CHILD: [&str; 4] = ["glow(", "press(", "chosen(", "chip_fill("];
+const PRESS_AROUND: [&str; 3] = ["hover_fill(", "row_fill(", "page::line("];
+
+/// Whether `m`, the source up to a bracket's end, opens on a call of one of `names`.
+fn calls_one(m: &[u8], names: &[&str]) -> bool {
+    let text = String::from_utf8_lossy(m);
+    let path = |c: char| c == '(' || c == ':' || c == '_' || c.is_alphanumeric() || c == ' ';
+    let head = text.split(|c| !path(c) && c != '\n').next().unwrap_or("");
+    let head = head.trim_start_matches(|c: char| c == '(' || c.is_whitespace());
+    names.iter().any(|n| {
+        head.find(n)
+            .is_some_and(|at| at == 0 || head[..at].ends_with("::") && !head[..at].contains('('))
+    })
+}
+
+/// The method chain that goes on at `i`: the names it calls, and "press" for a child or a
+/// wrapper that gives it one.
 fn chain(m: &[u8], mut i: usize) -> Vec<String> {
     let mut calls = vec![];
     let skip = |mut k: usize| {
@@ -95,6 +112,13 @@ fn chain(m: &[u8], mut i: usize) -> Vec<String> {
             // What `.when(…)` and `.map(…)` add counts as the element's own.
             if matches!(name.as_str(), "when" | "map" | "when_some" | "when_else") {
                 calls.extend(on_same(&m[to..end]));
+                let arg = String::from_utf8_lossy(&m[to..end]).into_owned();
+                if PRESS_AROUND.iter().any(|n| arg.contains(n)) {
+                    calls.push("press".into());
+                }
+            }
+            if name == "child" && calls_one(&m[to..end], &PRESS_CHILD) {
+                calls.push("press".into());
             }
             end
         } else {
@@ -159,6 +183,121 @@ fn without_pointer(t: &str) -> Vec<usize> {
         }
     }
     bad
+}
+
+/// Elements in `t` that take clicks, here or from who calls for them (a button's role), and stay
+/// as they are while pressed: the line and the source from there on.
+fn without_press(t: &str) -> Vec<(usize, &str)> {
+    let m = code(t);
+    let text = String::from_utf8_lossy(&m).into_owned();
+    let mut bad = vec![];
+    for (at, head) in text.match_indices("div()") {
+        let calls = chain(&m, at + head.len());
+        let has = |name: &str| calls.iter().any(|c| c == name);
+        let around = text[..at].trim_end();
+        let wrapped = PRESS_AROUND.iter().any(|n| around.ends_with(n));
+        let button = has("cursor_pointer") && (has("a11y_button") || has("role"));
+        if (has("on_click") || button) && !has("press") && !wrapped {
+            bad.push((text[..at].matches('\n').count() + 1, &t[at..]));
+        }
+    }
+    bad
+}
+
+/// What takes clicks without a press of its own: the file, what its id has (empty: all of the
+/// file), and why.
+const NO_PRESS: [(&str, &str, &str); 8] = [
+    (
+        "shell/mac_lights.rs",
+        "",
+        "the Mac's own dots, as the system draws them",
+    ),
+    (
+        "profile.rs",
+        "fb-viewer",
+        "a click beside the picture closes it",
+    ),
+    (
+        "chat_view/extras.rs",
+        "viewer-{}",
+        "a click beside the picture closes it",
+    ),
+    (
+        "scheduled_view.rs",
+        "sw-box-",
+        "only keeps a switch's click from its row",
+    ),
+    (
+        "chat_view/extras.rs",
+        "unnote-",
+        "attach_chip gives it the fill",
+    ),
+    (
+        "chat_view/extras.rs",
+        "unfile-",
+        "attach_chip gives it the fill",
+    ),
+    (
+        "chat_view/peers.rs",
+        "unpeer-",
+        "attach_chip gives it the fill",
+    ),
+    (
+        "shell/sidebar",
+        "",
+        "its rows and buttons are being rebuilt (#302)",
+    ),
+];
+
+#[test]
+fn the_scan_sees_a_missing_press() {
+    let lines = |t| -> Vec<usize> { without_press(t).iter().map(|(l, _)| *l).collect() };
+    assert_eq!(lines("div()\n.id(\"a\").on_click(f)"), [1]);
+    assert_eq!(lines("\ndiv().a11y_button(n).cursor_pointer()"), [2]);
+    // Its child's press isn't its own.
+    assert_eq!(
+        lines("div().on_click(f).child(div().child(motion::press(r)))"),
+        [1]
+    );
+    for ok in [
+        "div().on_click(f).child(crate::motion::press(r))",
+        "div().on_click(f).child(motion::glow(None, c, r))",
+        "div().on_click(f).child(\n    crate::motion::chosen(on, c, r),\n)",
+        "div().when(ok, |d| d.child(motion::press(r)).on_click(f))",
+        "div().on_click(f).map(|d| crate::motion::hover_fill(d, k, None, c))",
+        "crate::motion::row_fill(\n    div().id(i).cursor_pointer().on_click(f), k, None, c)",
+        "div().child(b)",
+    ] {
+        assert!(lines(ok).is_empty(), "{ok}");
+    }
+}
+
+/// "Every click gets a smooth answer": what can be clicked shows the press, through the shared
+/// helpers in `motion.rs`.
+#[test]
+fn what_can_be_clicked_answers_the_press() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files = vec![];
+    sources(&src, &mut files);
+    let mut bad = vec![];
+    for f in files.iter().filter(|f| !f.ends_with("ui_rules.rs")) {
+        let t = std::fs::read_to_string(f).unwrap();
+        let rel = f.strip_prefix(&src).unwrap().to_string_lossy();
+        let rel = rel.replace('\\', "/");
+        for (line, from) in without_press(&t) {
+            let from = from.lines().take(3).collect::<Vec<_>>().join("\n");
+            let known =
+                |(file, id, _): &(&str, &str, &str)| rel.starts_with(file) && from.contains(id);
+            if !NO_PRESS.iter().any(known) {
+                bad.push(format!("{rel}:{line}"));
+            }
+        }
+    }
+    assert!(
+        bad.is_empty(),
+        "nothing shows the press (motion::glow, hover_fill or press):\n{}",
+        bad.join("\n")
+    );
 }
 
 #[test]

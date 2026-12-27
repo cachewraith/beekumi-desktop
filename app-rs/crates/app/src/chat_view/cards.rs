@@ -756,6 +756,7 @@ pub(super) fn tool_card<V: CardHost>(
         let open_key = key.clone();
         div()
             .id(SharedString::from(format!("toolr-{}", t.id)))
+            .child(crate::motion::press(crate::tokens::r1()))
             // `.ct-res`: under the verb column (8px + 68px), 12px/18px `--fa`.
             .pl(cpx(verb_w))
             .pb(cpx(4.))
@@ -1273,6 +1274,7 @@ pub(super) fn question_card<V: CardHost>(
         let did = answered[i] && !on;
         div()
             .id(SharedString::from(format!("cq-tab-{i}")))
+            .child(crate::motion::press(crate::tokens::r2()))
             .role(Role::Tab)
             .aria_label(label.clone())
             .aria_selected(on)
