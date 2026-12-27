@@ -124,6 +124,8 @@ color_set! {
     CodeBlock code_block: Option<String> = "codeBlock",
     DiffAdd diff_add: Option<String> = "diffAdd",
     DiffDel diff_del: Option<String> = "diffDel",
+    // An agent at work (#302). Last, and left out by the built-in themes: they share the default.
+    Working working: Option<String> = "working",
 }
 
 impl ThemeColor {
@@ -156,6 +158,7 @@ impl ThemeColor {
             ThemeColor::CodeBlock => "--code-bg",
             ThemeColor::DiffAdd => "--addbg",
             ThemeColor::DiffDel => "--delbg",
+            ThemeColor::Working => "--working",
         }
     }
 
@@ -450,7 +453,8 @@ pub fn theme_slug(name: &str) -> String {
 
 // ---- Built-in themes --------------------------------------------------------------
 
-/// Builds a built-in theme from its colors in `ThemeColor::ALL` order, its terminal
+/// Builds a built-in theme from its colors in `ThemeColor::ALL` order (all but `Working`, whose
+/// default they share), its terminal
 /// background, foreground, cursor and selection, and its sixteen ANSI colors.
 fn built_in(
     id: &str,
@@ -931,6 +935,7 @@ pub fn theme_vars(t: &ThemeFile) -> ThemeVars {
             ThemeColor::CodeBlock => mix("var(--bg2)", 75, "var(--bg)"),
             ThemeColor::DiffAdd => mix("var(--ok)", 10, "transparent"),
             ThemeColor::DiffDel => mix("var(--err)", 10, "transparent"),
+            ThemeColor::Working => if dark { "#4fd6c0" } else { "#0b6b62" }.into(),
         }
     };
     let mut vars: Vec<(&'static str, String)> = ThemeColor::ALL

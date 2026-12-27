@@ -53,7 +53,8 @@ of being applied.
 | `accentText` | accent-colored text and links |
 | `accentFill`, `accentFillHover`, `onAccent` | filled accent buttons and the text on them |
 | `terminal` | terminal background |
-| `ok`, `warn`, `err`, `info` | status colors (running, needs you, errors, info) |
+| `working` | an agent at work (default: mint, moved until it reads on the theme) |
+| `ok`, `warn`, `err`, `info` | status colors (done, needs you, errors, info) |
 | `selection`, `hover` | selected and hovered rows |
 | `frame` | the window around the sidebar and main panels |
 | `userBubble` | your messages in a chat (default: the accent mixed into `raised`) |

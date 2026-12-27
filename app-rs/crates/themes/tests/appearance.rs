@@ -217,3 +217,37 @@ fn rgba_round_trips() {
     assert_eq!(Rgba::from_hex("#fff").unwrap().to_hex(), "#ffffff");
     assert_eq!(Rgba::from_hex("red"), None);
 }
+
+#[test]
+fn the_working_color_is_mint_and_reads_on_every_built_in_theme() {
+    use beekumi_themes::{contrast_ratio, theme_vars, UiColors};
+    for t in beekumi_themes::built_in_themes() {
+        let c = UiColors::from_vars(&theme_vars(t));
+        for on in [c.sidebar, c.bg, c.panel] {
+            let ratio = contrast_ratio(&c.working.to_hex(), &on.to_hex());
+            assert!(ratio >= 4.5, "{}: {ratio}", t.id);
+        }
+        // Green in the middle of blue and green: still mint after it was moved.
+        assert!(
+            c.working.g > c.working.r && c.working.b > c.working.r,
+            "{}",
+            t.id
+        );
+    }
+}
+
+#[test]
+fn a_themes_own_working_color_is_used_and_moved_only_when_it_does_not_read() {
+    use beekumi_themes::{contrast_ratio, parse_theme_file, theme_vars, UiColors};
+    let of = |working: &str| {
+        let t = parse_theme_file(&serde_json::json!({
+            "name": "x", "mode": "dark",
+            "colors": { "bg": "#101010", "text": "#f0f0f0", "accent": "#8080ff", "working": working }
+        }))
+        .unwrap();
+        UiColors::from_vars(&theme_vars(&t))
+    };
+    assert_eq!(of("#ffcc00").working.to_hex(), "#ffcc00");
+    let c = of("#202040");
+    assert!(contrast_ratio(&c.working.to_hex(), &c.panel.to_hex()) >= 4.5);
+}

@@ -62,6 +62,7 @@ const COLOR_GROUPS: &[(&str, &[(ThemeColor, &str)])] = &[
     (
         mark!("Status"),
         &[
+            (C::Working, mark!("Working")),
             (C::Ok, mark!("Success")),
             (C::Warn, mark!("Warning")),
             (C::Err, mark!("Error")),

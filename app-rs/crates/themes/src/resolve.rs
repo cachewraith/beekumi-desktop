@@ -6,6 +6,7 @@
 use std::path::Path;
 use std::sync::RwLock;
 
+use crate::contrast::{contrast_ratio, passing_color};
 use crate::prefs::{resolve_theme, Accent, TerminalPalette, ThemeName, ThemePreference};
 use crate::store::{list_themes, ThemeProblem};
 use crate::term::{terminal_theme, TerminalTheme};
@@ -274,6 +275,9 @@ pub struct UiColors {
     pub diff_add: Rgba,
     /// `--delbg`
     pub diff_del: Rgba,
+    /// `--working`: an agent at work, moved until it reads (4.5:1) on the sidebar, the page and
+    /// the menus.
+    pub working: Rgba,
     /// `--selr`: a selected row's ring.
     pub selection_ring: Rgba,
     /// `--hover-line`
@@ -298,6 +302,18 @@ pub struct UiColors {
     pub solid_hover: Rgba,
     /// `--on-solid`
     pub on_solid: Rgba,
+}
+
+/// `fg`, moved toward black or white until it has the 4.5:1 text needs on every one of `on`.
+fn readable(fg: Rgba, on: &[Rgba]) -> Rgba {
+    let mut out = Rgba { a: 1.0, ..fg };
+    for bg in on {
+        let bg = Rgba { a: 1.0, ..*bg }.to_hex();
+        if contrast_ratio(&out.to_hex(), &bg) < 4.5 {
+            out = Rgba::from_hex(&passing_color(&out.to_hex(), &bg, 4.5)).unwrap_or(out);
+        }
+    }
+    out
 }
 
 impl UiColors {
@@ -335,6 +351,7 @@ impl UiColors {
             code_block: c("--code-bg"),
             diff_add: c("--addbg"),
             diff_del: c("--delbg"),
+            working: readable(c("--working"), &[c("--bg2"), c("--bg"), c("--panel")]),
             selection_ring: c("--selr"),
             hover_line: c("--hover-line"),
             scrim: c("--scrim"),
