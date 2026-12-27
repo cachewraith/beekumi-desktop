@@ -349,5 +349,15 @@
   "This computer takes only file reads and edits from the web: answer it there.": "Este computador só aceita leituras e edições de arquivos pela web: responda por lá.",
   "Always allow isn't offered for this request.": "Permitir sempre não está disponível para este pedido.",
   "wk": "sem",
-  "Menu": "Menu"
+  "Menu": "Menu",
+  "Your icon": "Seu ícone",
+  "Your icons": "Seus ícones",
+  "That file can't be read.": "Não é possível ler esse arquivo.",
+  "That file is too big for an icon: at most {most} MB, and {svg} MB for an SVG.": "Esse arquivo é grande demais para um ícone: no máximo {most} MB, e {svg} MB para um SVG.",
+  "That picture is too big for an icon: at most {side} × {side} pixels.": "Essa imagem é grande demais para um ícone: no máximo {side} × {side} pixels.",
+  "That can't be shown as an icon. Use SVG, PNG, JPG, WebP or ICO.": "Isso não pode ser mostrado como ícone. Use SVG, PNG, JPG, WebP ou ICO.",
+  "A copy of that file couldn't be saved.": "Não foi possível salvar uma cópia desse arquivo.",
+  "Add from computer…": "Adicionar do computador…",
+  "Remove from your icons": "Remover dos seus ícones",
+  "Choose an icon": "Escolher um ícone"
 }

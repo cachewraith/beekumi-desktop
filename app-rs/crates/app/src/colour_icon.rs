@@ -1,10 +1,14 @@
 //! A colour icon on screen (#295): drawn once at the device pixels it takes (size × zoom ×
 //! display scale) and painted 1:1 on whole pixels. Project, file and folder icons, provider
-//! logos and their turning frames all come through here; one-colour icons are `icons.rs`.
+//! logos, a person's own icons and their turning frames all come through here; one-colour icons
+//! are `icons.rs`.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::Arc;
 
+use beekumi_core::paths::current_user_data_dir;
 use beekumi_icons::{Art, Cache, Pose};
 use gpui_kit::*;
 
@@ -21,9 +25,28 @@ pub(crate) struct Drawing {
     pub view: [f64; 4],
 }
 
+#[derive(Clone)]
+pub(crate) enum Source {
+    Bundled(Drawing),
+    /// A person's own icon by its id (`own:…`).
+    Own(Arc<str>),
+}
+
+impl From<Drawing> for Source {
+    fn from(d: Drawing) -> Self {
+        Source::Bundled(d)
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum Named {
+    Bundled(usize, usize),
+    Own(Arc<str>),
+}
+
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct Key {
-    drawing: (usize, usize),
+    drawing: Named,
     /// The device pixels of the icon's side.
     side: u32,
     /// For the parts drawn in `currentColor`; 0 when it has none, so themes share it.
@@ -34,8 +57,50 @@ struct Key {
 /// Pixels kept, in bytes: room for every frame of some sixty turning icons.
 const KEPT: usize = 24 << 20;
 
+/// Own icons read from disk, in bytes, for the next size or frame of one.
+const KEPT_OWN: usize = 8 << 20;
+
 thread_local! {
     static DRAWN: RefCell<Cache<Key, Option<Arc<RenderImage>>>> = RefCell::new(Cache::new(KEPT));
+    static ARTS: RefCell<Cache<Arc<str>, Option<Rc<Art>>>> = RefCell::new(Cache::new(KEPT_OWN));
+    /// Whether an own icon can be shown: asked at every frame, so read from disk once.
+    static OWN: RefCell<HashMap<Arc<str>, bool>> = RefCell::default();
+}
+
+fn own_art(id: &Arc<str>) -> Option<Rc<Art>> {
+    ARTS.with(|arts| {
+        let mut arts = arts.borrow_mut();
+        if let Some(kept) = arts.get(id) {
+            return kept;
+        }
+        let dir = beekumi_icons::dir(&current_user_data_dir());
+        let art = beekumi_icons::load(&dir, id).map(Rc::new);
+        let cost = art.as_ref().map_or(64, |a| a.bytes());
+        arts.insert(id.clone(), art.clone(), cost);
+        art
+    })
+}
+
+/// Whether the own icon `id` is there to be drawn: not when the id is bad or its copy gone.
+pub(crate) fn has_own(id: &str) -> bool {
+    if !beekumi_icons::valid_id(id) {
+        return false;
+    }
+    OWN.with(|own| {
+        if let Some(known) = own.borrow().get(id) {
+            return *known;
+        }
+        let id: Arc<str> = id.into();
+        let there = own_art(&id).is_some();
+        own.borrow_mut().insert(id, there);
+        there
+    })
+}
+
+/// An own icon was added or removed: look at the disk again.
+pub(crate) fn forget_own() {
+    OWN.with(|own| own.borrow_mut().clear());
+    ARTS.with(|arts| *arts.borrow_mut() = Cache::new(KEPT_OWN));
 }
 
 /// The square painted for an icon of `side` pixels: a turning one needs room for its
@@ -57,24 +122,27 @@ fn svg(d: Drawing, ink: u32) -> String {
     )
 }
 
-fn render(d: Drawing, key: &Key) -> Option<Arc<RenderImage>> {
+fn render(source: &Source, key: &Key) -> Option<Arc<RenderImage>> {
     let pose = key.frame.map_or(Pose::STILL, |f| {
         let (scale, turn) = crate::chat_view::working::pop_at(f as f32 / FRAMES as f32);
         Pose { scale, turn }
     });
-    let art = Art::svg(svg(d, key.ink).as_bytes())?;
+    let art = match source {
+        Source::Bundled(d) => Rc::new(Art::svg(svg(*d, key.ink).as_bytes())?),
+        Source::Own(id) => own_art(id)?,
+    };
     let frame = art.draw(key.side, canvas_side(key.side, key.frame.is_some()), pose)?;
     Some(Arc::new(RenderImage::new(vec![frame])))
 }
 
 /// The picture for `key`, drawn only when it isn't kept.
-fn drawn(d: Drawing, key: Key, window: &mut Window) -> Option<Arc<RenderImage>> {
+fn drawn(source: &Source, key: Key, window: &mut Window) -> Option<Arc<RenderImage>> {
     DRAWN.with(|cache| {
         let mut cache = cache.borrow_mut();
         if let Some(kept) = cache.get(&key) {
             return kept;
         }
-        let image = render(d, &key);
+        let image = render(source, &key);
         let n = canvas_side(key.side, key.frame.is_some()) as usize;
         for old in cache
             .insert(key, image.clone(), n * n * 4)
@@ -88,21 +156,25 @@ fn drawn(d: Drawing, key: Key, window: &mut Window) -> Option<Arc<RenderImage>> 
     })
 }
 
-/// `drawing` in its own colours, `size` CSS px; `ink` for the parts without one. A turning
+/// An icon in its own colours, `size` CSS px; `ink` for the parts without one. A turning
 /// icon (`frame`) keeps its place and paints past it. `grayscale` for a logo at rest.
 pub(crate) fn colour_icon(
-    drawing: Drawing,
+    source: impl Into<Source>,
     size: f32,
     ink: Hsla,
     frame: Option<usize>,
     grayscale: bool,
 ) -> AnyElement {
-    let ink = if drawing.body.contains("currentColor") {
-        let c = Rgba::from(ink);
-        let b = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u32;
-        b(c.r) << 16 | b(c.g) << 8 | b(c.b)
-    } else {
-        0
+    let source = source.into();
+    let (name, ink) = match &source {
+        Source::Bundled(d) if d.body.contains("currentColor") => {
+            let c = Rgba::from(ink);
+            let b = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u32;
+            let ink = b(c.r) << 16 | b(c.g) << 8 | b(c.b);
+            (Named::Bundled(d.body.as_ptr() as usize, d.body.len()), ink)
+        }
+        Source::Bundled(d) => (Named::Bundled(d.body.as_ptr() as usize, d.body.len()), 0),
+        Source::Own(id) => (Named::Own(id.clone()), 0),
     };
     canvas(
         |_, _, _| {},
@@ -111,12 +183,12 @@ pub(crate) fn colour_icon(
             let zoom = f32::from(window.rem_size()) / 16.;
             let side = (size * zoom * scale).round().max(1.) as u32;
             let key = Key {
-                drawing: (drawing.body.as_ptr() as usize, drawing.body.len()),
+                drawing: name,
                 side,
                 ink,
                 frame: frame.map(|f| (f % FRAMES) as u8),
             };
-            let Some(image) = drawn(drawing, key, window) else {
+            let Some(image) = drawn(&source, key, window) else {
                 return;
             };
             let n = canvas_side(side, frame.is_some()) as f32;

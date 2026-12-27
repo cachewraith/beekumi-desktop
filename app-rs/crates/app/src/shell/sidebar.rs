@@ -29,11 +29,12 @@ use super::menu::MenuItem;
 use super::top_bar::UtilAct;
 use super::{pane_label, Shell};
 use crate::a11y::A11y as _;
-use crate::colour_icon::{colour_icon, Drawing, FRAMES};
+use crate::colour_icon::{colour_icon, has_own, Drawing, Source, FRAMES};
 use crate::team_section::team_pane_ids;
 
 mod cards;
 mod chats;
+mod own_icons;
 pub(super) use chats::UNDO_MS;
 mod rail;
 mod reorder;
@@ -135,7 +136,10 @@ struct Picker {
     general: bool,
     query: Entity<InputState>,
     suggested: Vec<String>,
-    /// The grid, for the arrow keys; `cursor` is the cell they are on (suggested, then shown).
+    /// The person's own icons, and why the last file chosen was not taken.
+    own: Vec<String>,
+    notice: Option<SharedString>,
+    /// The grid, for the arrow keys; `cursor` is the cell they are on (suggested, own, shown).
     grid: FocusHandle,
     cursor: usize,
     scroll: ScrollHandle,
@@ -349,11 +353,19 @@ fn chosen_icon(id: &str) -> Option<&'static SvgIcon> {
         .flatten()
 }
 
+/// What a project's saved id shows: a bundled icon or the person's own.
+fn icon_source(id: &str) -> Option<Source> {
+    match chosen_icon(id) {
+        Some(icon) => Some(icon.drawing().into()),
+        None => has_own(id).then(|| Source::Own(id.into())),
+    }
+}
+
 /// A project's icon in its own colours (`ProjectIcon`); the outlined folder (`.pj-icon.plain`)
 /// when it has none or an unknown one.
 pub(super) fn project_icon(id: &str, size: f32, color: Hsla) -> AnyElement {
-    match chosen_icon(id) {
-        Some(icon) => svg_icon_img(icon, color, size),
+    match icon_source(id) {
+        Some(icon) => colour_icon(icon, size, color, None, false),
         None => glyph(Glyph::Folder, size, color, color).into_any_element(),
     }
 }
@@ -361,6 +373,15 @@ pub(super) fn project_icon(id: &str, size: f32, color: Hsla) -> AnyElement {
 /// `iconLabel`: `mit:react-ts` → `react ts`.
 fn icon_label(id: &str) -> String {
     id.split_once(':').map_or(id, |(_, n)| n).replace('-', " ")
+}
+
+/// What a cell of the picker is called.
+fn icon_name(id: &str) -> String {
+    if beekumi_icons::valid_id(id) {
+        t!("Your icon").to_string()
+    } else {
+        icon_label(id)
+    }
 }
 
 /// A name's first letter in a quiet circle (`Initial`).
@@ -459,11 +480,11 @@ fn pop_tick(wait: std::time::Duration) -> impl IntoElement {
 /// A working icon (`.side-chat.busy .provider-logo`, `.proj.working .pj-icon`,
 /// `.rail-ws.working .pj-icon`, ui.css): it pops and turns about its centre. `icon` None is
 /// the outlined folder. Still with motion off or reduced.
-fn turning(icon: Option<&'static SvgIcon>, size: f32, color: Hsla) -> Option<AnyElement> {
+fn turning(icon: Option<Source>, size: f32, color: Hsla) -> Option<AnyElement> {
     let (frame, wait) = pop_now()?;
     let el = div().relative().flex_none().size(z(size));
     let el = match icon {
-        Some(icon) => el.child(colour_icon(icon.drawing(), size, color, Some(frame), false)),
+        Some(icon) => el.child(colour_icon(icon, size, color, Some(frame), false)),
         None => {
             let (scale, turn) = crate::chat_view::working::pop_at(frame as f32 / FRAMES as f32);
             el.child(
@@ -481,13 +502,13 @@ fn turning(icon: Option<&'static SvgIcon>, size: f32, color: Hsla) -> Option<Any
 pub(super) fn turning_logo(cli: &str, name: &str, size: f32, p: &Pal) -> AnyElement {
     provider_logos()
         .get(cli)
-        .and_then(|logo| turning(Some(logo), size, p.tx))
+        .and_then(|logo| turning(Some(logo.drawing().into()), size, p.tx))
         .unwrap_or_else(|| provider_logo(cli, name, size, p))
 }
 
 /// `project_icon` turning while its project works.
 fn turning_project_icon(id: &str, size: f32, color: Hsla) -> AnyElement {
-    turning(chosen_icon(id), size, color).unwrap_or_else(|| project_icon(id, size, color))
+    turning(icon_source(id), size, color).unwrap_or_else(|| project_icon(id, size, color))
 }
 
 /// The letter with the CLI's mark on its corner (`AccountAvatar`).
@@ -708,6 +729,27 @@ fn picker_step(cursor: usize, len: usize, key: &str) -> Option<usize> {
         _ => return None,
     };
     (len > 0).then(|| (cursor as isize + step).clamp(0, len as isize - 1) as usize)
+}
+
+/// The child of the picker's body that holds cell `cell`, so that it can be scrolled to.
+/// Each section is its heading and its rows; `sections` are their cells, an empty one absent
+/// but the last. The first cell shows its heading with it.
+fn picker_row(cell: usize, sections: &[usize]) -> usize {
+    if cell == 0 {
+        return 0;
+    }
+    let (mut child, mut first) = (0, 0);
+    for (i, &len) in sections.iter().enumerate() {
+        if len == 0 && i + 1 < sections.len() {
+            continue;
+        }
+        if cell < first + len {
+            return child + 1 + (cell - first) / PICKER_COLS;
+        }
+        child += 1 + len.div_ceil(PICKER_COLS);
+        first += len;
+    }
+    child
 }
 
 /// The picker's icons for a tab, filtered (`iconNames`, sorted by name).
@@ -1422,7 +1464,7 @@ impl Shell {
                             .child(div().group_hover(group.clone(), |s| s.opacity(0.)).child(
                                 if !open && (running || background) {
                                     turning_project_icon(&w.icon, 16., p.mu)
-                                } else if chosen_icon(&w.icon).is_none() && open {
+                                } else if icon_source(&w.icon).is_none() && open {
                                     glyph(Glyph::FolderOpen, 16., p.mu, p.side).into_any_element()
                                 } else {
                                     project_icon(&w.icon, 16., p.mu)
@@ -2305,6 +2347,8 @@ impl Shell {
             general: false,
             query,
             suggested,
+            own: own_icons::kept(),
+            notice: None,
             grid: cx.focus_handle(),
             cursor: 0,
             scroll: ScrollHandle::new(),
@@ -2324,29 +2368,31 @@ impl Shell {
         cx.notify();
     }
 
-    /// The picker's cells in grid order: the suggested ones (no query), then the tab's.
-    fn picker_cells(&self, cx: &App) -> (Vec<String>, Vec<String>) {
+    /// The picker's cells in grid order: the suggested ones and the person's own (no query),
+    /// then the tab's.
+    fn picker_cells(&self, cx: &App) -> [Vec<String>; 3] {
         let Some(pk) = self.sidebar.picker.as_ref() else {
-            return (vec![], vec![]);
+            return Default::default();
         };
         let query = pk.query.read(cx).value().to_string();
-        let suggested = if query.trim().is_empty() {
-            pk.suggested.clone()
+        let (suggested, own) = if query.trim().is_empty() {
+            (pk.suggested.clone(), pk.own.clone())
         } else {
-            vec![]
+            (vec![], vec![])
         };
-        (suggested, picker_icons(pk.general, &query))
+        [suggested, own, picker_icons(pk.general, &query)]
     }
 
     /// Keys in the picker (`ProjectIconPicker`): ArrowDown from the search goes to the grid,
     /// arrows move through it 7 to a row, Enter (or Space) picks.
     fn picker_key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let (suggested, shown) = self.picker_cells(cx);
+        let cells = self.picker_cells(cx);
+        let sections = cells.each_ref().map(Vec::len);
         let Some(pk) = self.sidebar.picker.as_mut() else {
             return;
         };
         let key = e.keystroke.key.as_str();
-        let len = suggested.len() + shown.len();
+        let len: usize = sections.iter().sum();
         if !pk.grid.is_focused(window) {
             if key == "down" && pk.query.focus_handle(cx).is_focused(window) && len > 0 {
                 pk.cursor = 0;
@@ -2359,8 +2405,15 @@ impl Shell {
         }
         let at = pk.cursor.min(len.saturating_sub(1));
         if matches!(key, "enter" | "space") {
-            if let Some(id) = suggested.into_iter().chain(shown).nth(at) {
+            if let Some(id) = cells.into_iter().flatten().nth(at) {
                 self.pick_icon(id, cx);
+            }
+            cx.stop_propagation();
+            return;
+        }
+        if key == "delete" {
+            if let Some(id) = at.checked_sub(sections[0]).and_then(|i| cells[1].get(i)) {
+                self.remove_own_icon(id.clone(), cx);
             }
             cx.stop_propagation();
             return;
@@ -2369,21 +2422,7 @@ impl Shell {
             return;
         };
         pk.cursor = next;
-        // The body's children: the suggested heading and rows, then the tab's heading and rows.
-        let ns = suggested.len();
-        let row = if next == 0 {
-            0
-        } else if next < ns {
-            1 + next / PICKER_COLS
-        } else {
-            let base = if ns > 0 {
-                2 + ns.div_ceil(PICKER_COLS)
-            } else {
-                1
-            };
-            base + (next - ns) / PICKER_COLS
-        };
-        pk.scroll.scroll_to_item(row);
+        pk.scroll.scroll_to_item(picker_row(next, &sections));
         cx.stop_propagation();
         cx.notify();
     }
@@ -2396,8 +2435,9 @@ impl Shell {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let (suggested, shown) = self.picker_cells(cx);
+        let [suggested, own, shown] = self.picker_cells(cx);
         let picker = self.sidebar.picker.as_ref()?;
+        let notice = picker.notice.clone();
         let w = self
             .config()
             .workspaces
@@ -2411,15 +2451,17 @@ impl Shell {
         let general = picker.general;
         let input = picker.query.clone();
         let (grid_focus, scroll) = (picker.grid.clone(), picker.scroll.clone());
-        let len = suggested.len() + shown.len();
+        let len = suggested.len() + own.len() + shown.len();
         // The cell the arrows are on: filled like a hovered one while the grid has focus.
         let at = grid_focus
             .is_focused(window)
             .then(|| picker.cursor.min(len.saturating_sub(1)));
-        let ns = suggested.len();
+        let (ns, no) = (suggested.len(), own.len());
         let cell = |ix: usize, id: String, cx: &mut Context<Self>| {
             let on = w.icon == id;
-            let (tip, pick) = (icon_label(&id), id.clone());
+            let (tip, pick) = (icon_name(&id), id.clone());
+            let remove =
+                beekumi_icons::valid_id(&id).then(|| own_icons::remove_button(&id, &p, cx));
             div()
                 .id(SharedString::from(format!("pip-{id}")))
                 .a11y_toggle(tip.clone(), on)
@@ -2433,9 +2475,12 @@ impl Shell {
                 .cursor_pointer()
                 .when(on, |d| d.bg(sel))
                 .when(at == Some(ix) && !on, |d| d.bg(hover))
+                .relative()
+                .group("pip-cell")
                 .child(crate::motion::glow(None, hover, crate::tokens::r2()))
                 .tooltip(move |window, cx| crate::tooltip::tip(tip.clone()).build(window, cx))
                 .child(project_icon(&id, 20., p.mu))
+                .children(remove)
                 .on_click(cx.listener(move |this, _, _, cx| this.pick_icon(pick.clone(), cx)))
                 .into_any_element()
         };
@@ -2500,7 +2545,9 @@ impl Shell {
                 }))
         };
         let none = shown.is_empty();
-        let current = if w.icon.is_empty() {
+        let current = if beekumi_icons::valid_id(&w.icon) {
+            icon_name(&w.icon)
+        } else if w.icon.is_empty() {
             "folder".to_string()
         } else {
             icon_label(&w.icon)
@@ -2511,8 +2558,12 @@ impl Shell {
             body.push(section(t!("Suggested from the folder")));
             body.extend(rows(0, suggested, cx));
         }
+        if !own.is_empty() {
+            body.push(section(t!("Your icons")));
+            body.extend(rows(ns, own, cx));
+        }
         body.push(section(if general { t!("General") } else { t!("Tech") }));
-        body.extend(rows(ns, shown, cx));
+        body.extend(rows(ns + no, shown, cx));
         let tech_tab = tab("pip-tech", t!("Tech"), !general, cx);
         let general_tab = tab("pip-general", t!("General"), general, cx);
         Some(
@@ -2609,8 +2660,17 @@ impl Shell {
                                             )
                                         }),
                                 )
+                                .children(notice.map(|said| {
+                                    div()
+                                        .flex_none()
+                                        .px(z(14.))
+                                        .pt(z(8.))
+                                        .text_color(cx.theme().danger)
+                                        .child(said)
+                                }))
                                 .child(
-                                    // `.pip-ft`: a quiet Remove icon, the current icon's name.
+                                    // `.pip-ft`: a quiet Remove icon, Add from computer, the
+                                    // current icon's name.
                                     div()
                                         .flex_none()
                                         .mt(z(10.))
@@ -2646,9 +2706,12 @@ impl Shell {
                                                 })
                                                 .child(t!("Remove icon")),
                                         )
+                                        .child(own_icons::add_button(&p, hover, cx))
                                         .child(
                                             div()
                                                 .ml_auto()
+                                                .min_w(px(0.))
+                                                .truncate()
                                                 .font_family(crate::fonts::mono())
                                                 .text_size(z(12.))
                                                 .text_color(p.fa)
@@ -2725,6 +2788,20 @@ mod tests {
             ["mit:nodejs", "mit:rust"]
         );
         assert!(suggest_icons(&HashMap::new()).is_empty());
+    }
+
+    #[test]
+    fn the_picker_scrolls_to_the_row_of_a_cell() {
+        // No suggestions, no own icons: the heading, then the rows.
+        assert_eq!(picker_row(0, &[0, 0, 20]), 0);
+        assert_eq!(picker_row(8, &[0, 0, 20]), 2);
+        // Three suggested, nine own (two rows), then the tab's.
+        assert_eq!(picker_row(2, &[3, 9, 20]), 1);
+        assert_eq!(picker_row(3, &[3, 9, 20]), 3);
+        assert_eq!(picker_row(11, &[3, 9, 20]), 4);
+        assert_eq!(picker_row(12, &[3, 9, 20]), 6);
+        assert_eq!(picker_row(1, &[0, 2, 5]), 1);
+        assert_eq!(picker_row(2, &[0, 2, 5]), 3);
     }
 
     #[test]

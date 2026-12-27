@@ -5,6 +5,10 @@
 
 mod cache;
 mod draw;
+mod own;
 
 pub use cache::Cache;
 pub use draw::{Art, Pose};
+pub use own::{
+    dir, import, list, load, remove, valid_id, ImportError, FILE_MAX, ID_PREFIX, SIDE_MAX, SVG_MAX,
+};
