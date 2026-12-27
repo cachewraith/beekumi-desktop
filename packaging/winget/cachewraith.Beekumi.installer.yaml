@@ -1,5 +1,5 @@
 PackageIdentifier: cachewraith.Beekumi
-PackageVersion: 2.21.0
+PackageVersion: 2.22.0
 InstallerType: nullsoft
 Scope: user
 InstallModes:
@@ -8,7 +8,7 @@ InstallModes:
 UpgradeBehavior: install
 Installers:
   - Architecture: x64
-    InstallerUrl: https://github.com/cachewraith/wraithgrid/releases/download/v2.21.0/Beekumi-Setup-2.21.0-x64.exe
-    InstallerSha256: '3dda55ba2d8a007ebe5bfe0893a3750818a142057431eb1e2ea4abec0ce5eb2c'
+    InstallerUrl: https://github.com/cachewraith/wraithgrid/releases/download/v2.22.0/Beekumi-Setup-2.22.0-x64.exe
+    InstallerSha256: 'bf72f45e64ed7e5c8a0ad02aef7a351564dde299eae44021f9e7f5d1ec0f8583'
 ManifestType: installer
 ManifestVersion: 1.6.0

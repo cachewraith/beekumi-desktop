@@ -4,9 +4,9 @@
 cask "beekumi" do
   arch arm: "arm64", intel: "x64"
 
-  version "2.21.0"
-  sha256 arm:   "6950d84fef5d1e1fa9ba0f0cfdfc87b690f215f2db1a10ec25016afd74ac603c",
-         intel: "4d2807f5892c8e9eb750a3a5e20e042c8adb3330b619eba0d7bfc31e30345d7c"
+  version "2.22.0"
+  sha256 arm:   "9b5c4b98e4b8f8c36165b3675dd09e82861fbbe3fd633bc101cfe7695a3c7f1b",
+         intel: "045e61a1e1bd0b6c8242733598bc0df371e64850f0eff86067cde913cf63a235"
 
   url "https://github.com/cachewraith/wraithgrid/releases/download/v#{version}/Beekumi-#{version}-mac-#{arch}.dmg"
   name "Beekumi"
