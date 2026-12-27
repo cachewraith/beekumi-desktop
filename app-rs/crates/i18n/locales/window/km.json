@@ -343,5 +343,8 @@
   "This computer takes only file reads and edits from the web: answer it there.": "កុំព្យូទ័រនេះទទួលតែការអាន និងកែឯកសារពី web៖ ឆ្លើយវានៅទីនោះ។",
   "Always allow isn't offered for this request.": "សំណើនេះមិនមាន «អនុញ្ញាតជានិច្ច» ទេ។",
   "wk": "សប្តាហ៍",
-  "Menu": "ម៉ឺនុយ"
+  "Menu": "ម៉ឺនុយ",
+  "Starting {name}…": "កំពុងចាប់ផ្តើម {name}…",
+  "Starting {name} on {machine}…": "កំពុងចាប់ផ្តើម {name} នៅលើ {machine}…",
+  "Starting the terminal…": "កំពុងចាប់ផ្តើម terminal…"
 }

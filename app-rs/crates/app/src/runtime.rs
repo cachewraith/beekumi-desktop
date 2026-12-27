@@ -258,7 +258,7 @@ impl Router {
 
 fn deliver(core: &TermCore, event: HostEvent) {
     match event {
-        HostEvent::Data { data, .. } => core.feed(&data),
+        HostEvent::Data { data, replay, .. } => core.feed(&data, replay),
         HostEvent::Exit {
             exit_code,
             signal,

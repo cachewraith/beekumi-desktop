@@ -331,5 +331,8 @@
   "This computer takes only file reads and edits from the web: answer it there.": "Web access: error or notice",
   "Always allow isn't offered for this request.": "Web access: error or notice",
   "wk": "Sidebar",
-  "Menu": "Sidebar"
+  "Menu": "Sidebar",
+  "Starting {name} on {machine}…": "Over an empty terminal pane while its CLI starts on another machine; {machine} is its name",
+  "Starting {name}…": "Over an empty terminal pane while its CLI starts; {name} is Claude, Codex…",
+  "Starting the terminal…": "Over an empty terminal pane while a plain shell starts"
 }

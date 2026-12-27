@@ -133,10 +133,14 @@ pub(super) struct GridMotion {
     pub(super) bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
 }
 
+/// A pane's id, box and opacity, and the size it is about to have when it opens: its terminal is
+/// drawn at that size from the first frame on and can start at once (#296).
+pub(super) type PaneFrame = (String, Bounds<Pixels>, f32, Option<Size<Pixels>>);
+
 /// One frame of the grid: each pane's box and opacity, the closed panes still fading out,
 /// and whether frames must keep coming.
 pub(super) struct Frame {
-    pub(super) panes: Vec<(String, Bounds<Pixels>, f32)>,
+    pub(super) panes: Vec<PaneFrame>,
     pub(super) ghosts: Vec<(Bounds<Pixels>, f32)>,
 }
 
@@ -208,15 +212,12 @@ impl GridMotion {
         let mut panes = vec![];
         let mut shown = Boxes::new();
         for (id, (to, to_o)) in &target {
-            let (from, from_o) = tween
-                .from
-                .get(id)
-                .copied()
-                .unwrap_or((folded(*to, grid), *to_o));
+            let drawn = tween.from.get(id).copied();
+            let (from, from_o) = drawn.unwrap_or((folded(*to, grid), *to_o));
             let b = lerp_box(from, *to, t);
             let o = from_o + (to_o - from_o) * t;
             shown.insert(id.clone(), (b, o));
-            panes.push((id.clone(), b, o));
+            panes.push((id.clone(), b, o, drawn.is_none().then_some(to.size)));
         }
         let ghosts = tween
             .from
@@ -319,7 +320,12 @@ mod tests {
         };
         crate::motion::sync(&prefs("on"));
         assert!(crate::motion::ms(GRID_MS).is_some());
-        assert!(m.frame("w", "2".into(), two.clone(), grid, false).is_some());
+        let f = m.frame("w", "2".into(), two.clone(), grid, false).unwrap();
+        // The new pane knows its size before it has grown to it; the other one is squeezed.
+        let of = |id: &str| f.panes.iter().find(|p| p.0 == id).unwrap();
+        assert_eq!(of("b").3, Some(two["b"].0.size));
+        assert!(of("b").1.size.width < two["b"].0.size.width);
+        assert_eq!(of("a").3, None);
         // Reduced motion (Animations off): the new layout at once.
         crate::motion::sync(&prefs("off"));
         let mut off = GridMotion::default();

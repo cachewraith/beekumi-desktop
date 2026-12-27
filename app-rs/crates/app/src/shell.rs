@@ -46,7 +46,7 @@ use crate::runtime::spawn_env;
 use crate::scheduled_view::{ScheduledEvent, ScheduledView};
 use crate::settings::{SettingsEvent, SettingsView};
 use crate::shortcuts_sheet::{ShortcutsSheet, ShortcutsSheetEvent};
-use crate::terminal::start::{Moment, Steps};
+use crate::terminal::start::{answers_looks, Gate, Moment, Starting, Steps};
 use crate::terminal::{
     PaneResizer, PaneStarter, PaneWriter, TermCore, TerminalEvent, TerminalStyle, TerminalView,
 };
@@ -3706,16 +3706,29 @@ impl Shell {
         let remote = self.machine_of_pane(&pane.id).map(|m| self.remote_for(&m));
         let host = remote.as_ref().map_or(self.host.clone(), |r| r.pane_host());
         let pane_id = pane.id.clone();
+        let gate = {
+            let (to, id) = (host.clone(), pane_id.clone());
+            let (sized, size_id) = (host.clone(), pane_id.clone());
+            Gate::new(
+                Arc::new(move |data: &str| to.write(&id, data)),
+                Arc::new(move |cols, rows| sized.resize(&size_id, cols, rows)),
+            )
+        };
         let writer: PaneWriter = {
-            let (host, id) = (host.clone(), pane_id.clone());
-            Arc::new(move |data: &str| host.write(&id, data))
+            let gate = gate.clone();
+            Arc::new(move |data: &str| gate.write(data))
         };
         let resizer: PaneResizer = {
-            let (host, id) = (host.clone(), pane_id.clone());
-            Arc::new(move |cols, rows| host.resize(&id, cols, rows))
+            let gate = gate.clone();
+            Arc::new(move |cols, rows| gate.resize(cols, rows))
         };
-        let core = TermCore::new(writer.clone());
-        if let Some(made) = self.fresh.remove(&pane.id) {
+        let cli = Some(self.spawn_spec(pane)).filter(|s| !s.shell);
+        let cli = cli.map(|s| s.cli);
+        let looks = answers_looks(cli, cfg!(windows) && remote.is_none());
+        let core = TermCore::new(writer.clone(), looks);
+        // Made in this run and never started: no host has it, so none is asked (#296).
+        let made = self.fresh.remove(&pane.id);
+        if let Some(made) = made {
             core.clock.mark_at(Moment::Asked, made);
         }
         self.router.register(&pane_id, core.clone());
@@ -3733,9 +3746,12 @@ impl Shell {
                             s.done(step)
                         }
                     };
-                    let attached = host.attach(&spec.pane_id, cols, rows);
+                    let there = made
+                        .is_none()
+                        .then(|| host.attach(&spec.pane_id, cols, rows));
                     did("attach");
-                    if let Some(attached) = attached {
+                    if let Some(attached) = there.flatten() {
+                        gate.open((cols, rows));
                         core.reattached();
                         if let Some(exit) = attached.exit {
                             core.end(t!(
@@ -3748,8 +3764,14 @@ impl Shell {
                     let spec = SpawnSpec { cols, rows, ..spec };
                     if let Some(remote) = remote {
                         match remote.spawn(&spec) {
-                            Ok(_) => core.clock.mark(Moment::Created),
-                            Err(error) => core.end(error),
+                            Ok(_) => {
+                                core.clock.mark(Moment::Created);
+                                gate.open((cols, rows));
+                            }
+                            Err(error) => {
+                                gate.drop_held();
+                                core.end(error);
+                            }
                         }
                         did("create");
                         return;
@@ -3783,8 +3805,14 @@ impl Shell {
                     });
                     did("find");
                     match req.and_then(|req| host.create(req)) {
-                        Ok(_) => core.clock.mark(Moment::Created),
-                        Err(error) => core.end(error),
+                        Ok(_) => {
+                            core.clock.mark(Moment::Created);
+                            gate.open((cols, rows));
+                        }
+                        Err(error) => {
+                            gate.drop_held();
+                            core.end(error);
+                        }
                     }
                     did("create");
                 })
@@ -3806,8 +3834,11 @@ impl Shell {
             !self.spawn_spec(pane).shell,
             beekumi_core::config::drawer_owner(&pane.id) != pane.id,
         );
+        let machine = self.machine_of_pane(&pane.id).map(|m| m.name);
+        let starting = Starting::new(cli.map(|c| (c.as_str(), c.spec().provider_label)), machine);
         let view = cx.new(|cx| {
             TerminalView::new(core, writer, resizer, starter, command, new_line, place, cx)
+                .starting(starting)
         });
         self.subscribe_terminal(&view, &pane.id, cx);
         self.terminals.insert(pane_id, view.clone());
@@ -4202,9 +4233,8 @@ impl Shell {
         });
         let alone = zoomed.as_ref().map(|p| p.id.as_str());
         self.lay_tabs(layout.as_ref(), alone, boxes.as_ref());
-        crate::terminal::hold_resizes(
-            self.drag.is_some() || motion.is_some() || self.drawer_drag.is_some(),
-        );
+        let held = self.drag.is_some() || motion.is_some() || self.drawer_drag.is_some();
+        crate::terminal::hold_resizes(held);
         let grid = match (motion, &zoomed, layout) {
             (Some(frame), _, _) => self.moving_grid(frame, &ws.panes, window, cx),
             (None, Some(p), _) => self.pane(p, window, cx),
@@ -4259,7 +4289,7 @@ impl Shell {
         for (b, o) in frame.ghosts {
             root = root.child(place(b, o).bg(p.bg));
         }
-        for (id, b, o) in frame.panes {
+        for (id, b, o, full) in frame.panes {
             if o <= 0.01 {
                 continue;
             }
@@ -4271,7 +4301,19 @@ impl Shell {
                     self.node(&node, panes, vec![], window, cx)
                 }
                 None => match panes.iter().find(|p| p.id == id) {
-                    Some(pane) => self.pane(&pane.clone(), window, cx),
+                    Some(pane) => {
+                        let el = self.pane(&pane.clone(), window, cx);
+                        // A terminal that opens is laid out at its final size, the growing box
+                        // showing more and more of it: its program starts now, at that size.
+                        match full.zip(self.terminals.get(&id)) {
+                            Some((full, terminal)) => {
+                                terminal.update(cx, |t, _| t.is_at_final_size());
+                                let el = div().w(full.width).h(full.height).child(el);
+                                el.into_any_element()
+                            }
+                            None => el,
+                        }
+                    }
                     None => continue,
                 },
             };
@@ -4870,7 +4912,8 @@ impl Shell {
             Some((ws, account, cwd, chat)) => {
                 let id = self.add_pane(Some(ws), Some(account), cwd, vec![], false, chat, cx);
                 self.focused = Some(id);
-                cx.notify();
+                // The keyboard goes to it, as after the New chat dialog.
+                self.close_modal(window, cx);
             }
             None => self.open_new_pane(window, cx),
         }

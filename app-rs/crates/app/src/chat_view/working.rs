@@ -139,7 +139,7 @@ fn logo_frame(cli: &str, color: Hsla, frame: usize) -> Option<Arc<Image>> {
 }
 
 /// The working logo, popping and turning; a CLI without a mark: its initial, still.
-pub(super) fn working_logo(cli: &str, name: &str, id: SharedString, cx: &App) -> AnyElement {
+pub(crate) fn working_logo(cli: &str, name: &str, id: SharedString, cx: &App) -> AnyElement {
     let color = cx.theme().foreground;
     if logo_frame(cli, color, 0).is_none() {
         return crate::shell::provider_mark(cli, name, 15., cx);

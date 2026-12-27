@@ -6,7 +6,7 @@ colour, its size in pixels and its device attributes, as claude and others do, a
 came back. What is typed shows in its message box, also what was typed before it was up; each
 size the terminal takes later is counted. FAKE_START_ERROR=1 ends it with an error first;
 FAKE_ECHO=1 leaves the answers unread, so they land in the message box (as agy does); FAKE_PRINT=1
-prints a line every 50 ms."""
+prints a line every 50 ms; FAKE_LOG=<file> gets each screen it draws."""
 import os, re, select, signal, sys, termios, time, tty
 
 if sys.argv[1:2] == ["--version"]:
@@ -68,18 +68,23 @@ def draw():
         f"pixels {pixels.group(2) + 'x' + pixels.group(1) if pixels else 'not said'}, waited {waited:.0f} ms",
         f"> {box!r}",
     ]
+    if os.environ.get("FAKE_LOG"):
+        with open(os.environ["FAKE_LOG"], "a") as log:
+            log.write(f"{os.getpid()} {rows}\n")
     out("\x1b[H" + "".join(f"\x1b[2K{r[:now.columns - 1]}\r\n" for r in rows))
 
 
 out("\x1b[2J")
 draw()
-n = 0
+n, drawn = 0, resizes
 while True:
     typed = read(0.05 if os.environ.get("FAKE_PRINT") else 0.5)
     if "\x04" in typed:
         break
     box += typed
-    draw()
+    if typed or resizes != drawn:
+        drawn = resizes
+        draw()
     if os.environ.get("FAKE_PRINT"):
         n += 1
         out(f"\x1b[6;1H\x1b[2Kline {n} {time.time():.2f}")

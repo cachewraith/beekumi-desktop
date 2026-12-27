@@ -349,5 +349,8 @@
   "This computer takes only file reads and edits from the web: answer it there.": "Este computador só aceita leituras e edições de arquivos pela web: responda por lá.",
   "Always allow isn't offered for this request.": "Permitir sempre não está disponível para este pedido.",
   "wk": "sem",
-  "Menu": "Menu"
+  "Menu": "Menu",
+  "Starting {name}…": "Iniciando {name}…",
+  "Starting {name} on {machine}…": "Iniciando {name} em {machine}…",
+  "Starting the terminal…": "Iniciando o terminal…"
 }
