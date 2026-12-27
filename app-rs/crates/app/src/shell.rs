@@ -91,6 +91,7 @@ mod machines;
 mod menu;
 mod pane_bars;
 mod pane_menu;
+pub(crate) mod peers;
 pub(crate) mod plugins;
 mod preview;
 mod project_page;
@@ -852,6 +853,7 @@ impl Shell {
                 ChatViewEvent::OpenFile { target, near } => {
                     this.open_chat_file(&pane_id, target, near.clone(), window, cx)
                 }
+                ChatViewEvent::OpenPeer(id) => this.open_peer(&pane_id, id, window, cx),
                 ChatViewEvent::ReadAloud(key, md) => this.read_aloud(key.clone(), md, cx),
                 ChatViewEvent::SideOpened => cx.notify(),
                 ChatViewEvent::Plugin { plugin, command } => this.run_plugin(plugin, command, cx),

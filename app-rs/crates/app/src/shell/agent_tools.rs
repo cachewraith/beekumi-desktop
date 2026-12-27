@@ -1,11 +1,11 @@
 //! Agent tools (#281) at the window: a call the host relayed from a pane's process is checked
 //! (its key, its project, the project's switch) and done in that project's preview. Another kind
-//! of tool (#289) is one more arm in [`Shell::agent_tool`]; another named request, one more in
+//! of tool (#289, #298) is one more arm in [`Shell::agent_tool`]; another named request, one more in
 //! [`Shell::listen_for_asks`].
 
 use beekumi_core::agent_tools::team::TEAM_ASK;
 use beekumi_core::agent_tools::{
-    access, computer, key, preview, ToolCall, ToolReply, ASK_NAME, META_SET,
+    access, chats, computer, key, preview, ToolCall, ToolReply, ASK_NAME, META_SET,
 };
 use beekumi_core::config::Pane;
 use beekumi_core::types::PaneView;
@@ -100,12 +100,8 @@ impl Shell {
         if call.set == computer::SET.id && !on.contains(&computer::SET.id) {
             return Err(computer_off(caller.pane.view));
         }
-        if !on.contains(&call.set.as_str()) {
-            return Err(format!(
-                "The user has not let this project's agents use the {}. They can turn it on: open \
-                 the project's Preview, then Agent.",
-                call.set.chars().take(40).collect::<String>()
-            ));
+        if let Some(why) = access::refused(&on, &call.set) {
+            return Err(why);
         }
         match call.set.as_str() {
             "preview" => {
@@ -135,6 +131,7 @@ impl Shell {
                 }
                 Ok(view.update(cx, |v, cx| v.agent_call(action, window, cx)))
             }
+            "chats" => self.chats_call(&call.pane, chats::parse(&call.tool, &call.args)?, cx),
             "computer" => {
                 let action = computer::parse(&call.tool, &call.args)?;
                 let pane = caller.pane.clone();
@@ -165,13 +162,18 @@ impl Shell {
 
     /// The preview's Agent switch, for its whole project.
     pub(super) fn set_preview_agent(&mut self, pane_id: &str, on: bool, cx: &mut Context<Self>) {
+        let mut all = self.config().workspaces.iter();
+        let ws = all.find(|w| w.panes.iter().any(|p| p.id == pane_id));
+        if let Some(ws) = ws.map(|w| w.id.clone()) {
+            self.set_project_agent(&ws, on, cx);
+        }
+    }
+
+    /// The same switch, on the project's page.
+    pub(super) fn set_project_agent(&mut self, ws: &str, on: bool, cx: &mut Context<Self>) {
         let mut ids = vec![];
         self.update(cx, |c| {
-            let ws = c.workspaces.iter_mut();
-            if let Some(w) = ws
-                .into_iter()
-                .find(|w| w.panes.iter().any(|p| p.id == pane_id))
-            {
+            if let Some(w) = c.workspaces.iter_mut().find(|w| w.id == ws) {
                 w.preview.agent = on;
                 ids = w.panes.iter().map(|p| p.id.clone()).collect();
             }

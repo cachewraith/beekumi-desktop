@@ -641,5 +641,11 @@
   "Worktree ready: {parts} ({secs}s)": "Race",
   "any": "Scheduled chats",
   "Takes a POST from this computer while Beekumi is open or in the tray. Sign the body with the secret as GitHub does: X-Hub-Signature-256: sha256=<HMAC-SHA256>. The same X-GitHub-Delivery (without one, the same body) counts once.": "Scheduled chats: explanation",
-  "24 hours": "Usage"
+  "24 hours": "Usage",
+  "What this project’s agents may use": "Project page, Agent tools: explanation",
+  "Agent tools": "Project page: heading",
+  "Let agents use the preview": "Project page, Agent tools: switch",
+  "They can open, read and click pages of this computer in the project’s Preview.": "Project page, Agent tools: explanation of the switch",
+  "Let chats read each other": "Project page, Agent tools: switch",
+  "Each chat can list, read and search the project’s other chats, open or closed. It can’t write to them. Chats that already run get the tools at their next start.": "Project page, Agent tools: explanation of the switch"
 }

@@ -113,6 +113,8 @@ pub enum SideEvent {
     AddToChat(String),
     /// A file named here (`ChatViewEvent::OpenFile`).
     OpenFile(beekumi_files::link::Target, Option<String>),
+    /// `ChatViewEvent::OpenPeer`.
+    OpenPeer(String),
 }
 
 pub struct SideChat {
@@ -791,6 +793,9 @@ impl CardHost for SideChat {
     ) {
         cx.emit(SideEvent::OpenFile(target, near));
     }
+    fn open_chat(&mut self, id: String, cx: &mut Context<Self>) {
+        cx.emit(SideEvent::OpenPeer(id));
+    }
     fn card_setup(&self) -> &ChatSetup {
         &self.setup
     }
@@ -1260,6 +1265,7 @@ impl ChatView {
                 target: target.clone(),
                 near: near.clone(),
             }),
+            SideEvent::OpenPeer(id) => cx.emit(ChatViewEvent::OpenPeer(id.clone())),
             SideEvent::AddToChat(text) => {
                 if let Some(q) = quote_of(text) {
                     this.x.quotes.push(q);

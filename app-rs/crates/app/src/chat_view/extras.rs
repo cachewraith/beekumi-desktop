@@ -152,7 +152,7 @@ pub(super) const TIGHT_BOX: f32 = 300.;
 /// `.cc-file` (parts.css wins): no border, radius 8, `--fill`, 3px 4px 3px 8px, gap 5, 12px
 /// `--mu`, at most 240px (the name ellipsized), an 11px icon, the full text as its tooltip and
 /// an 18px round × (`--fa`; hover `--raise` with `--tx`). It pops in (`chat-pop-in`).
-fn attach_chip(
+pub(super) fn attach_chip(
     key: String,
     icon: &'static str,
     label: SharedString,

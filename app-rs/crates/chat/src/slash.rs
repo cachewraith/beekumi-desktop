@@ -2,7 +2,7 @@
 //! commands, then the CLI's skills and commands (from its own list); the ones that only work in
 //! the CLI's screen are left out, as chats have no terminal view (#110). codex skills are named
 //! as `$name` instead, and also open from a `$` word (#96). An `@` word lists the project's
-//! files (#159). Pure.
+//! files (#159) and, when they may read each other, its chats (#298). Pure.
 //!
 //! Carets are byte offsets into the text (what a Rust text field holds); the TS used UTF-16
 //! indices. A caret inside a character is moved back to its start.
@@ -25,15 +25,18 @@ pub enum SlashGroup {
     Saved,
     /// Commands of the app's plugins (#290): `plugin-id:command`.
     Plugin,
+    /// Another chat of the project (#298).
+    Chat,
     File,
 }
 
-const GROUP_ORDER: [SlashGroup; 6] = [
+const GROUP_ORDER: [SlashGroup; 7] = [
     SlashGroup::App,
     SlashGroup::Skill,
     SlashGroup::Builtin,
     SlashGroup::Saved,
     SlashGroup::Plugin,
+    SlashGroup::Chat,
     SlashGroup::File,
 ];
 
@@ -46,6 +49,7 @@ impl SlashGroup {
             SlashGroup::Builtin => t!("Built in"),
             SlashGroup::Saved => "Saved",
             SlashGroup::Plugin => "Plugins",
+            SlashGroup::Chat => t!("Chats"),
             SlashGroup::File => "Files",
         }
     }
@@ -238,7 +242,109 @@ pub fn file_item(path: &str) -> SlashItem {
     }
 }
 
-/// One run of a sent message: plain text or an `@path` mention.
+/// Another chat of the project as a menu item; `line` tells it apart from one of the same name.
+pub fn chat_item(id: &str, title: &str, provider: &str, line: &str) -> SlashItem {
+    SlashItem {
+        name: title.into(),
+        description: line.into(),
+        argument_hint: String::new(),
+        aliases: vec![chat_label(title)],
+        group: SlashGroup::Chat,
+        source: Some(provider.into()),
+        sigil: '@',
+        saved: Some(id.into()),
+    }
+}
+
+/// How long a chat's name is in a message.
+const CHAT_LABEL_MAX: usize = 40;
+
+/// A chat's title as one word that no path can be taken for: `Fix the login` is `Fix-the-login`.
+fn chat_label(title: &str) -> String {
+    let mut out = String::new();
+    for c in title
+        .chars()
+        .filter(|c| !matches!(c, '\u{200B}' | '\u{FEFF}'))
+    {
+        let apart = c.is_whitespace() || c.is_control() || r"/\.@#".contains(c);
+        match apart {
+            true if out.is_empty() || out.ends_with('-') => {}
+            true => out.push('-'),
+            false => out.push(c),
+        }
+    }
+    let mut end = (out.char_indices().nth(CHAT_LABEL_MAX)).map_or(out.len(), |(i, _)| i);
+    while !(out.is_char_boundary(end) && crate::search::cuts(&out, end)) {
+        end -= 1;
+    }
+    match out[..end].trim_end_matches('-') {
+        "" => "chat".into(),
+        label => label.into(),
+    }
+}
+
+/// How a message names a chat: `@Backend#p-1a2b`. The id says which; the name is for people.
+pub fn chat_mention(id: &str, title: &str) -> String {
+    format!("@{}#{id}", chat_label(title))
+}
+
+static CHAT_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^(@[^\s@#./\\]+)#(p-[A-Za-z0-9_-]{1,62})$").expect("valid regex")
+});
+
+/// The name (`@Backend`) and id a mention made by [`chat_mention`] has; None for a path.
+pub fn chat_named(mention: &str) -> Option<(&str, &str)> {
+    let c = CHAT_RE.captures(mention)?;
+    Some((c.get(1)?.as_str(), c.get(2)?.as_str()))
+}
+
+/// A mention as people read it: a chat's without its id.
+pub fn mention_label(mention: &str) -> &str {
+    chat_named(mention).map_or(mention, |(name, _)| name)
+}
+
+/// The ids of the chats a message names, each once, in order.
+pub fn chats_named(text: &str) -> Vec<String> {
+    let mut ids: Vec<String> = Vec::new();
+    for p in split_mentions(text).iter().filter(|p| p.mention) {
+        if let Some((_, id)) = chat_named(&p.text) {
+            if !ids.iter().any(|i| i == id) {
+                ids.push(id.into());
+            }
+        }
+    }
+    ids
+}
+
+/// The files a message names, as they are written in it.
+pub fn files_named(text: &str) -> Vec<String> {
+    split_mentions(text)
+        .into_iter()
+        .filter(|p| p.mention && chat_named(&p.text).is_none())
+        .map(|p| p.text.trim_start_matches('@').to_string())
+        .collect()
+}
+
+/// `text` without its mentions of chat `id`.
+pub fn without_chat(text: &str, id: &str) -> String {
+    let mut out = String::new();
+    let mut gone = false;
+    for p in split_mentions(text) {
+        let named = p.mention && chat_named(&p.text).is_some_and(|(_, i)| i == id);
+        match (named, gone) {
+            (true, _) => {}
+            // The space that followed it goes too, when one is before it already.
+            (_, true) if out.is_empty() || out.ends_with(char::is_whitespace) => {
+                out.push_str(p.text.strip_prefix(' ').unwrap_or(&p.text))
+            }
+            _ => out.push_str(&p.text),
+        }
+        gone = named;
+    }
+    out
+}
+
+/// One run of a sent message: plain text, or an `@path` or `@chat` mention.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TextPart {
     pub text: String,
@@ -246,9 +352,10 @@ pub struct TextPart {
 }
 
 static SPLIT_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(^|\s)(@[^\s@]*[./][^\s@]*)").expect("valid regex"));
+    LazyLock::new(|| Regex::new(r"(?:^|\s)(@[^\s@]+)").expect("valid regex"));
 
-/// A sent message's `@path` mentions (with a `/` or `.` in them, so `@someone` isn't one).
+/// A sent message's `@path` mentions (with a `/` or `.` in them, so `@someone` isn't one) and
+/// its `@chat#id` ones, without the signs after those.
 pub fn split_mentions(text: &str) -> Vec<TextPart> {
     let mut out = Vec::new();
     let mut at = 0;
@@ -257,12 +364,19 @@ pub fn split_mentions(text: &str) -> Vec<TextPart> {
         mention,
     };
     for c in SPLIT_RE.captures_iter(text) {
-        let Some(m) = c.get(2) else { continue };
+        let Some(m) = c.get(1) else { continue };
+        let word = m.as_str();
+        let bare = word.trim_end_matches(|c: char| !c.is_ascii_alphanumeric());
+        let word = match chat_named(bare) {
+            Some(_) => bare,
+            None if word.contains(['/', '.']) => word,
+            None => continue,
+        };
         if m.start() > at {
             out.push(part(&text[at..m.start()], false));
         }
-        out.push(part(m.as_str(), true));
-        at = m.end();
+        out.push(part(word, true));
+        at = m.start() + word.len();
     }
     if at < text.len() {
         out.push(part(&text[at..], false));

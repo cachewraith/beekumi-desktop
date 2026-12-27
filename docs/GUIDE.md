@@ -155,6 +155,24 @@ Linux packages, the AppImage itself, or `/Applications/Beekumi.app/Contents/MacO
 on macOS. On Windows a shell doesn't wait for it by itself: `beekumi … | Out-Host` in
 PowerShell, `start /wait beekumi …` at cmd.exe's prompt.
 
+## Chats that read each other
+
+On a project's page, **Agent tools → Let chats read each other** (off by default) lets its agents
+list, read and search the project's other chats, open or closed. They can't write to them, and never
+see another project's. Type `@` in a message to name a chat; a "Read chat …" step opens it on a click.
+A chat that already runs gets the tools at its next start. Any agent can use the command, also with
+Command line off:
+
+```sh
+beekumi chats list
+beekumi chats read p-1a2b --count 20
+beekumi chats search "login token"
+```
+
+A chat in its CLI's own screen can be read only for claude and codex, and only when Beekumi knows
+which conversation is on it. It doesn't for a codex chat begun in codex's own screen, nor while
+**Continue conversation on restore** is off for that pane: such a chat is listed, not read.
+
 ## A team with a coordinator
 
 On a project's page, **Team → an agent's menu → Make coordinator**. **Start team** then asks for a

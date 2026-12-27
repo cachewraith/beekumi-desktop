@@ -858,6 +858,9 @@ impl super::cards::CardHost for ChatView {
     ) {
         cx.emit(super::ChatViewEvent::OpenFile { target, near });
     }
+    fn open_chat(&mut self, id: String, cx: &mut Context<Self>) {
+        cx.emit(super::ChatViewEvent::OpenPeer(id));
+    }
 }
 
 #[cfg(test)]

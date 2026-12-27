@@ -75,7 +75,11 @@ fn dir() -> PathBuf {
 
 /// How the coordinator types the command: its name when that finds this very program, else
 /// this program's path, quoted.
-fn command_name(path: Option<&std::ffi::OsStr>, exe: &std::path::Path, windows: bool) -> String {
+pub(super) fn command_name(
+    path: Option<&std::ffi::OsStr>,
+    exe: &std::path::Path,
+    windows: bool,
+) -> String {
     let file = if windows { "beekumi.exe" } else { "beekumi" };
     let real = |p: &std::path::Path| std::fs::canonicalize(p).ok();
     let found = path

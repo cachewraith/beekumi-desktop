@@ -7,7 +7,7 @@ use crate::tokens::cpx;
 use beekumi_i18n::t;
 use std::sync::RwLock;
 
-use beekumi_chat::slash::{saved_item, split_mentions, SlashItem};
+use beekumi_chat::slash::{files_named, saved_item, SlashItem};
 use beekumi_core::saved::{SavedItem, SavedKind};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -88,12 +88,11 @@ impl ChatView {
 
     /// `{{file}}`: the last file attached, else the last one named with `@` in the box.
     pub fn file_at_hand(&self, cx: &App) -> Option<String> {
-        self.x.files.last().cloned().or_else(|| {
-            split_mentions(&self.composer.read(cx).value())
-                .into_iter()
-                .rfind(|p| p.mention)
-                .map(|p| p.text.trim_start_matches('@').to_string())
-        })
+        self.x
+            .files
+            .last()
+            .cloned()
+            .or_else(|| files_named(&self.composer.read(cx).value()).pop())
     }
 
     /// `{{selection}}`: the text selected in the transcript.

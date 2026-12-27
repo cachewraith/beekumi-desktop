@@ -673,5 +673,11 @@
   "Worktree ready: {parts} ({secs}s)": "worktree រួចរាល់៖ {parts} ({secs}s)",
   "any": "ណាមួយ",
   "Takes a POST from this computer while Beekumi is open or in the tray. Sign the body with the secret as GitHub does: X-Hub-Signature-256: sha256=<HMAC-SHA256>. The same X-GitHub-Delivery (without one, the same body) counts once.": "ទទួល POST ពីកុំព្យូទ័រនេះ ពេល Beekumi កំពុងបើក ឬនៅក្នុង tray។ ចុះហត្ថលេខាលើ body ដោយប្រើ secret ដូច GitHub ដែរ៖ X-Hub-Signature-256: sha256=<HMAC-SHA256>។ X-GitHub-Delivery ដដែល (បើគ្មាន គឺ body ដដែល) រាប់តែម្តង។",
-  "24 hours": "24 ម៉ោង"
+  "24 hours": "24 ម៉ោង",
+  "What this project’s agents may use": "អ្វីដែល agent របស់គម្រោងនេះអាចប្រើ",
+  "Agent tools": "ឧបករណ៍ agent",
+  "Let agents use the preview": "ឱ្យ agent ប្រើ Preview",
+  "They can open, read and click pages of this computer in the project’s Preview.": "ពួកវាអាចបើក អាន និងចុចទំព័ររបស់កុំព្យូទ័រនេះ ក្នុង Preview របស់គម្រោង។",
+  "Let chats read each other": "ឱ្យការជជែកអានគ្នាទៅវិញទៅមក",
+  "Each chat can list, read and search the project’s other chats, open or closed. It can’t write to them. Chats that already run get the tools at their next start.": "ការជជែកនីមួយៗអាចមើលបញ្ជី អាន និងស្វែងរកក្នុងការជជែកផ្សេងទៀតរបស់គម្រោង ទាំងបើក ទាំងបិទ។ វាមិនអាចសរសេរទៅពួកវាទេ។ ការជជែកដែលកំពុងដំណើរការ ទទួលឧបករណ៍នៅពេលចាប់ផ្តើមលើកក្រោយ។"
 }

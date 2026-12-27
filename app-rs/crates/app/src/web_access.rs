@@ -385,7 +385,7 @@ pub fn relay_slash(thread: &beekumi_chat::ChatThread) -> Vec<beekumi_relay::wire
                 G::Skill => SlashGroup::Skill,
                 // Saved items are this window's own and never in this list.
                 G::Builtin | G::Saved | G::Plugin => SlashGroup::Builtin,
-                G::File => SlashGroup::File,
+                G::File | G::Chat => SlashGroup::File,
             },
             sigil: match c.sigil {
                 '$' => SlashSigil::Dollar,

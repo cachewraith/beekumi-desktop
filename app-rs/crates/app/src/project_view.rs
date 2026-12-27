@@ -15,7 +15,7 @@ use gpui_kit::*;
 use crate::a11y::A11y as _;
 use crate::page::{self, btn, pal, z, Btn, PageWidth};
 use crate::project_sections::{
-    ActionsSection, CliSessionsSection, McpSection, MemorySection, WorktreeSection,
+    ActionsSection, CliSessionsSection, McpSection, MemorySection, ToolsSection, WorktreeSection,
 };
 use beekumi_core::config::{Account, Config, Pane};
 use beekumi_core::paths::{contract_home, expand_home, home_dir};
@@ -88,6 +88,7 @@ pub struct ProjectView {
     memory: Entity<MemorySection>,
     worktrees: Entity<WorktreeSection>,
     cli: Entity<CliSessionsSection>,
+    tools: Entity<ToolsSection>,
     width: PageWidth,
     /// The sections beside or under the chats have little room.
     tight: page::Tight,
@@ -141,6 +142,7 @@ impl ProjectView {
                 .with_width(width.clone(), tight.clone())
         });
         let cli = cx.new(|cx| CliSessionsSection::new(config.clone(), ws_id.clone(), cx));
+        let tools = cx.new(|_| ToolsSection::new(&config, ws_id.clone(), tight.clone()));
         ProjectView {
             focus: cx.focus_handle(),
             config,
@@ -155,6 +157,7 @@ impl ProjectView {
             memory,
             worktrees,
             cli,
+            tools,
             width,
             tight,
             scroll: ScrollHandle::new(),
@@ -180,11 +183,13 @@ impl ProjectView {
         Entity<ActionsSection>,
         Entity<WorktreeSection>,
         Entity<CliSessionsSection>,
+        Entity<ToolsSection>,
     ) {
         (
             self.actions.clone(),
             self.worktrees.clone(),
             self.cli.clone(),
+            self.tools.clone(),
         )
     }
 
@@ -205,6 +210,7 @@ impl ProjectView {
         self.worktrees
             .update(cx, |s, cx| s.set_data(config.clone(), cx));
         self.cli.update(cx, |s, cx| s.set_data(config.clone(), cx));
+        self.tools.update(cx, |s, cx| s.set_data(&config, cx));
         self.config = config;
         self.statuses = statuses;
         cx.notify();
@@ -663,7 +669,9 @@ impl Render for ProjectView {
             .child(self.actions.clone())
             .when(self.memory.read(cx).any(), |d| d.child(self.memory.clone()))
             .child(self.mcp.clone())
-            .when(ws.machine_id.is_none(), |d| d.child(self.worktrees.clone()));
+            .when(ws.machine_id.is_none(), |d| {
+                d.child(self.tools.clone()).child(self.worktrees.clone())
+            });
         let column = if beside {
             let side = (width * 0.3).clamp(300., 380.);
             column.max_w(z(page::PAGE_WIDE)).child(head).child(

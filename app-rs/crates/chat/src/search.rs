@@ -4,7 +4,7 @@
 //! own `chats/` folder (never a CLI's files); a chat is read again only when its file changed.
 //! Nothing is written to disk, so a deleted chat leaves nothing behind.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
 use std::ops::Range;
 use std::path::Path;
@@ -51,6 +51,23 @@ impl ChatText {
         self.text.push(SEP);
         self.ids.push_str(id);
         self.ends.push((self.text.len(), self.ids.len()));
+    }
+
+    fn push_items(&mut self, items: &[ChatItem]) {
+        for it in items {
+            match it {
+                ChatItem::Assistant { id, text, at } => {
+                    self.push(id, &plain_markdown(text));
+                    self.seen(*at);
+                }
+                ChatItem::User { id, text, at, .. } => {
+                    self.push(id, text);
+                    self.seen(*at);
+                }
+                ChatItem::Handoff { id, text, .. } => self.push(id, text),
+                _ => {}
+            }
+        }
     }
 
     fn seen(&mut self, at: Option<i64>) {
@@ -100,22 +117,7 @@ fn read_view(raw: &str) -> ChatText {
             }
         }
         // An item that is no item: read it as the chat view does, which drops only that one.
-        Err(_) => {
-            for it in ChatThread::parse(Some(raw)).items {
-                match &it {
-                    ChatItem::Assistant { id, text, at } => {
-                        out.push(id, &plain_markdown(text));
-                        out.seen(*at);
-                    }
-                    ChatItem::User { id, text, at, .. } => {
-                        out.push(id, text);
-                        out.seen(*at);
-                    }
-                    ChatItem::Handoff { id, text, .. } => out.push(id, text),
-                    _ => {}
-                }
-            }
-        }
+        Err(_) => out.push_items(&ChatThread::parse(Some(raw)).items),
     }
     out.text.shrink_to_fit();
     out.ids.shrink_to_fit();
@@ -208,6 +210,21 @@ impl Index {
             }
         });
         read.into_inner()
+    }
+
+    /// Reads the saved views of `ids` that are new or changed and leaves every other chat as it
+    /// is: for a look into some of them (`peers.rs`). Blocks, as [`Index::refresh`] does.
+    pub fn read_some(&self, dir: &Path, ids: &[String]) {
+        for id in ids {
+            self.read(dir, id);
+        }
+    }
+
+    /// The newest `max` lines with `query` in the messages of `view` but `skip`, newest first.
+    pub fn lines(&self, view: &str, query: &str, skip: Option<&str>, max: usize) -> Vec<Found> {
+        let chat = lock(&self.chats).get(view).cloned();
+        chat.zip(pattern(query))
+            .map_or_else(Vec::new, |(c, re)| lines_with(&c, view, &re, skip, max))
     }
 
     /// Reads one chat when its file changed; whether the index did.
@@ -351,15 +368,67 @@ fn pattern(query: &str) -> Option<Regex> {
 }
 
 fn find_in(chat: &ChatText, view: &str, re: &Regex) -> Option<Found> {
-    let m = re.find(&chat.text)?;
-    let (line, mark) = line_around(&chat.text, m.range());
-    Some(Found {
+    Some(found_at(chat, view, re.find(&chat.text)?.range()))
+}
+
+fn found_at(chat: &ChatText, view: &str, m: Range<usize>) -> Found {
+    let (line, mark) = line_around(&chat.text, m.clone());
+    Found {
         view: view.to_string(),
-        item: chat.id_at(m.start()).to_string(),
+        item: chat.id_at(m.start).to_string(),
         line,
         mark,
-        matched: m.as_str().to_string(),
-    })
+        matched: chat.text[m].to_string(),
+    }
+}
+
+/// As [`Index::lines`], in a conversation that is no saved view.
+pub fn lines_in(
+    items: &[ChatItem],
+    view: &str,
+    query: &str,
+    skip: Option<&str>,
+    max: usize,
+) -> Vec<Found> {
+    let mut chat = ChatText::default();
+    chat.push_items(items);
+    pattern(query).map_or_else(Vec::new, |re| lines_with(&chat, view, &re, skip, max))
+}
+
+/// Whether `name` has `query` in it.
+pub fn matches(name: &str, query: &str) -> bool {
+    pattern(query).is_some_and(|re| re.is_match(name))
+}
+
+fn lines_with(
+    chat: &ChatText,
+    view: &str,
+    re: &Regex,
+    skip: Option<&str>,
+    max: usize,
+) -> Vec<Found> {
+    let mut newest: VecDeque<Range<usize>> = VecDeque::new();
+    let mut line_end = 0;
+    for m in re.find_iter(&chat.text) {
+        // Once a line.
+        if m.start() < line_end {
+            continue;
+        }
+        let rest = &chat.text[m.end()..];
+        line_end = m.end() + rest.find(['\n', '\r', SEP]).unwrap_or(rest.len());
+        if skip.is_some_and(|id| chat.id_at(m.start()) == id) {
+            continue;
+        }
+        if newest.len() == max {
+            newest.pop_front();
+        }
+        newest.push_back(m.range());
+    }
+    newest
+        .into_iter()
+        .rev()
+        .map(|m| found_at(chat, view, m))
+        .collect()
 }
 
 /// A sign drawn on the letter before it: a cut or a colour change between the two would draw it
@@ -376,7 +445,7 @@ fn joins(c: char) -> bool {
 
 /// Whether `text` may be cut at `at`: not inside a letter with its signs. After a Khmer coeng
 /// (U+17D2) comes the letter written under the one before.
-fn cuts(text: &str, at: usize) -> bool {
+pub(crate) fn cuts(text: &str, at: usize) -> bool {
     let next = text[at..].chars().next();
     let prev = text[..at].chars().next_back();
     !next.is_some_and(joins) && !matches!(prev, Some('\u{17D2}' | '\u{200D}'))

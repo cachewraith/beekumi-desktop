@@ -160,9 +160,14 @@ pub fn describe_claude_tool(name: &str, input: &Value) -> ToolDescription {
             )
         }
         _ => {
-            let first_string = obj(i)
-                .and_then(|m| m.values().find_map(|v| v.as_str()))
-                .unwrap_or("");
+            // qwen names its tools the same way.
+            let own = name.strip_prefix("mcp__beekumi__");
+            let subject = own.map(|tool| crate::peers::subject(tool, i));
+            let first_string = subject.as_deref().filter(|s| !s.is_empty()).or_else(|| {
+                let any = own.is_none_or(|t| !t.starts_with("chats_"));
+                obj(i).filter(|_| any)?.values().find_map(|v| v.as_str())
+            });
+            let first_string = first_string.unwrap_or("");
             // JSON.stringify(undefined) is nothing at all; an empty object shows nothing either.
             let json = if input.is_null() {
                 String::new()

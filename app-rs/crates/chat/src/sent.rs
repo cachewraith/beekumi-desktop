@@ -11,7 +11,7 @@ use std::panic::catch_unwind;
 use markdown::mdast::{AlignKind, List, Node, Table};
 use markdown::{Constructs, ParseOptions};
 
-use crate::slash::{leading_command, split_mentions};
+use crate::slash::{leading_command, mention_label, split_mentions};
 
 // The signs this module puts into text are Unicode noncharacters: never typed, and a message
 // that has one is drawn as plain text.
@@ -74,7 +74,7 @@ pub fn sent_markdown(body: &str) -> Option<Sent> {
             let path = part.text.trim_end_matches(['*', '~', '`']);
             src.push_str(&format!("{OPEN}{}{CLOSE}", mentions.len()));
             src.push_str(&part.text[path.len()..]);
-            mentions.push(path.to_string());
+            mentions.push(mention_label(path).to_string());
         } else {
             src.push_str(&part.text);
         }

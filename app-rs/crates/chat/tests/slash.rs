@@ -346,3 +346,72 @@ fn saved_prompts_are_the_same_for_every_cli_and_leave_each_its_commands() {
         );
     }
 }
+
+#[test]
+fn a_chat_named_in_a_message_is_no_file() {
+    let at = chat_mention("p-1a2b", "Fix  the login/API. now");
+    assert_eq!(at, "@Fix-the-login-API-now#p-1a2b");
+    assert_eq!(chat_named(&at), Some(("@Fix-the-login-API-now", "p-1a2b")));
+    assert_eq!(mention_label(&at), "@Fix-the-login-API-now");
+    // At the end of a sentence, beside a file, and named twice.
+    let text = format!("see {at}, then @src/a.ts and ({at}) {at}.");
+    assert_eq!(chats_named(&text), ["p-1a2b"]);
+    assert_eq!(files_named(&text), ["src/a.ts"]);
+    let whole: String = split_mentions(&text).into_iter().map(|p| p.text).collect();
+    assert_eq!(whole, text);
+    for path in [
+        "@src/p-1.rs",
+        "@a#b",
+        "@x#p-1.txt",
+        "@docs/#p-1",
+        "me@x#p-1",
+    ] {
+        assert!(chats_named(path).is_empty(), "{path}");
+    }
+}
+
+#[test]
+fn any_title_makes_a_mention_that_is_read_back() {
+    let long = "ខ្មែរ".repeat(30);
+    for title in ["", "   ", "@#/.", "a\u{200B}b\nc", "👨‍👩‍👧‍👦 family", &long] {
+        let at = chat_mention("p-1", title);
+        assert_eq!(chat_named(&at).map(|c| c.1), Some("p-1"), "{at}");
+        assert!(at.chars().count() < 50, "{at}");
+        assert_eq!(file_query(&at, at.len()).map(|w| w.start), Some(0), "{at}");
+    }
+}
+
+#[test]
+fn removing_a_chat_leaves_the_rest_of_the_message() {
+    let at = chat_mention("p-1", "Backend");
+    let other = chat_mention("p-2", "Backend");
+    for (text, left) in [
+        (
+            format!("ask {at} and {other} "),
+            format!("ask and {other} "),
+        ),
+        (format!("{at} please"), "please".into()),
+        (format!("is it {at}?"), "is it ?".into()),
+        (format!("@src/a.ts {at}"), "@src/a.ts ".into()),
+    ] {
+        assert_eq!(without_chat(&text, "p-1"), left);
+    }
+}
+
+#[test]
+fn chats_rank_by_title_and_by_their_word_in_a_message() {
+    let chats = [
+        chat_item("p-1", "Fix the login", "claude", "Work"),
+        chat_item("p-2", "Docs", "codex", "Work"),
+    ];
+    let first = |q: &str| {
+        rank_slash(&chats, q, 6)
+            .first()
+            .and_then(|i| i.saved.clone())
+    };
+    for q in ["login", "Fix-the-l", "fix"] {
+        assert_eq!(first(q).as_deref(), Some("p-1"), "{q}");
+    }
+    assert_eq!(first("zzz"), None);
+    assert_eq!(chats[0].shown(), "Fix the login");
+}

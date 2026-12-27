@@ -28,6 +28,7 @@ mod json;
 pub mod live;
 pub mod one_off;
 pub mod pace;
+pub mod peers;
 pub mod plain;
 pub mod present;
 pub mod qwen;

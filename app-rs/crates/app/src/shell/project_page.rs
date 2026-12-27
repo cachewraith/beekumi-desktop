@@ -6,6 +6,7 @@
 use beekumi_i18n::t;
 use std::time::Duration;
 
+use beekumi_core::agent_tools::chats;
 use beekumi_core::config::{ProjectAction, WorktreeSetup};
 use beekumi_core::paths::home_dir;
 use gpui_kit::*;
@@ -27,7 +28,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (actions, worktrees, cli) = view.read(cx).sections();
+        let (actions, worktrees, cli, tools) = view.read(cx).sections();
         let on = |this: &mut Self,
                   e: &SectionEvent,
                   window: &mut Window,
@@ -37,6 +38,10 @@ impl Shell {
         })
         .detach();
         cx.subscribe_in(&worktrees, window, move |this, _, e, window, cx| {
+            on(this, e, window, cx)
+        })
+        .detach();
+        cx.subscribe_in(&tools, window, move |this, _, e, window, cx| {
             on(this, e, window, cx)
         })
         .detach();
@@ -62,6 +67,12 @@ impl Shell {
             SectionEvent::OpenCliSession(ws, row) => {
                 self.open_cli_session(ws.clone(), row.clone(), window, cx)
             }
+            SectionEvent::PreviewTools(ws, on) => self.set_project_agent(ws, *on, cx),
+            SectionEvent::ChatTools(ws, on) => self.update(cx, |c| {
+                if let Some(w) = c.workspaces.iter_mut().find(|w| w.id == *ws) {
+                    chats::switch(w, *on);
+                }
+            }),
         }
         self.refresh_project_view(cx);
     }
@@ -162,7 +173,7 @@ impl Shell {
     fn cli_session_failed(&mut self, error: String, cx: &mut Context<Self>) {
         eprintln!("beekumi: couldn't open the session: {error}");
         if let Some(view) = self.project_view.clone() {
-            let (_, _, cli) = view.read(cx).sections();
+            let (_, _, cli, _) = view.read(cx).sections();
             cli.update(cx, |s, cx| s.open_failed(error, cx));
         }
     }
