@@ -2,6 +2,7 @@
 
 ## 2026-12-27
 
+- [packaging] Homebrew, winget and AUR files point at 2.21.0 (files: packaging/{aur/PKGBUILD,homebrew/beekumi.rb,winget/*.yaml}, docs/TODO.md)
 - [release] 2.21.0: everything since 2.20.0, #292–#299 (files: app/Cargo.toml, Cargo.lock, docs/{WHATS-NEW,CONTEXT,TODO}.md)
 - [chat] The 2.19 timeline is back for an agent's steps: a line, a dot per step, Working at its end; also in the side chat (#297) (files: chat_view.rs, chat_view/{timeline,steps,working,side,plan,cards,extras}.rs)
 - [agent-tools] A chat can list, read and search its project's other chats, read only and off by default; `@` names one, "Read chat …" opens it; `beekumi chats` (#298) (files: core/agent_tools/chats.rs, chat/{peers,cli_sessions,search}.rs, shell/peers.rs, docs/adr/0012-chats-read-chats.md, docs/GUIDE.md)
