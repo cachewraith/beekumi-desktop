@@ -21,8 +21,8 @@ pub(super) const TOOLS_H: f32 = 16.;
 use crate::a11y::A11y as _;
 use beekumi_chat::files::{rank_paths, system_git, FileLister};
 use beekumi_chat::slash::{
-    build_slash_items, file_item, file_query, leading_command, mention_query, rank_slash,
-    rank_with_saved, slash_query, split_mentions, SlashGroup, SlashItem, SLASH_LIMIT,
+    build_slash_items, chat_mention, file_item, file_query, files_named, leading_command,
+    mention_query, rank_slash, rank_with_saved, slash_query, SlashGroup, SlashItem, SLASH_LIMIT,
 };
 use beekumi_chat::views::load_view;
 use beekumi_chat::{
@@ -63,6 +63,7 @@ pub(crate) mod ic;
 mod jump;
 mod memory;
 mod moved;
+mod peers;
 mod pickers;
 mod place;
 mod plan;
@@ -201,6 +202,8 @@ pub enum ChatViewEvent {
         target: beekumi_files::link::Target,
         near: Option<String>,
     },
+    /// Another chat of the project, by its id: a step that read it was clicked (#298).
+    OpenPeer(String),
 }
 
 /// The `/`, `$` or `@` menu over the composer (`SlashMenu`): its items, the sigil that opened
@@ -880,10 +883,9 @@ impl ChatView {
             (!items.is_empty()).then_some(('$', w.query, w.start, items))
         } else if let Some(w) = file_query(&text, caret) {
             self.list_files(cx);
-            let items: Vec<SlashItem> = rank_paths(&self.x.paths, &w.query, 12)
-                .iter()
-                .map(|p| file_item(p))
-                .collect();
+            let mut items = self.peer_rows(&w.query);
+            let files = rank_paths(&self.x.paths, &w.query, 12);
+            items.extend(files.iter().map(|p| file_item(p)));
             (!items.is_empty()).then_some(('@', w.query, w.start, items))
         } else {
             None
@@ -938,6 +940,18 @@ impl ChatView {
             return;
         };
         let (text, caret) = self.box_state(cx);
+        let chat = item
+            .saved
+            .as_ref()
+            .filter(|_| item.group == SlashGroup::Chat);
+        if let Some(id) = chat {
+            let at = chat_mention(id, &item.name);
+            let head = format!("{}{at} ", &text[..menu.start.min(caret)]);
+            let next = format!("{head}{}", text[caret..].trim_start());
+            self.set_box(next, Some(head.len()), window, cx);
+            self.composer.update(cx, |c, cx| c.focus(window, cx));
+            return cx.notify();
+        }
         if let Some(id) = item.saved {
             return self.pick_saved(id, &text[caret..], window, cx);
         }
@@ -1515,8 +1529,7 @@ impl ChatView {
         // Attached files, then `@path` mentions, go to the CLI as files, as the Electron chat
         // sends them.
         let mut files: Vec<String> = attached;
-        for m in split_mentions(&text).into_iter().filter(|p| p.mention) {
-            let path = m.text.trim_start_matches('@').to_string();
+        for path in files_named(&text) {
             if !files.contains(&path) {
                 files.push(path);
             }
@@ -1535,6 +1548,7 @@ impl ChatView {
             self.halt.seed = self.seed.clone();
         }
         let wire = self.take_seed(&text);
+        let wire = self.with_peers(wire, &text);
         let stops = self.halt.sending();
         self.att.left_out = 0;
         // The images saved once in the chat's folder (#206), their paths kept with the message;
@@ -2377,6 +2391,7 @@ impl ChatView {
                     .children(self.quote_cards(cx))
                     .children(self.note_chips(cx))
                     .children(self.file_chips(cx))
+                    .children(self.peer_chips(cx))
                     .children(images)
                     .children(self.left_out_line(cx))
                     .children(self.voice_bar(cx))
@@ -2595,7 +2610,10 @@ impl ChatView {
                 div()
                     .id(SharedString::from(format!("menu-{i}")))
                     .role(Role::ListItem)
-                    .aria_label(item.shown())
+                    .aria_label(match item.group {
+                        SlashGroup::Chat => format!("{}, {}", item.name, item.description),
+                        _ => item.shown(),
+                    })
                     .aria_selected(on)
                     .when(on, |d| d.aria_active_descendant())
                     // `.slash-it`: 7px 10px, radius 9, 13px; the current one on `--sel` with
@@ -2631,7 +2649,11 @@ impl ChatView {
                             .text_size(cpx(12.))
                             .text_color(fa)
                             .child(item.description.clone());
-                        let mark = (item.group == SlashGroup::File).then(|| {
+                        let chat = item.group == SlashGroup::Chat;
+                        let mark = (chat || item.group == SlashGroup::File).then(|| {
+                            if chat {
+                                return ic::ic("Chat", 16., fa);
+                            }
                             let path = item.name.trim_end_matches('/');
                             let name = path.rsplit('/').next().unwrap_or(path);
                             if path.len() < item.name.len() {
@@ -2699,7 +2721,7 @@ impl ChatView {
                     .id(SharedString::from(format!("menu-list-{}", self.pane_id)))
                     .role(Role::List)
                     .aria_label(if menu.sigil == '@' {
-                        t!("Files")
+                        t!("Files and chats")
                     } else {
                         t!("Commands")
                     })

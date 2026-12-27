@@ -17,7 +17,9 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 mod memory;
+mod tools;
 pub use memory::MemorySection;
+pub use tools::ToolsSection;
 
 use crate::a11y::A11y as _;
 use crate::page::{btn, field, icon_btn, labeled, line, pal, tight_head, z, Btn, PageWidth, Tight};
@@ -54,6 +56,10 @@ pub enum SectionEvent {
     SetWorktreeSetup(String, WorktreeSetup),
     /// Opens a CLI's session as a chat that resumes it: (project, row).
     OpenCliSession(String, CliSession),
+    /// Its agents may use the preview: (project, on).
+    PreviewTools(String, bool),
+    /// Its chats may read each other: (project, on).
+    ChatTools(String, bool),
 }
 
 fn workspace<'a>(config: &'a Config, id: &str) -> Option<&'a Workspace> {
@@ -1192,16 +1198,7 @@ pub fn project_folders(ws: &Workspace, home: &Path) -> Vec<ProjectFolder> {
 
 /// An account whose CLI keeps sessions that can be read: claude and codex.
 pub fn cli_account(a: &Account, home: &Path) -> Option<CliAccount> {
-    let cli = match a.cli {
-        AgentCli::Claude => SessionCli::Claude,
-        AgentCli::Codex => SessionCli::Codex,
-        _ => return None,
-    };
-    Some(CliAccount {
-        id: a.id.clone(),
-        cli,
-        dir: resolve_user_path(&a.config_dir, home),
-    })
+    CliAccount::of(a, home)
 }
 
 /// Every claude and codex account, the project's own first.

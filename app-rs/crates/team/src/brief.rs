@@ -1,33 +1,13 @@
 //! The words the agents get. What one agent wrote reaches another only quoted, line by line, so
 //! nothing in it can pass for a message of Beekumi, the user or the coordinator.
 
+pub(crate) use beekumi_core::agent_tools::quote::cut;
+pub use beekumi_core::agent_tools::quote::quoted;
+
 use crate::board::{Board, State, Task, Worker};
 
 /// Of an answer, in a message to the coordinator or to a task that builds on it.
 const IN_MESSAGE: usize = 4_000;
-
-/// At most `max` characters, control characters out (a terminal would act on them).
-pub(crate) fn cut(text: &str, max: usize) -> String {
-    let clean = |c: &char| !c.is_control() || matches!(c, '\n' | '\t');
-    let mut out: String = text.trim().chars().filter(clean).take(max).collect();
-    if text.trim().chars().count() > max {
-        out.push_str(" […]");
-    }
-    out
-}
-
-/// Text of an agent as a quote: every line starts with `> `.
-pub fn quoted(text: &str, max: usize) -> String {
-    let text = cut(text, max);
-    if text.is_empty() {
-        return "> (it wrote nothing)".into();
-    }
-    // Any way a reader might break a line, so none starts without the mark.
-    text.split(['\n', '\u{2028}', '\u{2029}', '\u{85}'])
-        .map(|l| format!("> {l}"))
-        .collect::<Vec<_>>()
-        .join("\n")
-}
 
 /// "t1 “Parser” (Builder)". The title is the coordinator's.
 fn named(b: &Board, t: &Task) -> String {

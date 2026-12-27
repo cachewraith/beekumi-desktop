@@ -14,13 +14,16 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use beekumi_core::agent_cli::AgentCli;
+use beekumi_core::config::Account;
+use beekumi_core::paths::resolve_user_path;
 use serde::Serialize;
 use serde_json::Value;
 
 use crate::adapter::ChatAdapter;
 use crate::claude::ClaudeAdapter;
 use crate::json::{get, objects, s, str_of, truthy};
-use crate::thread::ChatThread;
+use crate::thread::{ChatItem, ChatThread};
 use crate::transcript::is_strictly_inside;
 use crate::types::{clip, is_valid_session_id, ChatEvent, NoticeLevel, ToolKind, CLIP_MAX};
 
@@ -56,6 +59,22 @@ pub struct CliAccount {
     pub id: String,
     pub cli: SessionCli,
     pub dir: PathBuf,
+}
+
+impl CliAccount {
+    /// An account whose CLI keeps sessions that can be read: claude and codex.
+    pub fn of(a: &Account, home: &Path) -> Option<CliAccount> {
+        let cli = match a.cli {
+            AgentCli::Claude => SessionCli::Claude,
+            AgentCli::Codex => SessionCli::Codex,
+            _ => return None,
+        };
+        Some(CliAccount {
+            id: a.id.clone(),
+            cli,
+            dir: resolve_user_path(&a.config_dir, home),
+        })
+    }
 }
 
 /// A folder of the project: as the config writes it (the chat opens there) and resolved.
@@ -853,6 +872,38 @@ pub fn claude_session_saved(config_dir: &Path, id: &str) -> bool {
             .is_ok_and(|dirs| dirs.flatten().any(|d| d.path().join(&name).is_file()))
 }
 
+/// A conversation's entries as a chat's items. What the user typed is known by when, so its id
+/// stays the same while the conversation grows past what is read of it.
+pub fn items_of(entries: &[TranscriptEntry]) -> Vec<ChatItem> {
+    let mut thread = ChatThread::default();
+    let mut last = 0;
+    for e in entries {
+        last = fold(&mut thread, e, last);
+        if let (TranscriptEntry::User { .. }, Some(ChatItem::User { id, .. })) =
+            (e, thread.items.last_mut())
+        {
+            *id = format!("cli-u-{last}");
+        }
+    }
+    thread.items
+}
+
+/// Adds one entry; `last` is when the one before was, for one that doesn't say. Gives its own.
+fn fold(thread: &mut ChatThread, e: &TranscriptEntry, last: i64) -> i64 {
+    match e {
+        TranscriptEntry::User { at, user } => {
+            let at = at.unwrap_or(last);
+            thread.add_user_message(user, 0, at);
+            at
+        }
+        TranscriptEntry::Event { at, event } => {
+            let at = at.unwrap_or(last);
+            thread.update(event, at);
+            at
+        }
+    }
+}
+
 /// A chat's saved view with what its CLI wrote since: `raw` is the view as it was saved at
 /// `saved_at` (ms), and entries up to then are in it already. Without a view it is all of them.
 /// None when there is nothing to add.
@@ -872,12 +923,7 @@ pub fn view_with(
             continue;
         }
         added = true;
-        match e {
-            TranscriptEntry::User { user, .. } => {
-                thread.add_user_message(user, 0, last);
-            }
-            TranscriptEntry::Event { event, .. } => thread.update(event, last),
-        }
+        fold(&mut thread, e, last);
     }
     if !added {
         return None;

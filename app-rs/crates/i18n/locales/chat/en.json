@@ -373,5 +373,13 @@
   "show": "Chat",
   "{n} model | {n} models": "Chat: name read by screen readers. {n} is the count",
   "microphone": "Voice typing",
-  "{d} ({n} times)": "Computer use"
+  "{d} ({n} times)": "Computer use",
+  "open chat": "@ menu in the message box, after an account name: the chat is open",
+  "closed chat": "@ menu in the message box, after an account name: the chat was closed, it is in History",
+  "the project’s chats": "A step of an agent, after the word Read: it listed the chats",
+  "chat {title}": "A step of an agent, after the word Read: the chat it read",
+  "chats for “{words}”": "A step of an agent, after the word Searched: what it looked for in the chats",
+  "Open chat {title}": "A step that read another chat: what a click does (screen readers)",
+  "Chats this message names": "Message box: name read by screen readers",
+  "Files and chats": "The @ menu: name read by screen readers"
 }

@@ -336,7 +336,11 @@ pub fn describe_codex_item(item: &Value) -> Option<CodexToolDescription> {
         "mcpToolCall" => d(
             &format!("{}.{}", s(item, "server"), s(item, "tool")),
             ToolKind::Other,
-            "",
+            // Which chat it reads (#298); other servers' calls say only their name.
+            &match s(item, "server") {
+                "beekumi" => crate::peers::subject(s(item, "tool"), get(item, "arguments")),
+                _ => String::new(),
+            },
             None,
         ),
         "dynamicToolCall" => d(s(item, "tool"), ToolKind::Other, "", None),

@@ -3,19 +3,29 @@
 //! (`core::agent_tools::register`). Read at each start, so a restarted chat, or one continued
 //! under another account or CLI, has them as its project says now.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{OnceLock, RwLock};
 
 use beekumi_chat::ChatLaunch;
 use beekumi_core::agent_cli::AgentCli;
-use beekumi_core::agent_tools::{access, key, register, KEY_VAR, PANE_VAR};
+use beekumi_core::agent_tools::chats::{by_project, Peer};
+use beekumi_core::agent_tools::{access, chats, key, register, KEY_VAR, PANE_VAR};
 use beekumi_core::chats::shown_id;
 use beekumi_core::config::{pane_owner, Config, Pane, Workspace};
 use beekumi_core::paths::current_user_data_dir;
 
 /// Panes whose project has a tool set on, as last saved.
 static ON: RwLock<Option<HashSet<String>>> = RwLock::new(None);
+
+/// The projects' chats, by project id, and the projects where they may read each other (#298):
+/// what a message box offers and a step names. Whether a chat may read is asked of the config at
+/// each call, not here.
+struct Projects {
+    chats: HashMap<String, Vec<Peer>>,
+    reading: HashSet<String>,
+}
+static PROJECTS: RwLock<Option<Projects>> = RwLock::new(None);
 
 pub fn keep(config: &Config) {
     let on = config
@@ -26,6 +36,28 @@ pub fn keep(config: &Config) {
         .flat_map(|(_, p)| [p.id.clone(), shown_id(config, p)])
         .collect();
     *ON.write().unwrap() = Some(on);
+    let reads = |w: &&Workspace| access::sets_on(w).contains(&chats::SET.id);
+    *PROJECTS.write().unwrap() = Some(Projects {
+        chats: by_project(config),
+        reading: (config.workspaces.iter().filter(reads))
+            .map(|w| w.id.clone())
+            .collect(),
+    });
+}
+
+/// The chat `id` names in the project.
+pub fn chat_in(project: &str, id: &str) -> Option<Peer> {
+    let all = PROJECTS.read().unwrap();
+    chats::find(all.as_ref()?.chats.get(project)?, id).cloned()
+}
+
+/// The other chats `pane` may read: none while its project's switch is off.
+pub fn readable_from(project: &str, pane: &str) -> Vec<Peer> {
+    let all = PROJECTS.read().unwrap();
+    let on = all.as_ref().filter(|a| a.reading.contains(project));
+    let of = |p: &&Peer| p.readable() && !p.answers_to(pane_owner(pane));
+    let list = on.and_then(|a| a.chats.get(project)).into_iter().flatten();
+    list.filter(of).cloned().collect()
 }
 
 /// Computer use (#289) is switched on, for a chat here, on a system it works on.

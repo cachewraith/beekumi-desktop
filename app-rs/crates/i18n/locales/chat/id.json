@@ -415,5 +415,13 @@
     "other": "{n} model"
   },
   "microphone": "mikrofon",
-  "{d} ({n} times)": "{d} ({n} kali)"
+  "{d} ({n} times)": "{d} ({n} kali)",
+  "open chat": "chat terbuka",
+  "closed chat": "chat tertutup",
+  "the project’s chats": "chat proyek",
+  "chat {title}": "chat {title}",
+  "chats for “{words}”": "chat untuk “{words}”",
+  "Open chat {title}": "Buka chat {title}",
+  "Chats this message names": "Chat yang disebut pesan ini",
+  "Files and chats": "File dan chat"
 }

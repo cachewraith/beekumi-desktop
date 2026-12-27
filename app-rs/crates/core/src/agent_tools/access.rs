@@ -18,13 +18,34 @@ pub fn caller<'a>(config: &'a Config, pane_id: &str) -> Option<Caller<'a>> {
     Some(Caller { project, pane })
 }
 
-/// The tool sets the project has on. Previews run on this computer only.
+/// The tool sets the project has on. Previews run, and chats are read, on this computer only.
 pub fn sets_on(project: &Workspace) -> Vec<&'static str> {
     let mut on = vec![];
     if project.preview.agent && project.machine_id.is_none() {
         on.push(super::preview::SET.id);
     }
+    if super::chats::switched(project) && project.machine_id.is_none() {
+        on.push(super::chats::SET.id);
+    }
     on
+}
+
+/// Why a call to `set` is refused while the project has only `on`.
+pub fn refused(on: &[&str], set: &str) -> Option<String> {
+    if on.contains(&set) {
+        return None;
+    }
+    let (what, place) = match set {
+        "chats" => (
+            "read its other chats",
+            "the project's page, Agent tools, Let chats read each other",
+        ),
+        "preview" => ("use the preview", "the project's Preview, then Agent"),
+        _ => return Some("This Beekumi does not have those tools.".into()),
+    };
+    Some(format!(
+        "The user has not let this project's agents {what}. They can turn it on: open {place}."
+    ))
 }
 
 /// Computer use (#289): one switch for the app, since what it reaches is the user's desktop, not a
@@ -96,6 +117,11 @@ mod tests {
         let on = |c: &Config, id: &str| sets_on(caller(c, id).unwrap().project);
         assert_eq!(on(&c, "p-1"), ["preview"]);
         assert!(on(&c, "p-3").is_empty());
+        for set in ["chats", "computer", "x"] {
+            assert!(refused(&on(&c, "p-1"), set).is_some(), "{set}");
+        }
+        assert_eq!(refused(&on(&c, "p-1"), "preview"), None);
+        assert!(refused(&on(&c, "p-3"), "preview").is_some());
         c.workspaces[0].machine_id = Some("m".into());
         assert!(on(&c, "p-1").is_empty());
     }

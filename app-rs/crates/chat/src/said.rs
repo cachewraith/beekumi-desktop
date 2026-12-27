@@ -18,6 +18,9 @@ const STEPS_MIN: usize = 50;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Said {
+    /// The item it is, for a place to go on from (`peers.rs`).
+    #[serde(skip)]
+    pub id: String,
     /// `user`, `assistant`, `error` (a turn that failed), or `handoff` (what a chat continued
     /// from another CLI was told).
     pub role: &'static str,
@@ -60,13 +63,57 @@ fn step(t: &ToolItem) -> Step {
     }
 }
 
+/// What [`said`] reads of `items` and nothing else, so a long chat costs the window little to
+/// hand to another thread: no thinking, pictures or previews, and steps only when asked for.
+pub fn lean(items: &[ChatItem], steps: bool) -> Vec<ChatItem> {
+    let keep = |it: &ChatItem| match it {
+        ChatItem::User { id, text, at, .. } => Some(ChatItem::User {
+            id: id.clone(),
+            text: text.clone(),
+            images: 0,
+            thumbs: None,
+            at: *at,
+        }),
+        ChatItem::Tool(t) if steps => Some(ChatItem::Tool(ToolItem {
+            id: t.id.clone(),
+            name: t.name.clone(),
+            tool_kind: t.tool_kind,
+            subtitle: take_chars(&t.subtitle, WHAT_MAX).into(),
+            preview: None,
+            output: (t.output.as_deref()).map(|o| take_chars(o, OUTPUT_MAX).into()),
+            is_error: t.is_error,
+            approval: t.approval.clone(),
+            result: None,
+            at: t.at,
+            end_at: t.end_at,
+        })),
+        ChatItem::Assistant { .. } | ChatItem::Handoff { .. } | ChatItem::Turn { .. } => {
+            Some(it.clone())
+        }
+        ChatItem::Notice {
+            level: ItemLevel::Error,
+            ..
+        } => Some(it.clone()),
+        _ => None,
+    };
+    items.iter().filter_map(keep).collect()
+}
+
 /// The last `last` messages. With `steps`, tool steps go with the answer they led to; steps no
 /// answer followed yet are a message without text. Thinking and the app's own lines are left out.
 pub fn said(items: &[ChatItem], last: usize, steps: bool) -> Vec<Said> {
+    let mut out = all_said(items, steps);
+    let from = out.len().saturating_sub(last.min(SAID_MAX));
+    fit(out.split_off(from), BYTES_MAX)
+}
+
+/// Every message, oldest first.
+pub(crate) fn all_said(items: &[ChatItem], steps: bool) -> Vec<Said> {
     let mut out: Vec<Said> = Vec::new();
     let mut pending: Vec<Step> = Vec::new();
-    let mut push = |role, text: &str, at, pending: &mut Vec<Step>| {
+    let mut push = |id: &str, role, text: &str, at, pending: &mut Vec<Step>| {
         out.push(Said {
+            id: id.into(),
             role,
             text: take_chars(text, CHAT_TEXT_MAX).to_string(),
             at,
@@ -74,7 +121,9 @@ pub fn said(items: &[ChatItem], last: usize, steps: bool) -> Vec<Said> {
         })
     };
     let mut failed: Option<&str> = None;
+    let mut last_id = "";
     for item in items {
+        let id = item.id();
         let error = match item {
             ChatItem::Notice {
                 level: ItemLevel::Error,
@@ -85,34 +134,36 @@ pub fn said(items: &[ChatItem], last: usize, steps: bool) -> Vec<Said> {
             _ => None,
         };
         match item {
-            ChatItem::Tool(t) if steps => pending.push(step(t)),
+            ChatItem::Tool(t) if steps => {
+                pending.push(step(t));
+                last_id = id;
+            }
             ChatItem::Assistant { text, at, .. } if !text.trim().is_empty() => {
-                push("assistant", text, *at, &mut pending)
+                push(id, "assistant", text, *at, &mut pending)
             }
             ChatItem::User { text, at, .. } => {
                 if !pending.is_empty() {
-                    push("assistant", "", None, &mut pending);
+                    push(last_id, "assistant", "", None, &mut pending);
                 }
-                push("user", text, *at, &mut pending);
+                push(id, "user", text, *at, &mut pending);
                 failed = None;
             }
-            ChatItem::Handoff { text, .. } => push("handoff", text, None, &mut pending),
+            ChatItem::Handoff { text, .. } => push(id, "handoff", text, None, &mut pending),
             _ => {}
         }
         // The same failure often shows as a notice and in the turn's footer.
         if let Some(e) = error.filter(|e| !e.trim().is_empty() && failed != Some(e)) {
             if !pending.is_empty() {
-                push("assistant", "", None, &mut pending);
+                push(last_id, "assistant", "", None, &mut pending);
             }
-            push("error", e, None, &mut pending);
+            push(id, "error", e, None, &mut pending);
             failed = Some(e);
         }
     }
     if !pending.is_empty() {
-        push("assistant", "", None, &mut pending);
+        push(last_id, "assistant", "", None, &mut pending);
     }
-    let from = out.len().saturating_sub(last.min(SAID_MAX));
-    fit(out.split_off(from), BYTES_MAX)
+    out
 }
 
 /// Drops the oldest messages until the rest fits in `max` bytes of JSON; one message that is
@@ -224,6 +275,20 @@ mod tests {
     }
 
     #[test]
+    fn what_is_handed_on_says_the_same() {
+        let items = [
+            user("hi"),
+            tool(Some("a.rs"), None),
+            answer("One."),
+            failed("Limit"),
+        ];
+        for steps in [true, false] {
+            assert_eq!(said(&lean(&items, steps), 9, steps), said(&items, 9, steps));
+        }
+        assert_eq!(lean(&items, false).len(), 3);
+    }
+
+    #[test]
     fn a_failed_turn_is_the_last_message_once() {
         let notice = ChatItem::Notice {
             id: "n".into(),
@@ -266,6 +331,7 @@ mod tests {
     fn a_long_chat_keeps_the_newest_that_fit() {
         let list: Vec<Said> = (0..10)
             .map(|i| Said {
+                id: String::new(),
                 role: "user",
                 text: format!("{i}{}", "x".repeat(100)),
                 at: None,
@@ -276,6 +342,7 @@ mod tests {
         assert_eq!(kept.len(), 2);
         assert!(kept[1].text.starts_with('9'));
         let one = Said {
+            id: String::new(),
             role: "assistant",
             text: "end".into(),
             at: None,
