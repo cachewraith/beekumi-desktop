@@ -206,7 +206,7 @@ fn without_press(t: &str) -> Vec<(usize, &str)> {
 
 /// What takes clicks without a press of its own: the file, what its id has (empty: all of the
 /// file), and why.
-const NO_PRESS: [(&str, &str, &str); 8] = [
+const NO_PRESS: [(&str, &str, &str); 10] = [
     (
         "shell/mac_lights.rs",
         "",
@@ -243,9 +243,19 @@ const NO_PRESS: [(&str, &str, &str); 8] = [
         "attach_chip gives it the fill",
     ),
     (
-        "shell/sidebar",
-        "",
-        "its rows and buttons are being rebuilt (#302)",
+        "shell/sidebar/chats.rs",
+        "side-chat-{}",
+        "row_fill gives it the card's, over its surface",
+    ),
+    (
+        "shell/sidebar.rs",
+        "ws-tg-{}",
+        "the project's whole row takes the press",
+    ),
+    (
+        "shell/sidebar.rs",
+        "ws-row-{}",
+        "the project's whole row takes the press",
     ),
 ];
 

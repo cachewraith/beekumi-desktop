@@ -199,22 +199,6 @@ impl Shell {
         .into_any_element()
     }
 
-    /// The menu card alone, open.
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn menu_card<A: Clone + 'static>(
-        &mut self,
-        id: &'static str,
-        label: &'static str,
-        items: Vec<MenuItem<A>>,
-        width: Option<f32>,
-        run: MenuRun<A>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let pop = Pop::at(1., false, false);
-        self.menu_card_as(id, label, items, width, run, pop, window, cx)
-    }
-
     /// The menu card, open or fading out (`motion::kept`).
     #[allow(clippy::too_many_arguments)]
     pub(super) fn menu_card_as<A: Clone + 'static>(
@@ -228,6 +212,10 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        // What it was for went with the click (a deleted project): an empty card isn't drawn.
+        if pop.going() && items.is_empty() {
+            return Empty.into_any_element();
+        }
         let card = self.menu_card_inner(id, label, items, width, run, pop, window, cx);
         // `refresh-pop`: menus fade in and rise 4px over 130ms on `--ui-ease`.
         crate::motion::rise(

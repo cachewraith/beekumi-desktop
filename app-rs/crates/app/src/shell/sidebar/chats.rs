@@ -43,6 +43,7 @@ pub(in crate::shell) struct Places {
     _tick: Option<Task<()>>,
 }
 
+#[derive(Clone)]
 struct ChatMenu {
     pane: String,
     at: Point<Pixels>,
@@ -1050,10 +1051,7 @@ impl Shell {
         self.sidebar.places.menu.is_some()
     }
 
-    fn chat_menu_items(&self, m: &ChatMenu, p: &Pal) -> Vec<MenuItem<ChatAct>> {
-        let Some(pane) = self.find_pane(&m.pane) else {
-            return vec![];
-        };
+    fn chat_menu_items(&self, m: &ChatMenu, pane: &Pane, p: &Pal) -> Vec<MenuItem<ChatAct>> {
         let id = pane.id.clone();
         let g = |g: Glyph| glyph(g, 14., p.mu, p.panel);
         let presets = beekumi_core::prefs::text(&self.config().settings.prefs, "snoozePresets");
@@ -1149,64 +1147,31 @@ impl Shell {
     /// The chat menu over everything, with a scrim that closes it.
     pub(super) fn chat_menu_layer(
         &mut self,
-        viewport: Size<Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
-        let Some(m) = self.sidebar.places.menu.as_ref() else {
-            return vec![];
-        };
+    ) -> Option<AnyElement> {
+        // With the chat as it was: "Close chat" fades out too.
+        let menu = self.sidebar.places.menu.as_ref();
+        let menu = menu.map(|m| (m.clone(), self.find_pane(&m.pane).cloned()));
+        let ((m, pane), pop) = crate::motion::kept("chat-menu-open", menu, window)?;
         let p = pal(cx);
-        let at = m.at;
         let label = if m.snooze_only {
             t!("Snooze")
         } else {
             t!("Chat")
         };
-        let items = self.chat_menu_items(m, &p);
-        let card = self.menu_card(
+        let items = pane.map_or(vec![], |pane| self.chat_menu_items(&m, &pane, &p));
+        let card = self.menu_card_as(
             "chat-menu",
             label,
             items,
             None,
             |this, act, window, cx| this.run_chat_menu(act, window, cx),
+            pop,
             window,
             cx,
         );
-        vec![
-            deferred(
-                anchored().position(point(px(0.), px(0.))).child(
-                    div()
-                        .id("chat-menu-scrim")
-                        .occlude()
-                        .w(viewport.width)
-                        .h(viewport.height)
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _, _, cx| {
-                                this.close_menus(cx);
-                                cx.stop_propagation();
-                            }),
-                        )
-                        .on_mouse_down(
-                            MouseButton::Right,
-                            cx.listener(|this, _, _, cx| {
-                                this.close_menus(cx);
-                            }),
-                        ),
-                ),
-            )
-            .with_priority(2)
-            .into_any_element(),
-            deferred(
-                anchored()
-                    .position(at)
-                    .snap_to_window_with_margin(cpx(4.))
-                    .child(card),
-            )
-            .with_priority(3)
-            .into_any_element(),
-        ]
+        Some(self.menu_layer("chat-menu-scrim", m.at, card, pop, window, cx))
     }
 
     /// What was just settled, snoozed, closed or deleted, in one line with Undo (`UndoNotice`),
@@ -1219,14 +1184,16 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let zoom = self.config().settings.ui_zoom as f32;
-        let u = self.sidebar.places.undo.as_mut()?;
-        // `onFocus` / `onBlur`: the keyboard on its button holds it.
-        u.focused = u.focus.is_focused(window);
-        let u = self.sidebar.places.undo.as_ref()?;
+        let undo = self.sidebar.places.undo.as_mut().map(|u| {
+            // `onFocus` / `onBlur`: the keyboard on its button holds it.
+            u.focused = u.focus.is_focused(window);
+            (u.id, u.text.clone(), u.focus.clone())
+        });
+        let ((id, text, focus), pop) = crate::motion::kept("undo-open", undo, window)?;
         let p = pal(cx);
         let w = (420. * zoom).min(f32::from(viewport.width) - 28.);
         let x = f32::from(viewport.width) - 18. * zoom - w;
-        let tip = u.text.clone();
+        let tip = text.clone();
         Some(
             deferred(
                 anchored()
@@ -1235,7 +1202,7 @@ impl Shell {
                         div()
                             .id("undo")
                             .role(Role::Status)
-                            .aria_label(u.text.clone())
+                            .aria_label(text.clone())
                             .occlude()
                             .w(px(w))
                             .flex()
@@ -1271,13 +1238,13 @@ impl Shell {
                                             .tooltip(move |window, cx| {
                                                 crate::tooltip::tip(tip.clone()).build(window, cx)
                                             })
-                                            .child(u.text.clone()),
+                                            .child(text),
                                     )
                                     .child(
                                         div()
                                             .id("undo-btn")
                                             .a11y_button(t!("Undo"))
-                                            .track_focus(&u.focus)
+                                            .track_focus(&focus)
                                             .focus_visible(move |s| {
                                                 s.shadow(crate::a11y::ring_shadow(p.acct))
                                             })
@@ -1302,11 +1269,12 @@ impl Shell {
                                     ),
                             ),
                         // `undo-in` over `--ui-time`: it drops in from 4px up.
-                        SharedString::from(format!("undo-in-{}", u.id)),
+                        SharedString::from(format!("undo-in-{id}")),
                         190,
                         -4.,
                         crate::motion::ui_ease(),
-                    )),
+                    ))
+                    .map(|d| pop.wrap(d)),
             )
             .with_priority(6)
             .into_any_element(),
