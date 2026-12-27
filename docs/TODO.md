@@ -82,6 +82,7 @@
 - Claude mascot ("pet") not animating in panes: needs a repro from the user (which animation, when)
 
 ## Next
+- Two older tests in `core` fail now and then: `preview::tests::runs_reads_and_stops_a_server` probes the killed group before it is reaped; `agent_tools::preview::tests::it_looks_whether_something_listens` expects a freed port to stay free while other tests bind ports
 - Left from #296: a normal chat beside a terminal that prints is still redrawn; times with the real CLIs were never measured
 - Left from #298: a Codex conversation in its own screen (CLI) can't be read by other chats
 - Settings → Bots: the Telegram form's instructions stop after "send /newbot to" (older); Esc doesn't close a chat's model list opened with the mouse (older)
