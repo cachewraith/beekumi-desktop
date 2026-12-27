@@ -7,10 +7,11 @@
 //! the process; output: its first bytes; text: the first frame that drew something it wrote.
 //! `term-start-steps: <pane> …` says what the time between sized and created went to.
 //!
-//! Until the process is there, what is typed waits in the [`Gate`]; and a pane that has nothing
-//! to show for longer than [`PATIENCE`] says what it waits for ([`Starting`]).
+//! Until the program reads keys, what is typed waits in the [`Gate`], and a pane closed meanwhile
+//! starts nothing; and a pane that has nothing to show for longer than [`PATIENCE`] says what it
+//! waits for ([`Starting`]).
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use beekumi_i18n::t;
@@ -102,65 +103,257 @@ impl Drop for Steps {
     }
 }
 
-/// Typed before the process is there: at most this much is kept.
-const HELD_MAX: usize = 64 * 1024;
+/// Typed before the program reads keys: at most this much is kept.
+const HELD_MAX: usize = 1024 * 1024;
 
-/// Between the pane and its process: the host drops what comes for a pane it doesn't have yet,
-/// so keys typed during the start wait here, in order, and so does a new size.
+/// Between the pane and its process, from the start on. The host drops what comes for a pane it
+/// doesn't have yet; and a program that hasn't set its terminal up yet gets keys through the
+/// tty's line editing, which turns Enter into a newline, cuts a long paste off at 4,095 bytes
+/// and echoes it all on the screen. So what is typed waits here, in order, until the program
+/// reads keys ([`Seen`]). The terminal's own answers don't wait: the program asked.
 pub struct Gate {
-    held: Mutex<Option<Held>>,
+    state: Mutex<State>,
+    idle: Condvar,
     write: PaneWriter,
     resize: PaneResizer,
 }
 
 #[derive(Default)]
-struct Held {
-    typed: String,
+struct State {
+    stage: Stage,
+    /// A start is under way on some thread, also one that was called off.
+    working: bool,
+    held: Vec<Held>,
+    held_len: usize,
     size: Option<(u16, u16)>,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Stage {
+    /// No process yet.
+    #[default]
+    Waiting,
+    /// The process is there; its program doesn't read keys yet.
+    Running,
+    Open,
+    /// The pane is gone, or could not start: nothing goes through any more.
+    Off,
+}
+
+enum Held {
+    Typed(String),
+    Pasted(String),
+}
+
+impl State {
+    fn hold(&mut self, input: Held, len: usize) {
+        if self.held_len + len <= HELD_MAX {
+            self.held_len += len;
+            self.held.push(input);
+        }
+    }
+
+    fn forget(&mut self) {
+        self.held.clear();
+        self.held_len = 0;
+    }
+}
+
+/// A start under way, until this is dropped ([`Gate::wait`]).
+pub struct Working(Arc<Gate>);
+
+impl Drop for Working {
+    fn drop(&mut self) {
+        self.0.state.lock().unwrap().working = false;
+        self.0.idle.notify_all();
+    }
 }
 
 impl Gate {
     pub fn new(write: PaneWriter, resize: PaneResizer) -> Arc<Gate> {
         Arc::new(Gate {
-            held: Mutex::new(Some(Held::default())),
+            state: Mutex::default(),
+            idle: Condvar::new(),
             write,
             resize,
         })
     }
 
     pub fn write(&self, data: &str) {
-        let mut held = self.held.lock().unwrap();
-        match &mut *held {
-            Some(h) if h.typed.len() + data.len() <= HELD_MAX => h.typed.push_str(data),
-            Some(_) => {}
-            None => (self.write)(data),
+        let mut s = self.state.lock().unwrap();
+        match s.stage {
+            Stage::Open => (self.write)(data),
+            // Ctrl+C at a program that is stuck before it reads keys: the tty makes it the
+            // interrupt it is meant as, which drops the line typed so far too.
+            Stage::Running if data == "\x03" => {
+                s.forget();
+                (self.write)(data);
+            }
+            Stage::Waiting | Stage::Running => s.hold(Held::Typed(data.into()), data.len()),
+            Stage::Off => {}
+        }
+    }
+
+    /// `bracketed`: the program asked for pastes in brackets. A paste that waits is sent the way
+    /// it asks for by then.
+    pub fn paste(&self, text: &str, bracketed: bool) {
+        let mut s = self.state.lock().unwrap();
+        match s.stage {
+            Stage::Open => (self.write)(&pasted(text, bracketed)),
+            Stage::Waiting | Stage::Running => s.hold(Held::Pasted(text.into()), text.len()),
+            Stage::Off => {}
+        }
+    }
+
+    /// The terminal's answer to what the program asked.
+    pub fn answer(&self, data: &str) {
+        let s = self.state.lock().unwrap();
+        if s.stage != Stage::Off {
+            (self.write)(data);
         }
     }
 
     pub fn resize(&self, cols: u16, rows: u16) {
-        let mut held = self.held.lock().unwrap();
-        match &mut *held {
-            Some(h) => h.size = Some((cols, rows)),
-            None => (self.resize)(cols, rows),
+        let mut s = self.state.lock().unwrap();
+        match s.stage {
+            Stage::Waiting => s.size = Some((cols, rows)),
+            Stage::Running | Stage::Open => (self.resize)(cols, rows),
+            Stage::Off => {}
         }
     }
 
-    /// The process is there, started (or attached) at `size`: what waited goes to it, ahead of
-    /// anything typed from now on.
-    pub fn open(&self, size: (u16, u16)) {
-        let mut held = self.held.lock().unwrap();
-        let Some(h) = held.take() else { return };
-        if let Some((cols, rows)) = h.size.filter(|s| *s != size) {
-            (self.resize)(cols, rows);
+    /// A start begins on this thread; None when the pane is gone already.
+    pub fn begin(self: &Arc<Self>) -> Option<Working> {
+        let mut s = self.state.lock().unwrap();
+        if s.stage == Stage::Off {
+            return None;
         }
-        if !h.typed.is_empty() {
-            (self.write)(&h.typed);
+        s.working = true;
+        Some(Working(self.clone()))
+    }
+
+    pub fn working(&self) -> bool {
+        self.state.lock().unwrap().working
+    }
+
+    /// Until the start under way is over: the next one of the same pane must not come between
+    /// its `create` and the `kill` that follows a cancel.
+    pub fn wait(&self) {
+        let s = self.state.lock().unwrap();
+        drop(self.idle.wait_while(s, |s| s.working).unwrap());
+    }
+
+    /// Makes the process with `create`, at `size`, unless the pane is gone; one that went while
+    /// that ran is ended with `kill`. Whether the pane has a process now.
+    pub fn start(
+        &self,
+        size: (u16, u16),
+        create: impl FnOnce() -> Result<(), String>,
+        kill: impl FnOnce(),
+    ) -> Result<bool, String> {
+        if self.is_off() {
+            return Ok(false);
+        }
+        if let Err(error) = create() {
+            // What was typed was meant for it, not for what comes after.
+            self.cancel();
+            return Err(error);
+        }
+        let there = self.started(size);
+        if !there {
+            kill();
+        }
+        Ok(there)
+    }
+
+    /// The process is there, started (or attached) at `size`; false when the pane is gone.
+    pub fn started(&self, size: (u16, u16)) -> bool {
+        let mut s = self.state.lock().unwrap();
+        if s.stage == Stage::Waiting {
+            s.stage = Stage::Running;
+            if let Some((cols, rows)) = s.size.take().filter(|t| *t != size) {
+                (self.resize)(cols, rows);
+            }
+        }
+        s.stage != Stage::Off
+    }
+
+    /// The program reads keys: what waited goes to it, ahead of anything typed from now on.
+    pub fn open(&self, bracketed: bool) {
+        let mut s = self.state.lock().unwrap();
+        if s.stage != Stage::Running {
+            return;
+        }
+        s.stage = Stage::Open;
+        let all: String = (s.held.drain(..))
+            .map(|h| match h {
+                Held::Typed(data) => data,
+                Held::Pasted(text) => pasted(&text, bracketed),
+            })
+            .collect();
+        if !all.is_empty() {
+            (self.write)(&all);
         }
     }
 
-    /// It could not start: what was typed was meant for it, not for what comes after.
-    pub fn drop_held(&self) {
-        *self.held.lock().unwrap() = None;
+    /// The pane is gone, or could not start: nothing more goes through, held or new.
+    pub fn cancel(&self) {
+        let mut s = self.state.lock().unwrap();
+        s.stage = Stage::Off;
+        s.forget();
+    }
+
+    fn is_off(&self) -> bool {
+        self.state.lock().unwrap().stage == Stage::Off
+    }
+
+    /// Opens if the program behind `core` reads keys by now, `created` being when it started;
+    /// true once there is nothing more to wait for. Asked every [`LOOK`].
+    pub fn look(&self, core: &super::TermCore, created: Instant, agent: bool) -> bool {
+        if self.is_off() || core.ended().is_some() {
+            return true;
+        }
+        let reads = core.seen().reads_keys(created, Instant::now(), agent);
+        if reads {
+            self.open(core.bracketed());
+        }
+        reads
+    }
+}
+
+fn pasted(text: &str, bracketed: bool) -> String {
+    String::from_utf8_lossy(&crate::keys::paste_bytes(text, bracketed)).into_owned()
+}
+
+/// How often a starting program is looked at.
+pub const LOOK: Duration = Duration::from_millis(15);
+/// Bracketed paste comes with raw mode, but either may be first (codex asks for it just before).
+const SETTLE: Duration = Duration::from_millis(30);
+
+/// What a program let see of itself so far. Its terminal's modes (raw or not) can't be seen from
+/// here, so what goes with them is taken for it.
+#[derive(Clone, Copy, Default)]
+pub struct Seen {
+    /// When it first asked for bracketed paste, as claude, codex, gemini, agy, bash, zsh and
+    /// fish do on setting their terminal up.
+    pub bracketed: Option<Instant>,
+    /// When it last wrote anything.
+    pub wrote: Option<Instant>,
+}
+
+impl Seen {
+    /// Whether it can be typed in: it asked for bracketed paste; or it wrote something and then
+    /// nothing for a while; or that takes too long (a program that says nothing, or never stops).
+    /// An agent CLI may print a line long before its screen, a shell's prompt is all it prints.
+    pub fn reads_keys(&self, created: Instant, now: Instant, agent: bool) -> bool {
+        let (quiet, limit) = match agent {
+            true => (Duration::from_millis(1000), Duration::from_secs(10)),
+            false => (Duration::from_millis(200), Duration::from_secs(2)),
+        };
+        let past = |t: Instant, d| now.saturating_duration_since(t) >= d;
+        self.bracketed.is_some_and(|t| past(t, SETTLE))
+            || self.wrote.is_some_and(|t| past(t, quiet))
+            || past(created, limit)
     }
 }
 
@@ -319,15 +512,49 @@ mod tests {
         (gate, log)
     }
 
+    fn sent(log: &Log) -> Vec<String> {
+        log.lock().unwrap().clone()
+    }
+
     #[test]
-    fn what_is_typed_during_the_start_reaches_the_process_in_order() {
+    fn what_is_typed_waits_until_the_program_reads_keys_and_comes_in_order() {
         let (g, log) = gate();
         g.write("he");
-        g.write("llo");
-        assert!(log.lock().unwrap().is_empty());
-        g.open((80, 24));
-        g.write("!\r");
-        assert_eq!(*log.lock().unwrap(), ["hello", "!\r"]);
+        assert_eq!(g.start((80, 24), || Ok(()), || panic!("wanted")), Ok(true));
+        g.write("llo\r");
+        // An answer the program asked for goes ahead; a size does too.
+        g.answer("\x1b[?6c");
+        g.resize(100, 30);
+        assert_eq!(sent(&log), ["\x1b[?6c", "100x30"]);
+        g.open(false);
+        g.write("!");
+        assert_eq!(sent(&log)[2..], ["hello\r", "!"]);
+    }
+
+    #[test]
+    fn a_held_paste_is_sent_the_way_the_program_asks_for_by_then() {
+        for (bracketed, want) in [
+            (true, "a\x1b[200~one\ntwo\x1b[201~\r"),
+            (false, "aone\rtwo\r"),
+        ] {
+            let (g, log) = gate();
+            g.write("a");
+            g.paste("one\ntwo", false);
+            g.write("\r");
+            g.started((80, 24));
+            g.open(bracketed);
+            assert_eq!(sent(&log), [want]);
+        }
+    }
+
+    #[test]
+    fn ctrl_c_interrupts_a_program_that_does_not_read_keys_yet() {
+        let (g, log) = gate();
+        g.write("hello");
+        g.started((80, 24));
+        g.write("\x03");
+        g.open(false);
+        assert_eq!(sent(&log), ["\x03"]);
     }
 
     #[test]
@@ -335,26 +562,195 @@ mod tests {
         let (g, log) = gate();
         g.resize(90, 30);
         g.resize(100, 30);
-        g.open((80, 24));
-        assert_eq!(*log.lock().unwrap(), ["100x30"]);
+        g.started((80, 24));
+        assert_eq!(sent(&log), ["100x30"]);
         let (g, log) = gate();
         g.resize(80, 24);
-        g.open((80, 24));
-        assert!(log.lock().unwrap().is_empty());
+        g.started((80, 24));
+        assert!(sent(&log).is_empty());
     }
 
     #[test]
-    fn what_was_typed_for_a_failed_start_is_gone_and_too_much_is_not_kept() {
-        let (g, log) = gate();
-        g.write("rm -rf x\r");
-        g.drop_held();
-        g.open((80, 24));
-        assert!(log.lock().unwrap().is_empty());
+    fn too_much_is_not_kept_and_a_failed_start_gets_nothing() {
         let (g, log) = gate();
         g.write("a");
         g.write(&"b".repeat(HELD_MAX));
-        g.open((80, 24));
-        assert_eq!(*log.lock().unwrap(), ["a"]);
+        g.started((80, 24));
+        g.open(false);
+        assert_eq!(sent(&log), ["a"]);
+        let (g, log) = gate();
+        g.write("rm -rf x\r");
+        let failed = g.start(
+            (80, 24),
+            || Err("no claude".into()),
+            || panic!("nothing there"),
+        );
+        assert_eq!(failed, Err("no claude".into()));
+        g.started((80, 24));
+        g.open(false);
+        g.write("y");
+        assert!(sent(&log).is_empty());
+    }
+
+    #[test]
+    fn a_pane_closed_before_its_process_is_made_starts_none() {
+        let (g, log) = gate();
+        g.write("hello\r");
+        g.cancel();
+        assert!(g.begin().is_none());
+        let made = g.start((80, 24), || panic!("closed"), || panic!("nothing there"));
+        assert_eq!(made, Ok(false));
+        assert!(sent(&log).is_empty());
+    }
+
+    #[test]
+    fn a_pane_closed_while_its_process_is_made_ends_it_and_no_key_reaches_it() {
+        let (g, log) = gate();
+        g.write("hello\r");
+        let killed = std::cell::Cell::new(false);
+        let create = || {
+            g.cancel();
+            Ok(())
+        };
+        assert_eq!(g.start((80, 24), create, || killed.set(true)), Ok(false));
+        assert!(killed.get());
+        g.open(false);
+        g.write("more");
+        g.paste("more", true);
+        g.answer("\x1b[?6c");
+        g.resize(9, 9);
+        assert!(sent(&log).is_empty());
+    }
+
+    #[test]
+    fn a_restart_waits_until_the_start_before_it_is_cleared_away() {
+        let (old, _) = gate();
+        let order = Log::default();
+        let working = old.begin().unwrap();
+        let next = {
+            let (old, order) = (old.clone(), order.clone());
+            std::thread::spawn(move || {
+                old.wait();
+                order.lock().unwrap().push("new create".into());
+            })
+        };
+        old.cancel();
+        assert!(old.working());
+        std::thread::sleep(Duration::from_millis(30));
+        let put = |s: &str| order.lock().unwrap().push(s.into());
+        let made = old.start((80, 24), || Ok(()), || ());
+        assert_eq!(made, Ok(false));
+        put("old kill");
+        drop(working);
+        next.join().unwrap();
+        assert_eq!(sent(&order), ["old kill", "new create"]);
+        old.wait();
+    }
+
+    #[test]
+    fn a_program_reads_keys_once_it_asked_for_pastes_or_went_quiet_or_took_too_long() {
+        let t = Instant::now();
+        let ms = |n| t + Duration::from_millis(n);
+        let nothing = Seen::default();
+        assert!(!nothing.reads_keys(t, ms(9_999), true));
+        assert!(nothing.reads_keys(t, ms(10_000), true));
+        assert!(nothing.reads_keys(t, ms(2_000), false));
+        // "Loading…" is not a screen yet.
+        let printed = Seen {
+            wrote: Some(ms(100)),
+            ..nothing
+        };
+        assert!(!printed.reads_keys(t, ms(1_000), true));
+        assert!(printed.reads_keys(t, ms(1_100), true));
+        assert!(!printed.reads_keys(t, ms(250), false));
+        assert!(printed.reads_keys(t, ms(300), false));
+        let up = Seen {
+            bracketed: Some(ms(400)),
+            wrote: Some(ms(410)),
+        };
+        assert!(!up.reads_keys(t, ms(420), true));
+        assert!(up.reads_keys(t, ms(430), true));
+    }
+
+    /// The stand-in CLI on a real pty: it prints a line, and sets raw mode only 0.4 s later.
+    #[cfg(unix)]
+    #[test]
+    fn keys_typed_before_raw_mode_reach_a_cli_as_they_were_typed() {
+        use std::io::{Read as _, Write as _};
+        use std::os::fd::FromRawFd as _;
+        let (mut master, mut slave) = (-1, -1);
+        // SAFETY: openpty fills in the two descriptors, each owned by one File below.
+        let (master, slave) = unsafe {
+            let none = std::ptr::null_mut();
+            assert_eq!(
+                libc::openpty(&mut master, &mut slave, none, none as _, none as _),
+                0
+            );
+            (
+                std::fs::File::from_raw_fd(master),
+                std::fs::File::from_raw_fd(slave),
+            )
+        };
+        let dir = std::env::temp_dir().join(format!("bk-gate-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let got = dir.join("got");
+        let fake = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../tests/fixtures/fake-cli-start.py"
+        );
+        let out = std::sync::Arc::new(Mutex::new(master.try_clone().unwrap()));
+        let gate = Gate::new(
+            Arc::new(move |d: &str| out.lock().unwrap().write_all(d.as_bytes()).unwrap()),
+            Arc::new(|_, _| {}),
+        );
+        let core = {
+            let gate = gate.clone();
+            crate::terminal::TermCore::new(Arc::new(move |d: &str| gate.answer(d)), true)
+        };
+        let paste = "x".repeat(20_000);
+        gate.write("hello\r");
+        let mut child = std::process::Command::new("python3")
+            .arg(fake)
+            .env("FAKE_RAW_LATE", "0.4")
+            .env("FAKE_GOT", &got)
+            .stdin(slave.try_clone().unwrap())
+            .stdout(slave.try_clone().unwrap())
+            .stderr(slave)
+            .spawn()
+            .unwrap();
+        gate.started((80, 24));
+        gate.paste(&paste, false);
+        let screen = {
+            let core = core.clone();
+            let mut from = master;
+            std::thread::spawn(move || {
+                let mut buf = [0; 8192];
+                let mut all = String::new();
+                while let Ok(n @ 1..) = from.read(&mut buf) {
+                    let text = String::from_utf8_lossy(&buf[..n]).into_owned();
+                    core.feed(&text, false);
+                    all += &text;
+                }
+                all
+            })
+        };
+        let start = Instant::now();
+        while !gate.look(&core, start, true) {
+            std::thread::sleep(LOOK);
+        }
+        gate.write("\x04");
+        assert!(child.wait().unwrap().success());
+        let screen = screen.join().unwrap();
+        let got = std::fs::read_to_string(&got).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        // Its three questions are answered at once; what was typed is all there, after them.
+        let typed = got.find("hello").map_or("", |at| &got[at..]);
+        assert!(got.starts_with("\x1b]11;rgb:"), "{got:.40}");
+        let want = format!("hello\r\x1b[200~{paste}\x1b[201~\x04");
+        assert!(typed == want, "{} bytes: {typed:.40?}…", typed.len());
+        // The tty echoed nothing of it before the CLI had its screen.
+        let before = screen.split("\x1b[?2004h").next().unwrap();
+        assert_eq!(before, "Loading…\r\n");
     }
 
     #[test]

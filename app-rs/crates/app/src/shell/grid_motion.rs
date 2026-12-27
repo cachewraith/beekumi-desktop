@@ -28,11 +28,12 @@ pub(super) fn slot_key(slot_id: &str) -> String {
 }
 
 /// Every pane's (and slot's) box in a layout laid out in `rect`, as the grid's flex rows do
-/// it: each child's basis is its share of the extent, 1px hairlines between, and the
+/// it: each child's basis is its share of the extent, a `gap` between, and the
 /// overflow (or room left) shared out as `flex-shrink: 1` / `flex-grow: 1` do.
 pub(super) fn layout_boxes(
     node: &LayoutNode,
     rect: Bounds<Pixels>,
+    gap: Pixels,
     out: &mut Vec<(String, Bounds<Pixels>)>,
 ) {
     match node {
@@ -59,7 +60,7 @@ pub(super) fn layout_boxes(
                 .map(|(i, _)| extent * sizes.get(i).copied().unwrap_or(0.) as f32 / 100.)
                 .collect();
             let sum: f32 = basis.iter().sum();
-            let free = extent - sum - (n - 1) as f32;
+            let free = extent - sum - (n - 1) as f32 * f32::from(gap);
             let mut at = 0f32;
             for (i, child) in children.iter().enumerate() {
                 let len = if free >= 0. {
@@ -81,8 +82,8 @@ pub(super) fn layout_boxes(
                         size(rect.size.width, px(len)),
                     )
                 };
-                layout_boxes(child, b, out);
-                at += len + 1.;
+                layout_boxes(child, b, gap, out);
+                at += len + f32::from(gap);
             }
         }
     }
@@ -145,16 +146,18 @@ pub(super) struct Frame {
 }
 
 impl GridMotion {
-    /// The boxes a layout (zoomed or not) gives in a grid of `grid`; `pad` insets a zoomed pane.
+    /// The boxes a layout (zoomed or not) gives in a grid of `grid`; `pad` insets a zoomed pane,
+    /// `gap` is between two panes.
     pub(super) fn target(
         layout: Option<&LayoutNode>,
         zoomed: Option<&str>,
         grid: Size<Pixels>,
         pad: Pixels,
+        gap: Pixels,
     ) -> Boxes {
         let mut boxes = vec![];
         if let Some(l) = layout {
-            layout_boxes(l, Bounds::new(Point::default(), grid), &mut boxes);
+            layout_boxes(l, Bounds::new(Point::default(), grid), gap, &mut boxes);
         }
         let zoom = zoomed.filter(|z| boxes.iter().any(|(id, _)| id == z));
         let full = Bounds::new(
@@ -270,6 +273,7 @@ mod tests {
         layout_boxes(
             &l,
             Bounds::new(Point::default(), size(px(1001.), px(500.))),
+            px(1.),
             &mut out,
         );
         let a = out[0].1;
@@ -281,21 +285,39 @@ mod tests {
         assert_eq!(f32::from(b.size.height), 500.);
     }
 
+    /// A CLI starts at its box's size: a column too many would make it draw twice (#296).
+    #[test]
+    fn cards_leave_their_gap_between_the_boxes() {
+        let l = LayoutNode::Split {
+            dir: SplitDir::Row,
+            sizes: vec![25., 25., 50.],
+            children: vec![pane("a"), pane("b"), pane("c")],
+        };
+        let boxes = GridMotion::target(Some(&l), None, size(px(816.), px(500.)), px(0.), px(8.));
+        let at = |id: &str| {
+            let b = boxes[id].0;
+            (f32::from(b.origin.x), f32::from(b.size.width))
+        };
+        assert_eq!(at("a"), (0., 200.));
+        assert_eq!(at("b"), (208., 200.));
+        assert_eq!(at("c"), (416., 400.));
+    }
+
     #[test]
     fn a_new_pane_grows_from_its_edge_and_zoom_fades_the_rest() {
         let grid = size(px(1000.), px(600.));
-        let one = GridMotion::target(Some(&pane("a")), None, grid, px(6.));
+        let one = GridMotion::target(Some(&pane("a")), None, grid, px(6.), px(1.));
         let two_l = LayoutNode::Split {
             dir: SplitDir::Row,
             sizes: vec![50., 50.],
             children: vec![pane("a"), pane("b")],
         };
-        let two = GridMotion::target(Some(&two_l), None, grid, px(6.));
+        let two = GridMotion::target(Some(&two_l), None, grid, px(6.), px(1.));
         let b = two["b"].0;
         let f = folded(b, grid);
         assert_eq!(f32::from(f.size.width), 0.);
         assert_eq!(f.right(), b.right());
-        let zoomed = GridMotion::target(Some(&two_l), Some("a"), grid, px(6.));
+        let zoomed = GridMotion::target(Some(&two_l), Some("a"), grid, px(6.), px(1.));
         assert_eq!(zoomed["b"].1, 0.);
         assert_eq!(f32::from(zoomed["a"].0.size.width), 988.);
         assert_eq!(one["a"].1, 1.);
@@ -305,14 +327,14 @@ mod tests {
     fn a_change_tweens_and_settles() {
         let grid = size(px(1000.), px(600.));
         let mut m = GridMotion::default();
-        let one = GridMotion::target(Some(&pane("a")), None, grid, px(6.));
+        let one = GridMotion::target(Some(&pane("a")), None, grid, px(6.), px(1.));
         assert!(m.frame("w", "1".into(), one.clone(), grid, false).is_none());
         let two_l = LayoutNode::Split {
             dir: SplitDir::Row,
             sizes: vec![50., 50.],
             children: vec![pane("a"), pane("b")],
         };
-        let two = GridMotion::target(Some(&two_l), None, grid, px(6.));
+        let two = GridMotion::target(Some(&two_l), None, grid, px(6.), px(1.));
         let prefs = |v: &str| {
             let mut m = serde_json::Map::new();
             m.insert("uiMotion".into(), v.into());

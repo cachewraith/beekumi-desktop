@@ -214,9 +214,7 @@ impl Shell {
     /// Forgets the drawer's view and ends its shell in the host.
     pub(super) fn end_drawer_view(&mut self, chat_id: &str) {
         let pty = drawer_pane_id(chat_id);
-        self.host_for(&pty).kill(&pty);
-        self.router.unregister(&pty);
-        self.terminals.remove(&pty);
+        self.end_terminal(&pty);
         self.stop_sent.remove(&pty);
         self.drawer_jobs.remove(&pty);
         self.drawer_grips.remove(chat_id);

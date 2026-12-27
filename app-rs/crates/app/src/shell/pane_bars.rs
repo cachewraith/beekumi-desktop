@@ -129,7 +129,10 @@ impl Shell {
                                 .tab_ring(p.acct)
                                 .child(t!("Run /login"))
                                 .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.host_for(&run).write(&run, "/login\r");
+                                    // Through its view: a CLI still starting gets it once it can.
+                                    if let Some(view) = this.terminals.get(&run) {
+                                        view.update(cx, |v, cx| v.type_input("/login\r", cx));
+                                    }
                                     this.login_started.insert(run.clone());
                                     // Typing goes straight on to the process.
                                     this.focus_pane(&run.clone(), window, cx);

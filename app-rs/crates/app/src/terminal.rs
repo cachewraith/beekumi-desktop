@@ -31,7 +31,7 @@ use gpui_kit::component::input;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use self::start::Moment;
+use self::start::{Gate, Moment, Seen};
 use crate::keys::{self, Mods};
 
 /// Settings → Terminal (`termLineHeight`, `termScrollback`, `termCursor`, `termBlink`,
@@ -352,6 +352,8 @@ pub struct TermCore {
     pub clock: start::Clock,
     /// The program wrote something that can be seen.
     text: AtomicBool,
+    /// What tells whether it reads keys yet.
+    seen: Mutex<Seen>,
 }
 
 /// Whether a prompt line holds text after `data` was typed; `was`: it did before.
@@ -394,6 +396,7 @@ impl TermCore {
             line_open: AtomicBool::new(false),
             clock: start::Clock::default(),
             text: AtomicBool::new(false),
+            seen: Mutex::default(),
         })
     }
 
@@ -422,6 +425,14 @@ impl TermCore {
             drop(term);
             if !answers.is_empty() {
                 (self.writer)(&answers);
+            }
+        }
+        {
+            let now = Instant::now();
+            let mut seen = self.seen.lock().unwrap();
+            seen.wrote = Some(now);
+            if seen.bracketed.is_none() && self.bracketed() {
+                seen.bracketed = Some(now);
             }
         }
         self.bytes.fetch_add(data.len() as u64, Ordering::Relaxed);
@@ -466,6 +477,16 @@ impl TermCore {
         out
     }
 
+    pub fn seen(&self) -> Seen {
+        *self.seen.lock().unwrap()
+    }
+
+    /// The program asked for pastes in brackets.
+    pub fn bracketed(&self) -> bool {
+        let term = self.term.lock();
+        term.mode().contains(TermMode::BRACKETED_PASTE)
+    }
+
     /// The program wrote something that can be seen.
     pub fn has_text(&self) -> bool {
         self.text.load(Ordering::Acquire)
@@ -504,8 +525,7 @@ impl TermCore {
 pub struct TerminalView {
     focus: FocusHandle,
     core: Arc<TermCore>,
-    writer: PaneWriter,
-    resizer: PaneResizer,
+    gate: Arc<Gate>,
     starter: Option<PaneStarter>,
     /// What the pane runs, shown until the program sets a title.
     command: String,
@@ -555,8 +575,7 @@ impl TerminalView {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         core: Arc<TermCore>,
-        writer: PaneWriter,
-        resizer: PaneResizer,
+        gate: Arc<Gate>,
         starter: PaneStarter,
         command: String,
         new_line: Option<&'static str>,
@@ -628,8 +647,7 @@ impl TerminalView {
         Self {
             focus: cx.focus_handle(),
             core,
-            writer,
-            resizer,
+            gate,
             starter: Some(starter),
             command,
             new_line,
@@ -719,7 +737,14 @@ impl TerminalView {
         self.size.0
     }
 
-    fn write(&mut self, bytes: &[u8]) {
+    fn write(&mut self, bytes: &[u8], cx: &mut Context<Self>) {
+        // Valid UTF-8 (every key) passes as is; only a stray byte is replaced.
+        let data = String::from_utf8_lossy(bytes);
+        self.send(&data, |gate| gate.write(&data), cx);
+    }
+
+    /// Sends `data` as `by` does it.
+    fn send(&mut self, data: &str, by: impl FnOnce(&Gate), cx: &mut Context<Self>) {
         // A key shows the cursor at once; it blinks again from here.
         self.blink_from = Instant::now();
         // Typing goes back to the bottom and drops a selection; the grid is locked for that
@@ -728,15 +753,14 @@ impl TerminalView {
             let mut term = self.core.term.lock();
             term.scroll_display(Scroll::Bottom);
             term.selection = None;
+            cx.notify();
         }
-        // Valid UTF-8 (every key) passes as is; only a stray byte is replaced.
-        let data = String::from_utf8_lossy(bytes);
         let open = &self.core.line_open;
         open.store(
-            line_left_open(open.load(Ordering::Relaxed), &data),
+            line_left_open(open.load(Ordering::Relaxed), data),
             Ordering::Relaxed,
         );
-        (self.writer)(&data);
+        by(&self.gate);
         if *TIMING {
             let mut probe = self.core.probe.lock().unwrap();
             if probe.key.is_some() && probe.sent.is_none() {
@@ -746,8 +770,8 @@ impl TerminalView {
     }
 
     /// Types `input` as if from the keyboard (a saved command, #279).
-    pub fn type_input(&mut self, input: &str) {
-        self.write(input.as_bytes());
+    pub fn type_input(&mut self, input: &str, cx: &mut Context<Self>) {
+        self.write(input.as_bytes(), cx);
     }
 
     /// Something may stand at the prompt, typed and not entered.
@@ -778,7 +802,7 @@ impl TerminalView {
             return;
         }
         if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-            self.paste_text(&text);
+            self.paste_text(&text, cx);
         }
     }
 
@@ -799,7 +823,7 @@ impl TerminalView {
                 ));
                 if std::fs::write(&path, &image.bytes).is_ok() {
                     let text = path.to_string_lossy().into_owned();
-                    self.paste_text(&text);
+                    self.paste_text(&text, cx);
                     return true;
                 }
                 return false;
@@ -808,14 +832,11 @@ impl TerminalView {
         false
     }
 
-    fn paste_text(&mut self, text: &str) {
-        let bracketed = self
-            .core
-            .term
-            .lock()
-            .mode()
-            .contains(TermMode::BRACKETED_PASTE);
-        self.write(&keys::paste_bytes(text, bracketed));
+    fn paste_text(&mut self, text: &str, cx: &mut Context<Self>) {
+        let bracketed = self.core.bracketed();
+        let data = keys::paste_bytes(text, bracketed);
+        let data = String::from_utf8_lossy(&data);
+        self.send(&data, |gate| gate.paste(text, bracketed), cx);
     }
 
     fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -840,13 +861,13 @@ impl TerminalView {
             // a Mac, where Ctrl is all the terminal's).
             let pasted = !cfg!(target_os = "macos") && self.paste_image(cx);
             if !pasted {
-                self.write(b"\x16");
+                self.write(b"\x16", cx);
             }
         } else if let (true, Some(new_line)) = (
             k.key == "enter" && m.shift && !m.control && !m.alt,
             self.new_line,
         ) {
-            self.write(new_line.as_bytes());
+            self.write(new_line.as_bytes(), cx);
         } else if m.shift && (k.key == "pageup" || k.key == "pagedown") {
             self.moved = true;
             let page = self.size.1 as i32;
@@ -867,7 +888,7 @@ impl TerminalView {
             else {
                 return;
             };
-            self.write(&bytes);
+            self.write(&bytes, cx);
             if k.key == "enter" {
                 cx.emit(TerminalEvent::Submitted);
             }
@@ -929,7 +950,7 @@ impl TerminalView {
             ctrl: mods.control,
         };
         if let Some(bytes) = mouse::report(button, action, mods, (col, row), m) {
-            (self.writer)(&String::from_utf8_lossy(&bytes));
+            self.gate.write(&String::from_utf8_lossy(&bytes));
         }
     }
 
@@ -1144,7 +1165,7 @@ impl TerminalView {
                 (false, true) => b"\x1bOB",
                 (false, false) => b"\x1b[B",
             };
-            (self.writer)(&String::from_utf8_lossy(
+            self.gate.write(&String::from_utf8_lossy(
                 &key.repeat(lines.unsigned_abs() as usize),
             ));
         } else {
@@ -1232,7 +1253,7 @@ impl TerminalView {
                 }
                 None => {
                     RESIZES.fetch_add(1, Ordering::Relaxed);
-                    (self.resizer)(cols as u16, rows as u16)
+                    self.gate.resize(cols as u16, rows as u16)
                 }
             }
         }
@@ -1715,7 +1736,7 @@ impl EntityInputHandler for TerminalView {
         cx: &mut Context<Self>,
     ) {
         self.marked = None;
-        self.write(text.as_bytes());
+        self.write(text.as_bytes(), cx);
         cx.notify();
     }
 

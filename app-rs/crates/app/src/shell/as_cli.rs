@@ -231,9 +231,7 @@ impl Shell {
                 if this.works(&pane_id) {
                     return this.wait_first(&pane, cx);
                 }
-                this.host_for(&pane_id).kill(&pane_id);
-                this.router.unregister(&pane_id);
-                this.terminals.remove(&pane_id);
+                this.end_terminal(&pane_id);
                 this.ended_at.remove(&pane_id);
                 this.login_started.remove(&pane_id);
                 // Named after its first message, like a chat begun here.

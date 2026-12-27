@@ -6,7 +6,9 @@ colour, its size in pixels and its device attributes, as claude and others do, a
 came back. What is typed shows in its message box, also what was typed before it was up; each
 size the terminal takes later is counted. FAKE_START_ERROR=1 ends it with an error first;
 FAKE_ECHO=1 leaves the answers unread, so they land in the message box (as agy does); FAKE_PRINT=1
-prints a line every 50 ms; FAKE_LOG=<file> gets each screen it draws."""
+prints a line every 50 ms; FAKE_LOG=<file> gets each screen it draws. FAKE_RAW_LATE=<seconds> prints a line
+first and sets raw mode only that much later, as a CLI that loads for a while does; FAKE_GOT=<file>
+gets what was typed, as it came, on Ctrl+D."""
 import os, re, select, signal, sys, termios, time, tty
 
 if sys.argv[1:2] == ["--version"]:
@@ -14,6 +16,9 @@ if sys.argv[1:2] == ["--version"]:
     sys.exit(0)
 fd = sys.stdin.fileno()
 old = termios.tcgetattr(fd)
+if os.environ.get("FAKE_RAW_LATE"):
+    print("Loading…", flush=True)
+    time.sleep(float(os.environ["FAKE_RAW_LATE"]))
 tty.setraw(fd, termios.TCSADRAIN)
 resizes = 0
 
@@ -38,11 +43,15 @@ def out(s):
 def read(wait):
     if not select.select([fd], [], [], wait)[0]:
         return ""
-    return os.read(fd, 4096).decode("utf-8", "replace")
+    data = os.read(fd, 4096).decode("utf-8", "replace")
+    if os.environ.get("FAKE_GOT"):
+        with open(os.environ["FAKE_GOT"], "a", newline="") as got:
+            got.write(data)
+    return data
 
 
 box, got, asked = "", "", time.time()
-out("\x1b]11;?\x1b\\\x1b[14t\x1b[c")
+out("\x1b[?2004h\x1b]11;?\x1b\\\x1b[14t\x1b[c")
 if not os.environ.get("FAKE_ECHO"):
     while "c" not in re.sub(r"\x1b\][^\x1b\x07]*", "", got) and time.time() - asked < 1:
         got += read(0.05)

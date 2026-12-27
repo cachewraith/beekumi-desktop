@@ -160,6 +160,8 @@ pub struct AppState {
     /// Panes made in this run whose terminal was never shown, and when: the host can't have
     /// them (#296).
     pub(super) fresh: ById<Instant>,
+    /// What stands between each terminal and its process ([`crate::terminal::start`]).
+    pub(super) gates: ById<Arc<crate::terminal::start::Gate>>,
     pub(super) chats: ById<Entity<crate::chat_view::ChatView>>,
     /// Each chat's status, for its header dot.
     pub(super) chat_states: ById<beekumi_chat::ChatStatus>,
@@ -295,6 +297,7 @@ impl AppState {
             router,
             terminals: empty!(),
             fresh: empty!(),
+            gates: empty!(),
             chats: empty!(),
             chat_states: empty!(),
             previews: empty!(),

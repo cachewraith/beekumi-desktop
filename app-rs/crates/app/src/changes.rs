@@ -412,7 +412,7 @@ impl ChangesPanel {
         prefs: Prefs,
         shell: WeakEntity<Shell>,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         self.shell = Some(shell);
         let mut changed = false;
         if prefs != self.prefs {
@@ -451,6 +451,7 @@ impl ChangesPanel {
             self.touch();
             cx.notify();
         }
+        changed
     }
 
     /// Another pane: nothing of the last one's stays (its files are committed by path, #140).
