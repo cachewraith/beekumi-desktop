@@ -96,6 +96,10 @@ impl Jira {
                 stage: stage(&f["status"]),
             },
             who: name(&f["assignee"], "displayName"),
+            // The connection knows its user's name.
+            own: false,
+            // A search counts them only together with every comment's text.
+            comments: None,
             labels: labels
                 .iter()
                 .filter_map(Value::as_str)

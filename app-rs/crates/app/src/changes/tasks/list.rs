@@ -1,0 +1,759 @@
+//! The Tasks tab's list (#303): the search, Open / In progress / Done and Mine over the issues,
+//! the ones that have a chat first, each with what that chat does. A row opens its issue; Start
+//! chat, under the pointer or the keyboard, starts one without opening it.
+
+use beekumi_i18n::{mark, t, tn, tr};
+use std::rc::Rc;
+
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+use beekumi_core::task_link::{TaskScope, TaskSource};
+use beekumi_git::GhState;
+use beekumi_tasks::{chats_of, gh_note, grouped, matching, merged, Filter, Row, Stage};
+
+use super::super::ui::{self, z, Btn, Pal};
+use super::super::{now_ms, ChangesPanel};
+use super::{row_id, state_ink, state_word, Tasks};
+use crate::a11y::{ring_shadow, A11y as _};
+use crate::tokens::{cpx, r2, r3};
+
+const FILTERS: [(Filter, &str); 3] = [
+    (Filter::Open, mark!("Open")),
+    (Filter::Doing, mark!("In progress")),
+    (Filter::Done, mark!("Done")),
+];
+
+/// What picking a row of one of the list's choices does.
+type Pick = Rc<dyn Fn(&mut ChangesPanel, &mut Context<ChangesPanel>)>;
+
+/// What the list shows now, as the trackers last answered.
+pub(super) struct Shown {
+    pub in_chat: Vec<Row>,
+    pub rest: Vec<Row>,
+    errors: Vec<(TaskSource, String)>,
+    busy: bool,
+}
+
+/// Whether GitHub's part of a list with others in it may just be missing: this folder has no
+/// repository there. Anything else (gh isn't signed in) is worth a line.
+fn nothing_on_github(e: &str) -> bool {
+    // As `Fail::say` starts it.
+    let e = e.strip_prefix("GitHub: ").unwrap_or(e);
+    gh_note(GhState::NotGithub) == Some(e)
+        || e == t!("This repository has no remote.")
+        || e.starts_with("fatal: not a git repository")
+}
+
+/// Why the list is empty: a title and a line.
+fn none_text(filter: Filter, mine: bool, typed: &str, github_only: bool) -> (String, String) {
+    let (title, line) = match filter {
+        Filter::Doing if github_only => (
+            t!("GitHub has no \u{201c}In progress\u{201d}"),
+            t!("Its issues are only open or done. Linear and Jira have it."),
+        ),
+        _ if !typed.is_empty() => {
+            let line = t!("No issue here matches “{text}”.", text = typed);
+            return (t!("No matches").into(), line);
+        }
+        _ if mine => (
+            t!("Nothing assigned to you"),
+            t!("Turn off Mine to see everyone\u{2019}s issues."),
+        ),
+        Filter::Open => (t!("No open issues"), t!("New issues show up here.")),
+        Filter::Doing => (
+            t!("Nothing in progress"),
+            t!("Issues show up here once someone starts them."),
+        ),
+        Filter::Done => (t!("Nothing done yet"), t!("Finished issues show up here.")),
+    };
+    (title.into(), line.into())
+}
+
+/// The heading over the issues without a chat.
+fn rest_text(filter: Filter) -> &'static str {
+    match filter {
+        Filter::Open => t!("Not started"),
+        Filter::Doing => t!("In progress"),
+        Filter::Done => t!("Done"),
+    }
+}
+
+/// The row the arrow key goes to from `at` of `n`.
+fn step(at: usize, n: usize, key: &str) -> Option<usize> {
+    match key {
+        "down" => (at + 1 < n).then_some(at + 1),
+        "up" => at.checked_sub(1),
+        "home" => (n > 0).then_some(0),
+        "end" => n.checked_sub(1),
+        _ => None,
+    }
+}
+
+impl Tasks {
+    /// Someone else's name, else nothing: one's own would stand on every row.
+    fn who<'a>(&self, r: &'a Row) -> Option<&'a str> {
+        let me = |c: &beekumi_tasks::Connection| c.source == r.source && c.who == r.who;
+        let own = r.own || self.connected().iter().any(me);
+        (!own && !r.who.is_empty()).then_some(r.who.as_str())
+    }
+
+    pub(super) fn shown(&self, cx: &App) -> Shown {
+        let typed = self.query.read(cx).value();
+        let sources = self.shown_sources();
+        let several = sources.len() > 1;
+        let mut errors = vec![];
+        let mut lists: Vec<Vec<Row>> = vec![];
+        let mut busy = self.connections.value.is_none();
+        for source in sources {
+            let Some(slot) = self.lists.get(&source) else {
+                busy = true;
+                continue;
+            };
+            busy |= slot.busy;
+            match &slot.value {
+                Some(Ok(rows)) if source == TaskSource::Github => {
+                    lists.push(matching(rows.clone(), &typed))
+                }
+                Some(Ok(rows)) => lists.push(rows.clone()),
+                Some(Err(e)) if several && source == TaskSource::Github && nothing_on_github(e) => {
+                }
+                Some(Err(e)) => errors.push((source, e.clone())),
+                None => {}
+            }
+        }
+        let (in_chat, rest) = grouped(merged(lists), &self.chats);
+        Shown {
+            in_chat,
+            rest,
+            errors,
+            busy,
+        }
+    }
+}
+
+impl ChangesPanel {
+    pub(super) fn task_list(
+        &mut self,
+        p: &Pal,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let bar = self.tasks_bar(p, cx);
+        let rows = self.task_rows(p, window, cx);
+        let connect = self.tasks.connections.value.is_some() && self.tasks.connected().is_empty();
+        div()
+            .flex()
+            .flex_col()
+            .child(bar)
+            .child(
+                div()
+                    .id("tk-issues")
+                    .track_scroll(&self.tasks.list_scroll)
+                    .flex_1()
+                    .min_h(px(0.))
+                    .overflow_y_scroll()
+                    .px(z(8.))
+                    .pb(z(8.))
+                    .children(rows),
+            )
+            .when(connect, |d| {
+                d.child(
+                    div().flex_none().flex().px(z(9.)).py(z(6.)).child(
+                        ui::btn(
+                            "tk-connect",
+                            t!("Connect Linear or Jira"),
+                            Btn::Ghost,
+                            true,
+                            p,
+                        )
+                        .tab_ring(p.acct)
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.with_shell_window(window, cx, |s, window, cx| {
+                                s.open_integrations(window, cx)
+                            })
+                        })),
+                    ),
+                )
+            })
+    }
+
+    fn tasks_bar(&mut self, p: &Pal, cx: &mut Context<Self>) -> Div {
+        let (filter, mine) = (self.tasks.filter, self.tasks.mine);
+        let states = ui::seg("tk-states", p)
+            .role(Role::TabList)
+            .aria_label(t!("Status"))
+            .children(FILTERS.map(|(f, label)| {
+                ui::seg_btn(format!("tk-is-{label}"), tr(label), f == filter, 8., 12., p)
+                    .tab_ring(p.acct)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.tasks.list_scroll.set_offset(Point::default());
+                        this.choose(cx, |t| t.filter = f)
+                    }))
+            }));
+        let ink = if mine { p.tx } else { p.mu };
+        let tx = p.tx;
+        let whose = div()
+            .id("tk-mine")
+            .a11y_toggle(t!("Only issues assigned to me"), mine)
+            .tab_ring(p.acct)
+            .relative()
+            .ml_auto()
+            .flex_none()
+            .h(z(crate::tokens::CTL))
+            .px(z(10.))
+            .flex()
+            .items_center()
+            .gap(z(6.))
+            .rounded(r2())
+            .text_size(z(12.))
+            .text_color(ink)
+            .cursor_pointer()
+            .hover(move |s| s.text_color(tx))
+            .child(crate::motion::glow(mine.then_some(p.fill2), p.fill2, r2()))
+            .child(ui::icon("User", true, ink))
+            .child(t!("Mine"))
+            .tooltip(|window, cx| {
+                crate::tooltip::tip(t!("Only issues assigned to me")).build(window, cx)
+            })
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.tasks.list_scroll.set_offset(Point::default());
+                this.choose(cx, |t| t.mine = !mine)
+            }));
+        let mut picks = vec![];
+        let sources = self.tasks.sources();
+        if sources.len() > 1 {
+            let now = self.tasks.source;
+            let all = std::iter::once(None).chain(sources.into_iter().map(Some));
+            let rows = all.map(|s| {
+                let run = move |this: &mut Self, cx: &mut Context<Self>| {
+                    this.choose(cx, |t| t.source = s)
+                };
+                let label = s.map_or(t!("All sources").to_string(), |s| s.label().to_string());
+                (label, s == now, Rc::new(run) as Pick)
+            });
+            picks.push(task_chip("tk-source", t!("Source"), rows.collect(), p, cx));
+        }
+        picks.extend(self.scope_pick(p, cx));
+        div()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .pl(z(12.))
+                    .pr(z(8.))
+                    .py(z(4.))
+                    .flex()
+                    .items_center()
+                    .gap(z(4.))
+                    .child(ui::search(&self.tasks.query, p))
+                    .child(
+                        ui::icon_btn("tk-refresh", "Restart", t!("Refresh"), true, p)
+                            .tab_ring(p.acct)
+                            .on_click(cx.listener(|this, _, _, cx| this.bump(cx))),
+                    ),
+            )
+            .child(
+                div()
+                    .px(z(12.))
+                    .pt(z(4.))
+                    .pb(z(8.))
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(z(8.))
+                    .child(states)
+                    .child(whose),
+            )
+            .when(!picks.is_empty(), |d| {
+                d.child(
+                    div()
+                        .px(z(8.))
+                        .pb(z(4.))
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .children(picks),
+                )
+            })
+    }
+
+    /// The Linear team or Jira project, once that source is picked; this project remembers it.
+    fn scope_pick(&mut self, p: &Pal, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let source = self.tasks.source.filter(|s| *s != TaskSource::Github)?;
+        self.pane.as_ref()?;
+        let (what, all) = if source == TaskSource::Linear {
+            (t!("Team"), t!("All teams"))
+        } else {
+            (t!("Project"), t!("All projects"))
+        };
+        let now = self.scope_of(source);
+        let mut scopes: Vec<TaskScope> = match self.tasks.scopes.get(&source)?.value.as_ref() {
+            Some(Ok(s)) => s.clone(),
+            // The list says what is wrong; the remembered one can still be let go.
+            _ => vec![],
+        };
+        // Its team was renamed, or can't be seen any more: still what is chosen.
+        if let Some(n) = now.as_ref().filter(|n| scopes.iter().all(|s| s.id != n.id)) {
+            scopes.insert(0, n.clone());
+        }
+        let now = now.map(|n| n.id);
+        let rows = std::iter::once(None)
+            .chain(scopes.into_iter().map(Some))
+            .map(|scope| {
+                let label = scope.as_ref().map_or(all.to_string(), |s| s.name.clone());
+                let on = scope.as_ref().map(|s| &s.id) == now.as_ref();
+                let run = move |this: &mut Self, cx: &mut Context<Self>| {
+                    let Some(pane) = this.pane.as_ref().map(|p| p.id.clone()) else {
+                        return;
+                    };
+                    let scope = scope.clone();
+                    this.with_shell(cx, move |s, cx| s.set_task_scope(&pane, source, scope, cx));
+                };
+                (label, on, Rc::new(run) as Pick)
+            })
+            .collect();
+        Some(task_chip("tk-scope", what, rows, p, cx))
+    }
+
+    /// The list's lines, each a child of what scrolls, so the arrows can bring one into view.
+    fn task_rows(
+        &mut self,
+        p: &Pal,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let shown = self.tasks.shown(cx);
+        let sources = self.tasks.shown_sources();
+        let mut out: Vec<AnyElement> = vec![];
+        if let Some(e) = self.tasks.start_error.clone().filter(|_| !self.tasks.open) {
+            let said = div()
+                .id("tk-start-err")
+                .role(Role::Alert)
+                .px(z(12.))
+                .py(z(6.));
+            out.push(said.child(ui::hint(e, true, p)).into_any_element());
+        }
+        let empty = shown.in_chat.is_empty() && shown.rest.is_empty();
+        for (source, e) in &shown.errors {
+            out.push(self.trouble(*source, e, empty, p, cx));
+        }
+        if empty {
+            if shown.busy {
+                out.push(
+                    ui::empty(t!("Asking\u{2026}"), p)
+                        .px(z(12.))
+                        .into_any_element(),
+                );
+            } else if shown.errors.is_empty() {
+                let typed = self.tasks.query.read(cx).value().trim().to_string();
+                let github_only = sources == [TaskSource::Github];
+                let (title, line) =
+                    none_text(self.tasks.filter, self.tasks.mine, &typed, github_only);
+                out.push(nothing(title, line, p).into_any_element());
+            }
+            self.tasks.row_focus.clear();
+            return out;
+        }
+        let heading = |text: &'static str| {
+            div()
+                .px(z(12.))
+                .pt(z(12.))
+                .pb(z(4.))
+                .text_size(z(12.))
+                .text_color(p.fa)
+                .child(text)
+                .into_any_element()
+        };
+        let with = shown.in_chat.len();
+        let rows: Vec<Row> = shown.in_chat.into_iter().chain(shown.rest).collect();
+        // Where each row is among the children, and what takes the keyboard there.
+        let mut at = out.len();
+        let stops: Vec<(usize, FocusHandle)> = rows
+            .iter()
+            .enumerate()
+            .map(|(i, r)| {
+                at += usize::from(with > 0 && (i == 0 || i == with));
+                let focus = (self.tasks.row_focus.entry(row_id(r)))
+                    .or_insert_with(|| cx.focus_handle().tab_stop(true));
+                at += 1;
+                (at - 1, focus.clone())
+            })
+            .collect();
+        let ids: std::collections::HashSet<String> = rows.iter().map(row_id).collect();
+        self.tasks.row_focus.retain(|id, _| ids.contains(id));
+        let stops = Rc::new(stops);
+        let several = sources.len() > 1;
+        for (i, r) in rows.into_iter().enumerate() {
+            if with > 0 && i == 0 {
+                out.push(heading(t!("In a chat")));
+            }
+            if with > 0 && i == with {
+                out.push(heading(rest_text(self.tasks.filter)));
+            }
+            out.push(self.task_row(r, i, &stops, several, p, window, cx));
+        }
+        out
+    }
+
+    /// What went wrong with a tracker, and Try again: alone in the list, or over what the
+    /// others gave.
+    fn trouble(
+        &self,
+        source: TaskSource,
+        e: &str,
+        alone: bool,
+        p: &Pal,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let kind = if alone { Btn::Plain } else { Btn::Ghost };
+        let again = ui::btn(
+            format!("tk-again-{}", source.as_str()),
+            t!("Try again"),
+            kind,
+            true,
+            p,
+        )
+        .tab_ring(p.acct)
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.choose(cx, |t| {
+                t.lists.remove(&source);
+            })
+        }));
+        let el = if alone {
+            let title = t!("Can’t read issues from {label}", label = source.label());
+            nothing(title, e.to_string(), p).child(div().mt(z(14.)).child(again))
+        } else {
+            div()
+                .px(z(12.))
+                .py(z(6.))
+                .child(ui::hint(e.to_string(), true, p))
+                .child(div().flex().ml(z(-11.)).child(again))
+        };
+        el.id(SharedString::from(format!("tk-err-{}", source.as_str())))
+            .role(Role::Alert)
+            .into_any_element()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn task_row(
+        &mut self,
+        r: Row,
+        i: usize,
+        stops: &Rc<Vec<(usize, FocusHandle)>>,
+        several: bool,
+        p: &Pal,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let id = row_id(&r);
+        let group = SharedString::from(id.clone());
+        let its = chats_of(&r, &self.tasks.chats);
+        let chat = its.first().map(|c| c.state);
+        let said = chat.and_then(state_word);
+        let starting =
+            (self.tasks.starting.as_ref()).is_some_and(|s| s.source == r.source && s.key == r.key);
+        let focus = stops[i].1.clone();
+        let keyed = focus.is_focused(window) && window.last_input_was_keyboard();
+        let when = (r.updated).map(|t| super::super::history::ago(t, now_ms()));
+        let (tx, mu, ring) = (p.tx, p.mu, p.acct);
+        let title = div()
+            .flex_1()
+            .min_w(px(0.))
+            .truncate()
+            .text_size(z(13.))
+            .line_height(z(18.))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(if keyed { tx } else { tx.opacity(0.86) })
+            .group_hover(group.clone(), move |s| s.text_color(tx))
+            .child(r.title.clone());
+        let facts = div()
+            .flex_1()
+            .min_w(px(0.))
+            .overflow_hidden()
+            .flex()
+            .items_center()
+            .gap(z(10.))
+            .whitespace_nowrap()
+            .child(div().flex_none().child(r.key.clone()))
+            .children(kinds(&r.labels, p))
+            .children(
+                self.tasks
+                    .who(&r)
+                    .map(|w| div().flex_none().child(w.to_string())),
+            )
+            .when(several, |d| {
+                d.child(div().flex_none().child(r.source.label()))
+            })
+            .children(r.comments.filter(|n| *n > 0).map(|n| {
+                div()
+                    .flex_none()
+                    .child(tn!(n, "{n} comment", "{n} comments"))
+            }));
+        let line = div()
+            .mt(z(3.))
+            .flex()
+            .items_center()
+            .gap(z(10.))
+            .text_size(z(12.))
+            .line_height(z(16.))
+            .text_color(if keyed { mu } else { p.fa })
+            .group_hover(group.clone(), move |s| s.text_color(mu))
+            .child(facts)
+            .children(chat.zip(said).map(|(s, word)| {
+                div()
+                    .flex_none()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(state_ink(s, p, cx))
+                    .child(word)
+            }));
+        let can = self.can_start().0 && chat.is_none() && r.status.stage != Stage::Done;
+        let free = self.tasks.starting.is_none();
+        let start = (can && (free || starting)).then(|| {
+            let row = r.clone();
+            let (lit, press) = (p.bg.blend(p.fill2), p.tx.opacity(crate::tokens::PRESS));
+            div()
+                .id("tk-start-row")
+                .a11y_button(t!("Start a chat for {key}", key = r.key))
+                .tab_ring(ring)
+                .absolute()
+                .right(z(9.))
+                .bottom(z(7.))
+                .h(z(22.))
+                .px(z(9.))
+                .flex()
+                .items_center()
+                .rounded(r2())
+                .bg(lit)
+                .text_size(z(12.))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(tx)
+                .cursor_pointer()
+                .when(!keyed && !starting, |d| d.opacity(0.))
+                .group_hover(group.clone(), |s| s.opacity(1.))
+                .focus_visible(move |s| s.opacity(1.).shadow(ring_shadow(ring)))
+                .child(crate::motion::glow(None, press, r2()))
+                .child(if starting {
+                    t!("Starting\u{2026}")
+                } else {
+                    t!("Start chat")
+                })
+                // The row under it stays shut.
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    this.start_from_row(&row, window, cx)
+                }))
+        });
+        let label = match said {
+            Some(word) => format!("{} {}, {}, {word}", r.key, r.title, r.status.name),
+            None => format!("{} {}, {}", r.key, r.title, r.status.name),
+        };
+        let dens = crate::theme::density(cx);
+        let ring_icon = ring_mark(r.status.stage, p, cx);
+        let stops = stops.clone();
+        div()
+            .id(SharedString::from(id))
+            .group(group)
+            .role(Role::Button)
+            .aria_label(label)
+            .track_focus(&focus)
+            .focus_visible(move |s| s.shadow(ring_shadow(ring)))
+            .relative()
+            .flex_none()
+            .mb(z(2.))
+            .min_h(z(crate::tokens::ROW2 * dens))
+            .px(z(12.))
+            .py(z(7. * dens))
+            .flex()
+            .items_center()
+            .gap(z(10.))
+            .rounded(r3())
+            .cursor_pointer()
+            .active(|s| s.opacity(0.75))
+            .child(div().self_start().mt(z(1.)).child(ring_icon))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(z(10.))
+                            .child(title)
+                            .children(when.map(|w| {
+                                div()
+                                    .flex_none()
+                                    .text_size(z(12.))
+                                    .line_height(z(18.))
+                                    .text_color(p.fa)
+                                    .child(w)
+                            })),
+                    )
+                    .child(line),
+            )
+            .children(start)
+            .on_key_down(cx.listener(move |this, e: &KeyDownEvent, window, cx| {
+                if e.keystroke.modifiers.modified() {
+                    return;
+                }
+                let Some(to) = step(i, stops.len(), &e.keystroke.key) else {
+                    return;
+                };
+                let (child, focus) = &stops[to];
+                this.tasks.list_scroll.scroll_to_item(*child);
+                window.focus(focus, cx);
+                cx.stop_propagation();
+            }))
+            .on_click(
+                cx.listener(move |this, _, window, cx| this.open_issue(r.clone(), window, cx)),
+            )
+            .into_any_element()
+    }
+}
+
+/// An empty list's words, in its middle.
+pub(super) fn nothing(
+    title: impl Into<SharedString>,
+    line: impl Into<SharedString>,
+    p: &Pal,
+) -> Div {
+    div()
+        .px(z(24.))
+        .py(z(48.))
+        .flex()
+        .flex_col()
+        .items_center()
+        .text_center()
+        .text_size(z(13.))
+        .line_height(z(20.))
+        .text_color(p.mu)
+        .child(
+            div()
+                .mb(z(4.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(p.tx)
+                .child(title.into()),
+        )
+        .child(line.into())
+}
+
+/// The ring before an issue: empty to do, half filled in progress, a tick when done.
+pub(super) fn ring_mark(stage: Stage, p: &Pal, cx: &App) -> Div {
+    let ink = match stage {
+        Stage::Todo => p.fa,
+        Stage::Doing => crate::theme::working(cx),
+        Stage::Done => p.ok,
+    };
+    div().flex_none().size(z(16.)).p(z(1.)).child(
+        div()
+            .relative()
+            .size_full()
+            .rounded_full()
+            .border(cpx(1.6))
+            .border_color(ink)
+            .flex()
+            .items_center()
+            .justify_center()
+            .map(|d| match stage {
+                Stage::Todo => d,
+                Stage::Doing => d.child(div().ml(z(3.)).w(z(3.)).h(z(6.)).rounded_r(z(3.)).bg(ink)),
+                Stage::Done => d.children(crate::icons::named("Check", z(9.), ink)),
+            }),
+    )
+}
+
+/// The labels, each with a dot: red for a bug, blue for something new.
+pub(super) fn kinds(list: &[String], p: &Pal) -> Vec<Div> {
+    list.iter()
+        .map(|l| {
+            let ink = match l.to_lowercase().as_str() {
+                "bug" => p.err,
+                "enhancement" | "feature" => p.cy,
+                _ => p.fa,
+            };
+            div()
+                .flex_none()
+                .max_w_full()
+                .flex()
+                .items_center()
+                .gap(z(5.))
+                .child(div().flex_none().size(z(6.)).rounded_full().bg(ink))
+                .child(div().min_w(px(0.)).truncate().child(l.clone()))
+        })
+        .collect()
+}
+
+/// One of the list's choices: the current row's word, opening the rest.
+fn task_chip(
+    id: &'static str,
+    label: &'static str,
+    rows: Vec<(String, bool, Pick)>,
+    p: &Pal,
+    cx: &mut Context<ChangesPanel>,
+) -> AnyElement {
+    let now = rows.iter().find(|r| r.1).or(rows.first());
+    let word = now.map_or(String::new(), |r| r.0.clone());
+    let this = cx.entity().downgrade();
+    ui::chip(id, word, label, p, move |at, keys, _, cx| {
+        let picks: Vec<Pick> = rows.iter().map(|r| r.2.clone()).collect();
+        let me = this.clone();
+        let choice = crate::shell::Choice {
+            label,
+            items: rows.iter().map(|r| (r.0.clone(), None, r.1)).collect(),
+            run: Box::new(move |i, _, cx| {
+                let _ = me.update(cx, |this, cx| (picks[i])(this, cx));
+            }),
+        };
+        let _ = this.update(cx, |this, cx| this.offer(choice, at, keys, cx));
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use beekumi_tasks::Fail;
+    use core::prelude::v1::test;
+
+    #[test]
+    fn a_folder_off_github_is_silent_only_beside_other_sources() {
+        let said = |s: &str| nothing_on_github(&Fail::Said(s.into()).say(TaskSource::Github));
+        assert!(said(gh_note(GhState::NotGithub).unwrap()));
+        assert!(said("This repository has no remote."));
+        assert!(!said(gh_note(GhState::SignedOut).unwrap()));
+        assert!(!said("HTTP 502"));
+    }
+
+    #[test]
+    fn an_empty_list_says_what_is_empty() {
+        let title = |f, mine, typed: &str, github| none_text(f, mine, typed, github).0;
+        assert_eq!(title(Filter::Open, false, "", true), "No open issues");
+        assert_eq!(
+            title(Filter::Doing, false, "", false),
+            "Nothing in progress"
+        );
+        assert_eq!(title(Filter::Done, false, "", true), "Nothing done yet");
+        assert_eq!(
+            title(Filter::Open, true, "", true),
+            "Nothing assigned to you"
+        );
+        // Neither a search nor Mine is why GitHub has nothing in progress.
+        for (mine, typed) in [(false, ""), (true, ""), (false, "x")] {
+            assert!(title(Filter::Doing, mine, typed, true).contains("GitHub has no"));
+        }
+        let (t, line) = none_text(Filter::Done, true, "log in", false);
+        assert_eq!(t, "No matches");
+        assert!(line.contains("log in"));
+    }
+
+    #[test]
+    fn arrows_stop_at_the_ends() {
+        assert_eq!(step(0, 3, "down"), Some(1));
+        assert_eq!(step(2, 3, "down"), None);
+        assert_eq!(step(0, 3, "up"), None);
+        assert_eq!(step(2, 3, "home"), Some(0));
+        assert_eq!(step(0, 3, "end"), Some(2));
+        assert_eq!(step(0, 3, "a"), None);
+    }
+}

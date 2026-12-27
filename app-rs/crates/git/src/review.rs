@@ -97,7 +97,8 @@ pub const ISSUES_LIMIT: usize = 50;
 const URL_MAX: usize = 2000;
 
 const PR_FIELDS: &str = "--json=number,title,body,state,isDraft,url,headRefName,baseRefName,reviewDecision,statusCheckRollup,reviews,comments,mergeable";
-const ISSUE_LIST_FIELDS: &str = "--json=number,title,labels,author,updatedAt,url";
+/// What [`parse_issue_list`] reads, from GitHub's own answer; null where issues are turned off.
+const ISSUE_LIST_JQ: &str = "--jq=.data.repository | if .hasIssuesEnabled then [.issues.nodes[] | {number, title, updatedAt, url, author, labels: .labels.nodes, comments: .comments.totalCount, own: .viewerDidAuthor}] else null end";
 const ISSUE_FIELDS: &str = "--json=number,title,body,author,labels,comments,url,state";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -185,6 +186,10 @@ pub struct IssueRow {
     /// ISO time, or empty.
     pub updated_at: String,
     pub url: String,
+    /// How many comments it has.
+    pub comments: Option<usize>,
+    /// The signed-in user wrote it.
+    pub own: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -380,6 +385,9 @@ pub fn parse_pr_view(json: &str) -> Result<PrView, String> {
 /// `gh issue list --json …` output; rows without a number are dropped.
 pub fn parse_issue_list(json: &str) -> Result<Vec<IssueRow>, String> {
     let v: Value = serde_json::from_str(json).map_err(|_| t!("gh's answer could not be read."))?;
+    if v.is_null() {
+        return Err(t!("This repository has issues turned off on GitHub.").into());
+    }
     let rows = v.as_array().ok_or(t!("gh's answer is not a list."))?;
     Ok(rows
         .iter()
@@ -392,6 +400,8 @@ pub fn parse_issue_list(json: &str) -> Result<Vec<IssueRow>, String> {
                 author: login(r),
                 updated_at: time(r, "updatedAt"),
                 url: safe_url(text(r, "url"), true).unwrap_or_default(),
+                comments: r["comments"].as_u64().map(|n| n as usize),
+                own: r["own"] == true,
             })
         })
         .collect())
@@ -494,6 +504,20 @@ pub fn pr_view(run: &dyn GitRunner, gh: &dyn GitRunner, cwd: &Path) -> Result<Pr
     }
 }
 
+/// The question [`issue_list`] asks. `gh issue list` can only count comments by reading them all
+/// (three times the wait on a busy repository) and doesn't say who "you" are.
+fn issues_query(closed: bool, mine: bool) -> String {
+    let state = if closed { "CLOSED" } else { "OPEN" };
+    let (var, by) = if mine {
+        (",$who:String!", ",filterBy:{assignee:$who}")
+    } else {
+        ("", "")
+    };
+    format!(
+        "query=query($owner:String!,$name:String!{var}){{repository(owner:$owner,name:$name){{hasIssuesEnabled issues(first:{ISSUES_LIMIT},states:{state}{by},orderBy:{{field:UPDATED_AT,direction:DESC}}){{nodes{{number title updatedAt url viewerDidAuthor author{{login}} labels(first:20){{nodes{{name}}}} comments{{totalCount}}}}}}}}}}"
+    )
+}
+
 /// The repository's open (or closed) issues, newest activity first, at most [`ISSUES_LIMIT`];
 /// `mine`: only those assigned to the signed-in user.
 pub fn issue_list(
@@ -512,16 +536,20 @@ pub fn issue_list(
             })
         }
     };
-    let repo = format!("--repo={repo}");
-    let state = if closed {
-        "--state=closed"
-    } else {
-        "--state=open"
-    };
-    let limit = format!("--limit={ISSUES_LIMIT}");
-    let mut args = vec!["issue", "list", &repo, state, &limit, ISSUE_LIST_FIELDS];
+    const API: [&str; 2] = ["api", "--hostname=github.com"];
+    let (owner, name) = repo.split_once('/').unwrap_or_default();
+    let query = issues_query(closed, mine);
+    let mut vars = vec![query, format!("owner={owner}"), format!("name={name}")];
     if mine {
-        args.push("--assignee=@me");
+        let me = gh
+            .run(&[API[0], API[1], "user", "--jq=.login"], cwd, true)
+            .map_err(|e| gh_error(&e))?;
+        vars.push(format!("who={}", me.trim()));
+    }
+    let mut args = vec![API[0], API[1], "graphql", ISSUE_LIST_JQ];
+    for v in &vars {
+        // `-f`, not `-F`: a value is a string, whatever it looks like.
+        args.extend(["-f", v]);
     }
     match gh.run(&args, cwd, true) {
         Ok(out) => Ok(IssueList {
@@ -718,7 +746,7 @@ mod tests {
     fn parses_issues() {
         let list = parse_issue_list(
             r#"[
-              {"number": 7, "title": "Crash on start", "labels": [{"name": "bug", "color": "d73a4a"}], "author": {"login": "dee"}, "updatedAt": "2026-12-03T09:00:00Z", "url": "https://github.com/acme/app/issues/7"},
+              {"number": 7, "title": "Crash on start", "labels": [{"name": "bug", "color": "d73a4a"}], "author": {"login": "dee"}, "updatedAt": "2026-12-03T09:00:00Z", "url": "https://github.com/acme/app/issues/7", "comments": 3, "own": true},
               {"title": "no number"},
               {"number": 8, "title": "Docs", "labels": [], "author": {"login": "app/bot"}, "updatedAt": "", "url": "file:///etc/passwd"}
             ]"#,
@@ -728,6 +756,9 @@ mod tests {
         assert_eq!(list[0].labels, ["bug"]);
         assert_eq!(list[0].author, "dee");
         assert_eq!(list[1].url, "");
+        assert_eq!((list[0].comments, list[0].own), (Some(3), true));
+        assert_eq!((list[1].comments, list[1].own), (None, false));
+        assert!(parse_issue_list("null").unwrap_err().contains("turned off"));
         assert!(parse_issue_list(r#"{"number":1}"#).is_err());
 
         let one = parse_issue_view(
@@ -776,7 +807,8 @@ mod tests {
             match args[0] {
                 "auth" => Ok(String::new()),
                 "pr" => Ok(PR_JSON.into()),
-                "issue" if args[1] == "list" => Ok("[]".into()),
+                "api" if args[2] == "user" => Ok("ann\n".into()),
+                "api" => Ok("[]".into()),
                 _ => Ok(r#"{"number":5}"#.into()),
             }
         };
@@ -789,15 +821,21 @@ mod tests {
             ["pr", "view", "--repo=acme/app", PR_FIELDS, "--", "feat/x"]
         );
         issue_list(&g, &gh, Path::new("/r"), true, false).unwrap();
+        let query = issues_query(true, false);
+        assert!(query.contains("states:CLOSED") && !query.contains("$who"));
         assert_eq!(
             seen.borrow().last().unwrap(),
             &[
-                "issue",
-                "list",
-                "--repo=acme/app",
-                "--state=closed",
-                "--limit=50",
-                ISSUE_LIST_FIELDS
+                "api",
+                "--hostname=github.com",
+                "graphql",
+                ISSUE_LIST_JQ,
+                "-f",
+                query.as_str(),
+                "-f",
+                "owner=acme",
+                "-f",
+                "name=app"
             ]
         );
         assert_eq!(issue_view(&g, &gh, Path::new("/r"), 5).unwrap().number, 5);
@@ -807,10 +845,9 @@ mod tests {
         );
         assert!(issue_view(&g, &gh, Path::new("/r"), 0).is_err());
         issue_list(&g, &gh, Path::new("/r"), false, true).unwrap();
-        assert_eq!(
-            seen.borrow().last().unwrap().last().unwrap(),
-            "--assignee=@me"
-        );
+        let last = seen.borrow().last().unwrap().clone();
+        assert!(last[5].contains("assignee:$who") && last[5].contains("states:OPEN"));
+        assert_eq!(last.last().unwrap(), "who=ann");
         issue_set_closed(&gh, Path::new("/r"), "acme/app", 5, true).unwrap();
         assert_eq!(
             seen.borrow().last().unwrap(),

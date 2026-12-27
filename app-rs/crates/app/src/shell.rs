@@ -4748,6 +4748,9 @@ impl Shell {
             cx.notify();
             return true;
         }
+        if self.leave_issue(window, cx) {
+            return true;
+        }
         self.close_panel_over(window, cx)
     }
 

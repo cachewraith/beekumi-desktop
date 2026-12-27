@@ -20,8 +20,8 @@ const ME: &str = "query { viewer { name email organization { name } } }";
 const WORKSPACE: &str = "query { organization { urlKey } }";
 const TEAMS: &str =
     "query($after: String) { teams(first: 100, after: $after) { nodes { id key name } pageInfo { hasNextPage endCursor } } }";
-const LIST: &str = "query($filter: IssueFilter, $first: Int) { issues(filter: $filter, first: $first, orderBy: updatedAt) { nodes { identifier title url updatedAt state { name type } assignee { displayName } labels(first: 10) { nodes { name } } } } }";
-const ISSUE: &str = "query($id: String!) { issue(id: $id) { identifier title url updatedAt description state { name type } assignee { displayName } creator { displayName } labels(first: 20) { nodes { name } } comments(first: 100) { nodes { body createdAt user { displayName } botActor { name } } } } }";
+const LIST: &str = "query($filter: IssueFilter, $first: Int) { issues(filter: $filter, first: $first, orderBy: updatedAt) { nodes { identifier title url updatedAt state { name type } assignee { displayName isMe } labels(first: 10) { nodes { name } } } } }";
+const ISSUE: &str = "query($id: String!) { issue(id: $id) { identifier title url updatedAt description state { name type } assignee { displayName isMe } creator { displayName } labels(first: 20) { nodes { name } } comments(first: 100) { nodes { body createdAt user { displayName } botActor { name } } } } }";
 const STATES: &str = "query($id: String!) { issue(id: $id) { state { id } team { states(first: 100) { nodes { id name type position } } } } }";
 const UPDATE: &str = "mutation($id: String!, $state: String!) { issueUpdate(id: $id, input: { stateId: $state }) { success } }";
 
@@ -123,10 +123,13 @@ fn row(v: &Value) -> Option<Row> {
             stage: stage(v["state"]["type"].as_str().unwrap_or("")),
         },
         who: name(&v["assignee"], "displayName"),
+        own: v["assignee"]["isMe"] == true,
         labels: nodes(&v["labels"])
             .iter()
             .map(|l| name(l, "name"))
             .collect(),
+        // Its list could only give the comments themselves, against the hourly limit.
+        comments: None,
         updated: v["updatedAt"].as_str().and_then(when),
         url: if url.starts_with(SITE) && !url.contains(char::is_whitespace) {
             url.to_string()
@@ -289,7 +292,7 @@ mod tests {
     }
 
     /// Left open: a test adds fields or the last brace.
-    const ISSUE_JSON: &str = r#"{"identifier":"ENG-12","title":"Fix\nlogin","url":"https://linear.app/acme/issue/ENG-12/fix","updatedAt":"2026-01-02T03:04:05.000Z","state":{"name":"In Progress","type":"started"},"assignee":{"displayName":"mia"},"labels":{"nodes":[{"name":"Bug"}]}"#;
+    const ISSUE_JSON: &str = r#"{"identifier":"ENG-12","title":"Fix\nlogin","url":"https://linear.app/acme/issue/ENG-12/fix","updatedAt":"2026-01-02T03:04:05.000Z","state":{"name":"In Progress","type":"started"},"assignee":{"displayName":"mia","isMe":true},"labels":{"nodes":[{"name":"Bug"}]}"#;
 
     #[test]
     fn lists_with_the_key_as_it_is_and_the_search_as_a_variable() {
@@ -310,6 +313,7 @@ mod tests {
         let r = &rows[0];
         assert_eq!((r.key.as_str(), r.title.as_str()), ("ENG-12", "Fix login"));
         assert_eq!((r.who.as_str(), r.status.stage), ("mia", Stage::Doing));
+        assert!(r.own);
         assert_eq!(
             (r.labels[0].as_str(), r.updated),
             ("Bug", Some(1_767_323_045_000))
