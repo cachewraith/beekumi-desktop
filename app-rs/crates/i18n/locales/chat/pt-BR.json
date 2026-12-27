@@ -436,5 +436,13 @@
     "other": "{n} modelos"
   },
   "microphone": "microfone",
-  "{d} ({n} times)": "{d} ({n} vezes)"
+  "{d} ({n} times)": "{d} ({n} vezes)",
+  "open chat": "chat aberto",
+  "closed chat": "chat fechado",
+  "the project’s chats": "os chats do projeto",
+  "chat {title}": "o chat {title}",
+  "chats for “{words}”": "os chats por “{words}”",
+  "Open chat {title}": "Abrir o chat {title}",
+  "Chats this message names": "Chats citados nesta mensagem",
+  "Files and chats": "Arquivos e chats"
 }

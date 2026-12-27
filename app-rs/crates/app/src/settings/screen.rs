@@ -3,9 +3,8 @@
 //! sheet, hairlines between rows, soft fills on controls, colour only for state.
 
 use crate::tokens::cpx;
-use std::cell::RefCell;
 use std::collections::HashMap;
-use std::sync::{Arc, OnceLock};
+use std::sync::OnceLock;
 
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _};
@@ -13,6 +12,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::a11y::A11y as _;
+use crate::colour_icon::{colour_icon, Drawing};
 
 /// CSS px that follow the app zoom.
 pub(crate) fn z(v: f32) -> Rems {
@@ -322,10 +322,6 @@ fn provider_logos() -> &'static HashMap<String, (String, f64, f64)> {
     })
 }
 
-thread_local! {
-    static LOGO_IMAGES: RefCell<HashMap<String, Arc<Image>>> = RefCell::new(HashMap::new());
-}
-
 /// A CLI's mark in its own colours (`ProviderLogo`), the name's letter when it has none. A
 /// brand mark is not a stroke icon: it is drawn as the sidebar draws it.
 pub(crate) fn provider_logo(cli: &str, name: &str, size: f32, cx: &App) -> AnyElement {
@@ -336,21 +332,12 @@ pub(crate) fn provider_logo(cli: &str, name: &str, size: f32, cx: &App) -> AnyEl
 }
 
 /// A brand mark from its SVG body and view box, in its own colours (`currentColor`: the text's).
-pub(crate) fn brand_mark(body: &str, w: f64, h: f64, size: f32, cx: &App) -> AnyElement {
-    let c = Rgba::from(cx.theme().foreground);
-    let b = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
-    let color = format!("#{:02x}{:02x}{:02x}", b(c.r), b(c.g), b(c.b));
-    let svg = format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="32" height="32" viewBox="0 0 {w} {h}">{}</svg>"#,
-        body.replace("currentColor", &color)
-    );
-    let image = LOGO_IMAGES.with(|m| {
-        m.borrow_mut()
-            .entry(svg.clone())
-            .or_insert_with(|| Arc::new(Image::from_bytes(ImageFormat::Svg, svg.into_bytes())))
-            .clone()
-    });
-    img(image).size(z(size)).flex_none().into_any_element()
+pub(crate) fn brand_mark(body: &'static str, w: f64, h: f64, size: f32, cx: &App) -> AnyElement {
+    let drawing = Drawing {
+        body,
+        view: [0., 0., w, h],
+    };
+    colour_icon(drawing, size, cx.theme().foreground, None, false)
 }
 
 /// A dialog over the window (`.dlg`): a dimmed backdrop that closes it when clicked, the

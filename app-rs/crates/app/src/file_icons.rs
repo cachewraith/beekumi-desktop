@@ -61,6 +61,15 @@ pub fn file(name: &str, size: f32, ink: Hsla) -> AnyElement {
     }
 }
 
+/// The folders' drawings, for the test that draws every icon.
+#[cfg(test)]
+pub(crate) fn bundled_drawings() -> Vec<(String, crate::colour_icon::Drawing)> {
+    folders()
+        .iter()
+        .map(|(n, i)| (n.clone(), i.drawing()))
+        .collect()
+}
+
 pub fn folder(name: &str, open: bool, size: f32, ink: Hsla) -> AnyElement {
     let end = if open { "-open" } else { "" };
     let icon = folder_kind(name)

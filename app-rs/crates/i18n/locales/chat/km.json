@@ -415,5 +415,13 @@
     "other": "{n} ម៉ូដែល"
   },
   "microphone": "មីក្រូហ្វូន",
-  "{d} ({n} times)": "{d} ({n} ដង)"
+  "{d} ({n} times)": "{d} ({n} ដង)",
+  "open chat": "ការជជែកបើក",
+  "closed chat": "ការជជែកបានបិទ",
+  "the project’s chats": "ការជជែករបស់គម្រោង",
+  "chat {title}": "ការជជែក {title}",
+  "chats for “{words}”": "ការជជែករក «{words}»",
+  "Open chat {title}": "បើកការជជែក {title}",
+  "Chats this message names": "ការជជែកដែលសារនេះហៅឈ្មោះ",
+  "Files and chats": "ឯកសារ និងការជជែក"
 }

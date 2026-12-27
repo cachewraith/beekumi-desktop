@@ -336,6 +336,11 @@ pub fn keep_ticking() -> impl IntoElement {
     ticking(true)
 }
 
+/// The same, only while `on`.
+pub fn keep_ticking_while(on: bool) -> impl IntoElement {
+    ticking(on)
+}
+
 fn faded(el: Stateful<Div>, on: bool, t: f32, rest: Hsla, fill: Hsla) -> Stateful<Div> {
     let (from, to) = if on { (rest, fill) } else { (fill, rest) };
     el.bg(mix(from, to, t)).child(ticking(t < 1.))

@@ -316,9 +316,10 @@ fn a_message_starts_a_turn_and_its_answer_arrives() {
     until("switched", || {
         (f.heard("goes on as Cody") == 1).then_some(())
     });
-    f.says("and now");
+    // Slack reads Markdown itself, so an answer goes as the agent wrote it.
+    f.says("**and** `now`\n\n## a\n- b");
     until("the next", || {
-        (f.heard("Answer to: and now") == 1).then_some(())
+        (f.heard("Answer to: **and** `now`\n\n## a\n- b") == 1).then_some(())
     });
     let who: Vec<String> =
         w.w.lock()

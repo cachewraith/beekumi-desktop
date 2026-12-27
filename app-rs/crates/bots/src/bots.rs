@@ -1,6 +1,7 @@
 //! The connected bots: made from their files and tokens at a start, connected and disconnected
-//! in Settings. Each has four threads of its own: one listens, one sends, one fetches files,
-//! one is the `Brain`. The network's troubles stay out of that one.
+//! in Settings. Each has five threads of its own: one listens, one sends, one fetches files,
+//! one turns voice messages into text, one is the `Brain`. The network's troubles stay out of
+//! that one.
 
 use beekumi_i18n::t;
 use std::collections::{BTreeMap, BTreeSet};
@@ -283,10 +284,20 @@ impl Bots {
         })
     }
 
+    /// The app ends: nothing new is begun, and what is being sent still gets to be written
+    /// down as sent.
+    pub fn leave(&self) {
+        for r in lock(&self.running).values() {
+            r.stop.stop();
+            crate::voice::leave(&r.book);
+        }
+    }
+
     fn run(&self, p: Platform, book: Book, wire: Arc<dyn Messenger>) {
         let Some(desk) = self.desk.get().cloned() else {
             return;
         };
+        crate::voice::recover(&book);
         let r = Running {
             book: Arc::new(book),
             stop: Arc::default(),
@@ -362,6 +373,20 @@ impl Bots {
                 });
             }),
         );
+        // Nor does a long voice message.
+        let (book, stop, ears) = (r.book.clone(), r.stop.clone(), desk.clone());
+        thread(
+            "voice",
+            Box::new(move || {
+                work(&stop, || {
+                    let heard = crate::voice::hear(&book, &*ears, p)?;
+                    if heard {
+                        stop.ring();
+                    }
+                    Ok(heard)
+                });
+            }),
+        );
         let (book, stop) = (r.book.clone(), r.stop.clone());
         thread(
             "brain",
@@ -381,8 +406,8 @@ impl Bots {
 
 impl Drop for Bots {
     fn drop(&mut self) {
+        self.leave();
         for r in lock(&self.running).values() {
-            r.stop.stop();
             r.book.close();
         }
     }
@@ -536,7 +561,7 @@ fn fetch(
 ) -> Result<bool, Fail> {
     let next = book.read(|s| {
         (s.inbox.iter()).find_map(|l| {
-            let f = (l.files.iter()).find(|f| f.path.is_none() && f.problem.is_none())?;
+            let f = (l.files.iter()).find(|f| f.path.is_none() && !f.settled())?;
             Some((l.key.clone(), f.clone()))
         })
     });
@@ -567,11 +592,12 @@ fn fetch(
             .filter(|l| l.key == key)
             .flat_map(|l| l.files.iter_mut())
             .find(|x| x.id == f.id && x.path.is_none() && x.problem.is_none());
-        if let Some(x) = file {
-            match got {
-                Ok(p) => x.path = Some(p),
-                Err(e) => x.problem = Some(e),
-            }
+        match (file, got) {
+            (Some(x), Ok(p)) => x.path = Some(p),
+            (Some(x), Err(e)) => x.problem = Some(e),
+            // Dropped meanwhile.
+            (None, Ok(p)) if f.voice => drop(std::fs::remove_file(p)),
+            _ => {}
         }
     });
     saved.map(|_| true).map_err(Fail::Said)
@@ -626,8 +652,15 @@ impl Sender<'_> {
             .change(|s| {
                 s.outbox.retain(|x| x.id != o.id);
                 if let Some(text) = left_out {
-                    let buttons = vec![];
-                    s.put(&o.place, What::Text { text, buttons });
+                    let (entities, buttons) = (vec![], vec![]);
+                    s.put(
+                        &o.place,
+                        What::Text {
+                            text,
+                            entities,
+                            buttons,
+                        },
+                    );
                 }
             })
             .map(|()| true)
@@ -636,7 +669,11 @@ impl Sender<'_> {
 
     fn one(&self, o: &Out) -> Result<(), Fail> {
         match &o.what {
-            What::Text { text, buttons } => self.wire.send_text(&o.place, text, buttons),
+            What::Text {
+                text,
+                entities,
+                buttons,
+            } => self.wire.send_text(&o.place, text, entities, buttons),
             What::File { path } => {
                 let gone = || Fail::Undeliverable("the file is gone or too large".into());
                 let size = std::fs::metadata(path).map_err(|_| gone())?.len();

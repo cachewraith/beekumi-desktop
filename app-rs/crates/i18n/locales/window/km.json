@@ -343,5 +343,19 @@
   "This computer takes only file reads and edits from the web: answer it there.": "កុំព្យូទ័រនេះទទួលតែការអាន និងកែឯកសារពី web៖ ឆ្លើយវានៅទីនោះ។",
   "Always allow isn't offered for this request.": "សំណើនេះមិនមាន «អនុញ្ញាតជានិច្ច» ទេ។",
   "wk": "សប្តាហ៍",
-  "Menu": "ម៉ឺនុយ"
+  "Menu": "ម៉ឺនុយ",
+  "Your icon": "រូបតំណាងរបស់អ្នក",
+  "Your icons": "រូបតំណាងរបស់អ្នក",
+  "That file can't be read.": "មិនអាចអានឯកសារនោះបានទេ។",
+  "That file is too big for an icon: at most {most} MB, and {svg} MB for an SVG.": "ឯកសារនោះធំពេកសម្រាប់រូបតំណាង៖ យ៉ាងច្រើន {most} MB ហើយ {svg} MB សម្រាប់ SVG។",
+  "That picture is too big for an icon: at most {side} × {side} pixels.": "រូបភាពនោះធំពេកសម្រាប់រូបតំណាង៖ យ៉ាងច្រើន {side} × {side} ភីកសែល។",
+  "That can't be shown as an icon. Use SVG, PNG, JPG, WebP or ICO.": "មិនអាចបង្ហាញវាជារូបតំណាងបានទេ។ សូមប្រើ SVG, PNG, JPG, WebP ឬ ICO។",
+  "A copy of that file couldn't be saved.": "មិនអាចរក្សាទុកច្បាប់ចម្លងនៃឯកសារនោះបានទេ។",
+  "Add from computer…": "បន្ថែមពីកុំព្យូទ័រ…",
+  "Remove from your icons": "ដកចេញពីរូបតំណាងរបស់អ្នក",
+  "Choose an icon": "ជ្រើសរូបតំណាង",
+  "That SVG is too complex to use as an icon. Save it as a PNG and add that.": "SVG នោះស្មុគស្មាញពេកសម្រាប់ធ្វើជារូបតំណាង។ សូមរក្សាទុកវាជា PNG រួចបន្ថែមវា។",
+  "Starting {name}…": "កំពុងចាប់ផ្តើម {name}…",
+  "Starting {name} on {machine}…": "កំពុងចាប់ផ្តើម {name} នៅលើ {machine}…",
+  "Starting the terminal…": "កំពុងចាប់ផ្តើម terminal…"
 }

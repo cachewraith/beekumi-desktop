@@ -8,13 +8,14 @@
 mod links;
 mod mouse;
 mod osc;
+pub mod start;
 
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
-use alacritty_terminal::event::{Event as TermEvent, EventListener};
+use alacritty_terminal::event::{Event as TermEvent, EventListener, WindowSize};
 use alacritty_terminal::grid::{Dimensions, Scroll};
 use alacritty_terminal::index::{Column, Line, Point as GridPoint, Side};
 use alacritty_terminal::selection::{Selection, SelectionType};
@@ -30,6 +31,7 @@ use gpui_kit::component::input;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use self::start::{Gate, Moment, Seen};
 use crate::keys::{self, Mods};
 
 /// Settings → Terminal (`termLineHeight`, `termScrollback`, `termCursor`, `termBlink`,
@@ -95,6 +97,16 @@ pub fn sync_prefs(prefs: &serde_json::Map<String, serde_json::Value>) {
     let next = term_prefs_from(prefs);
     if let Ok(mut p) = PREFS.write() {
         *p = next;
+    }
+}
+
+/// The theme's terminal colours, for the reader threads' answers ([`TermCore::feed`]).
+static PALETTE: RwLock<Option<crate::theme::TerminalColors>> = RwLock::new(None);
+
+/// Takes the theme's colours whenever one is applied.
+pub fn sync_palette(colors: crate::theme::TerminalColors) {
+    if let Ok(mut p) = PALETTE.write() {
+        *p = Some(colors);
     }
 }
 
@@ -206,12 +218,24 @@ pub type PaneResizer = Arc<dyn Fn(u16, u16) + Send + Sync>;
 /// Starts or reattaches the pane once its size is known.
 pub type PaneStarter = Box<dyn FnOnce(u16, u16, &mut App)>;
 
-/// Terminal replies (device attributes, cursor reports) go straight back to the process; a
-/// copy (OSC 52) and the bell wait for the view. A clipboard read is never answered (alacritty
-/// only takes copies by default): a program in a pane must not see what was copied.
-#[derive(Clone)]
+/// What a program asked its terminal, answered once the bytes that asked are parsed.
+enum Asked {
+    /// Device attributes, a cursor report: the answer itself.
+    Text(String),
+    /// OSC 4 / 10 / 11 / 12 with `?`: a colour by its index.
+    Color(usize, Arc<dyn Fn(Rgb) -> String + Sync + Send>),
+    /// CSI 14 t: the text area in pixels.
+    Pixels(Arc<dyn Fn(WindowSize) -> String + Sync + Send>),
+}
+
+/// Terminal replies (device attributes, cursor reports, colours) wait for [`TermCore::feed`],
+/// which sends them in the order they were asked for: a program takes the first one as the end
+/// of the answers. A copy (OSC 52) and the bell wait for the view. A clipboard read is never
+/// answered (alacritty only takes copies by default): a program in a pane must not see what
+/// was copied.
+#[derive(Clone, Default)]
 pub struct Listener {
-    writer: PaneWriter,
+    asked: Arc<Mutex<Vec<Asked>>>,
     title: Arc<Mutex<Option<String>>>,
     copied: Arc<Mutex<Option<String>>>,
     bell: Arc<AtomicBool>,
@@ -219,8 +243,11 @@ pub struct Listener {
 
 impl EventListener for Listener {
     fn send_event(&self, event: TermEvent) {
+        let ask = |a| self.asked.lock().unwrap().push(a);
         match event {
-            TermEvent::PtyWrite(text) => (self.writer)(&text),
+            TermEvent::PtyWrite(text) => ask(Asked::Text(text)),
+            TermEvent::ColorRequest(index, answer) => ask(Asked::Color(index, answer)),
+            TermEvent::TextAreaSizeRequest(answer) => ask(Asked::Pixels(answer)),
             TermEvent::Title(title) => *self.title.lock().unwrap() = Some(title),
             TermEvent::ResetTitle => *self.title.lock().unwrap() = None,
             TermEvent::ClipboardStore(_, text) => {
@@ -239,7 +266,8 @@ impl EventListener for Listener {
 /// `BEEKUMI_TERM_TIMING=1` (#208): prints each key's path to stderr, `term-timing: write
 /// W echo E paint P ms` (from the key press to `host.write`, to the echo's `feed`, to the
 /// frame that drew it), every frame's layout time as `term-frame: layout L ms`, and the
-/// window's whole frame as `shell-frame: work W ms` (`shell/bench.rs`).
+/// window's whole frame as `shell-frame: work W ms` (`shell/bench.rs`). A pane's start is timed
+/// too (`start.rs`).
 static TIMING: LazyLock<bool> =
     LazyLock::new(|| std::env::var("BEEKUMI_TERM_TIMING").is_ok_and(|v| v == "1"));
 static EPOCH: LazyLock<Instant> = LazyLock::new(Instant::now);
@@ -256,6 +284,23 @@ pub fn resizes_sent() -> u64 {
 /// resize the grid and the pty once, on the first frame after it stops.
 pub fn hold_resizes(on: bool) {
     HOLD.store(on, Ordering::Relaxed);
+}
+
+/// What every terminal draws with beside its own state and the theme's colours, which redraw
+/// every view when they change.
+#[derive(Clone, PartialEq)]
+pub struct Looks {
+    style: Option<TerminalStyle>,
+    prefs: TermPrefs,
+    zoom: f32,
+}
+
+pub fn looks(cx: &App) -> Looks {
+    Looks {
+        style: cx.try_global::<TerminalStyle>().cloned(),
+        prefs: prefs(),
+        zoom: crate::tokens::zoom(),
+    }
 }
 
 /// `BEEKUMI_TERM_TIMING=1` is on.
@@ -282,6 +327,13 @@ pub struct TermCore {
     dirty: AtomicBool,
     wake: futures::channel::mpsc::UnboundedSender<()>,
     wake_rx: Mutex<Option<futures::channel::mpsc::UnboundedReceiver<()>>>,
+    /// Sends the terminal's answers to the program.
+    writer: PaneWriter,
+    asked: Arc<Mutex<Vec<Asked>>>,
+    /// The program hears the theme's colours and the size in pixels (`start::answers_looks`).
+    looks: bool,
+    /// A cell's size in px as last laid out.
+    cell: Mutex<(u16, u16)>,
     title: Arc<Mutex<Option<String>>>,
     /// Why the pane stopped: its exit, or an error starting it.
     ended: Mutex<Option<String>>,
@@ -296,6 +348,12 @@ pub struct TermCore {
     notices: Mutex<Vec<osc::TermNotice>>,
     /// Something may be typed at the prompt and not entered (#279).
     line_open: AtomicBool,
+    /// The moments of its start (#296).
+    pub clock: start::Clock,
+    /// The program wrote something that can be seen.
+    text: AtomicBool,
+    /// What tells whether it reads keys yet.
+    seen: Mutex<Seen>,
 }
 
 /// Whether a prompt line holds text after `data` was typed; `was`: it did before.
@@ -307,16 +365,10 @@ fn line_left_open(was: bool, data: &str) -> bool {
 }
 
 impl TermCore {
-    pub fn new(writer: PaneWriter) -> Arc<TermCore> {
-        let title = Arc::new(Mutex::new(None));
-        let copied = Arc::new(Mutex::new(None));
-        let bell = Arc::new(AtomicBool::new(false));
-        let listener = Listener {
-            writer,
-            title: title.clone(),
-            copied: copied.clone(),
-            bell: bell.clone(),
-        };
+    pub fn new(writer: PaneWriter, looks: bool) -> Arc<TermCore> {
+        let listener = Listener::default();
+        let (asked, title) = (listener.asked.clone(), listener.title.clone());
+        let (copied, bell) = (listener.copied.clone(), listener.bell.clone());
         let config = term_config(&prefs());
         let (wake, wake_rx) = futures::channel::mpsc::unbounded();
         Arc::new(TermCore {
@@ -329,6 +381,10 @@ impl TermCore {
             dirty: AtomicBool::new(false),
             wake,
             wake_rx: Mutex::new(Some(wake_rx)),
+            writer,
+            asked,
+            looks,
+            cell: Mutex::new((8, 17)),
             title,
             ended: Mutex::new(None),
             bytes: AtomicU64::new(0),
@@ -338,11 +394,16 @@ impl TermCore {
             scanner: Mutex::default(),
             notices: Mutex::default(),
             line_open: AtomicBool::new(false),
+            clock: start::Clock::default(),
+            text: AtomicBool::new(false),
+            seen: Mutex::default(),
         })
     }
 
-    /// Parses output into the grid. Called on the host's reader thread.
-    pub fn feed(&self, data: &str) {
+    /// Parses output into the grid. Called on the host's reader thread. `replay`: the screen of
+    /// a pane that ran before, whose questions were answered (or given up on) long ago; an
+    /// answer now would be typed into whatever runs there.
+    pub fn feed(&self, data: &str, replay: bool) {
         let found = self.scanner.lock().unwrap().feed(data.as_bytes());
         if !found.is_empty() {
             let mut notices = self.notices.lock().unwrap();
@@ -354,9 +415,33 @@ impl TermCore {
         let mut parser = self.parser.lock().unwrap();
         // Small slices, so the view never waits on a whole read for the lock (ADR 0005).
         for slice in data.as_bytes().chunks(4096) {
-            parser.advance(&mut *self.term.lock(), slice);
+            let mut term = self.term.lock();
+            parser.advance(&mut *term, slice);
+            let asked = std::mem::take(&mut *self.asked.lock().unwrap());
+            if asked.is_empty() || replay {
+                continue;
+            }
+            let answers = self.answers(asked, &term);
+            drop(term);
+            if !answers.is_empty() {
+                (self.writer)(&answers);
+            }
+        }
+        {
+            let now = Instant::now();
+            let mut seen = self.seen.lock().unwrap();
+            seen.read(data, now);
+            if seen.bracketed.is_none() && self.bracketed() {
+                seen.bracketed = Some(now);
+            }
         }
         self.bytes.fetch_add(data.len() as u64, Ordering::Relaxed);
+        if !self.has_text() {
+            self.clock.mark(Moment::Output);
+            let seen = (self.term.lock().grid().display_iter())
+                .any(|c| !c.c.is_whitespace() && c.c != '\0');
+            self.text.store(seen, Ordering::Release);
+        }
         if *TIMING {
             let mut probe = self.probe.lock().unwrap();
             if probe.sent.is_some() && probe.fed.is_none() {
@@ -366,15 +451,59 @@ impl TermCore {
         self.wake();
     }
 
+    /// The answers to what a program asked, in its order.
+    fn answers(&self, asked: Vec<Asked>, term: &Term<Listener>) -> String {
+        let palette = PALETTE.read().ok().and_then(|p| p.clone());
+        let (cell_width, cell_height) = *self.cell.lock().unwrap();
+        let mut out = String::new();
+        for ask in asked {
+            match ask {
+                Asked::Text(text) => out += &text,
+                Asked::Color(index, answer) if self.looks => {
+                    let c = color_at(index, term.colors(), palette.as_ref());
+                    out += &answer(rgb8(c));
+                }
+                Asked::Pixels(answer) if self.looks => {
+                    out += &answer(WindowSize {
+                        num_lines: term.screen_lines() as u16,
+                        num_cols: term.columns() as u16,
+                        cell_width,
+                        cell_height,
+                    })
+                }
+                Asked::Color(..) | Asked::Pixels(_) => {}
+            }
+        }
+        out
+    }
+
+    pub fn seen(&self) -> Seen {
+        *self.seen.lock().unwrap()
+    }
+
+    /// The program asked for pastes in brackets.
+    pub fn bracketed(&self) -> bool {
+        let term = self.term.lock();
+        term.mode().contains(TermMode::BRACKETED_PASTE)
+    }
+
+    /// The program wrote something that can be seen.
+    pub fn has_text(&self) -> bool {
+        self.text.load(Ordering::Acquire)
+    }
+
     /// The pane stopped (`message` says why); its screen stays.
     pub fn end(&self, message: String) {
         *self.ended.lock().unwrap() = Some(message);
         self.wake();
     }
 
-    /// Reattached to a shell that ran before: what stands at its prompt isn't known.
+    /// Reattached to a shell that ran before: what stands at its prompt isn't known. Its screen
+    /// is what it is, also an empty one.
     pub fn reattached(&self) {
         self.line_open.store(true, Ordering::Relaxed);
+        self.text.store(true, Ordering::Release);
+        self.wake();
     }
 
     fn wake(&self) {
@@ -396,8 +525,7 @@ impl TermCore {
 pub struct TerminalView {
     focus: FocusHandle,
     core: Arc<TermCore>,
-    writer: PaneWriter,
-    resizer: PaneResizer,
+    gate: Arc<Gate>,
     starter: Option<PaneStarter>,
     /// What the pane runs, shown until the program sets a title.
     command: String,
@@ -433,9 +561,13 @@ pub struct TerminalView {
     /// The visual bell: how many times it flashed (its animation's key), and the last ring.
     bells: u32,
     rang_at: Option<Instant>,
-    /// The background as last drawn: the well around the grid is the same.
-    background: Option<Hsla>,
+    /// What shows until its program does (#296, `start.rs`).
+    starting: Option<start::Starting>,
+    /// Drawn at its final size from its first frame on, though the grid still moves: it may
+    /// start before that ends.
+    at_final_size: bool,
     _pump: Task<()>,
+    _starting: Task<()>,
     _blink: Task<()>,
 }
 
@@ -443,8 +575,7 @@ impl TerminalView {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         core: Arc<TermCore>,
-        writer: PaneWriter,
-        resizer: PaneResizer,
+        gate: Arc<Gate>,
         starter: PaneStarter,
         command: String,
         new_line: Option<&'static str>,
@@ -490,11 +621,33 @@ impl TerminalView {
                 .timer(wait.max(Duration::from_millis(20)))
                 .await;
         });
+        core.clock.mark(Moment::Shown);
+        // The starting state shows after `PATIENCE`; from then on a look twice a second is
+        // enough to end it where nothing else redraws the pane.
+        let waits = cx.spawn(async move |this, cx| {
+            let mut wait = start::PATIENCE;
+            loop {
+                cx.background_executor().timer(wait).await;
+                wait = Duration::from_millis(500);
+                let on = this.update(cx, |this, cx| {
+                    let over = (this.starting.as_mut()).is_some_and(|s| !s.go_on(&this.core));
+                    if over {
+                        this.starting = None;
+                    }
+                    if over || this.starting.is_some() {
+                        cx.notify();
+                    }
+                    this.starting.is_some()
+                });
+                if !matches!(on, Ok(true)) {
+                    break;
+                }
+            }
+        });
         Self {
             focus: cx.focus_handle(),
             core,
-            writer,
-            resizer,
+            gate,
             starter: Some(starter),
             command,
             new_line,
@@ -518,10 +671,23 @@ impl TerminalView {
             blinking: false,
             bells: 0,
             rang_at: None,
-            background: None,
+            starting: None,
+            at_final_size: false,
             _pump: pump,
+            _starting: waits,
             _blink: blink,
         }
+    }
+
+    /// What to show until its program does.
+    pub fn starting(mut self, starting: start::Starting) -> Self {
+        self.starting = Some(starting);
+        self
+    }
+
+    /// The grid draws it at the size it will have, so it needn't wait for the grid to stop.
+    pub fn is_at_final_size(&mut self) {
+        self.at_final_size = true;
     }
 
     /// What the program asked for since the last frame: a copy (OSC 52), notifications
@@ -571,7 +737,14 @@ impl TerminalView {
         self.size.0
     }
 
-    fn write(&mut self, bytes: &[u8]) {
+    fn write(&mut self, bytes: &[u8], cx: &mut Context<Self>) {
+        // Valid UTF-8 (every key) passes as is; only a stray byte is replaced.
+        let data = String::from_utf8_lossy(bytes);
+        self.send(&data, |gate| gate.write(&data), cx);
+    }
+
+    /// Sends `data` as `by` does it.
+    fn send(&mut self, data: &str, by: impl FnOnce(&Gate), cx: &mut Context<Self>) {
         // A key shows the cursor at once; it blinks again from here.
         self.blink_from = Instant::now();
         // Typing goes back to the bottom and drops a selection; the grid is locked for that
@@ -580,15 +753,14 @@ impl TerminalView {
             let mut term = self.core.term.lock();
             term.scroll_display(Scroll::Bottom);
             term.selection = None;
+            cx.notify();
         }
-        // Valid UTF-8 (every key) passes as is; only a stray byte is replaced.
-        let data = String::from_utf8_lossy(bytes);
         let open = &self.core.line_open;
         open.store(
-            line_left_open(open.load(Ordering::Relaxed), &data),
+            line_left_open(open.load(Ordering::Relaxed), data),
             Ordering::Relaxed,
         );
-        (self.writer)(&data);
+        by(&self.gate);
         if *TIMING {
             let mut probe = self.core.probe.lock().unwrap();
             if probe.key.is_some() && probe.sent.is_none() {
@@ -598,8 +770,8 @@ impl TerminalView {
     }
 
     /// Types `input` as if from the keyboard (a saved command, #279).
-    pub fn type_input(&mut self, input: &str) {
-        self.write(input.as_bytes());
+    pub fn type_input(&mut self, input: &str, cx: &mut Context<Self>) {
+        self.write(input.as_bytes(), cx);
     }
 
     /// Something may stand at the prompt, typed and not entered.
@@ -630,7 +802,7 @@ impl TerminalView {
             return;
         }
         if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-            self.paste_text(&text);
+            self.paste_text(&text, cx);
         }
     }
 
@@ -651,7 +823,7 @@ impl TerminalView {
                 ));
                 if std::fs::write(&path, &image.bytes).is_ok() {
                     let text = path.to_string_lossy().into_owned();
-                    self.paste_text(&text);
+                    self.paste_text(&text, cx);
                     return true;
                 }
                 return false;
@@ -660,14 +832,11 @@ impl TerminalView {
         false
     }
 
-    fn paste_text(&mut self, text: &str) {
-        let bracketed = self
-            .core
-            .term
-            .lock()
-            .mode()
-            .contains(TermMode::BRACKETED_PASTE);
-        self.write(&keys::paste_bytes(text, bracketed));
+    fn paste_text(&mut self, text: &str, cx: &mut Context<Self>) {
+        let bracketed = self.core.bracketed();
+        let data = keys::paste_bytes(text, bracketed);
+        let data = String::from_utf8_lossy(&data);
+        self.send(&data, |gate| gate.paste(text, bracketed), cx);
     }
 
     fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -692,13 +861,13 @@ impl TerminalView {
             // a Mac, where Ctrl is all the terminal's).
             let pasted = !cfg!(target_os = "macos") && self.paste_image(cx);
             if !pasted {
-                self.write(b"\x16");
+                self.write(b"\x16", cx);
             }
         } else if let (true, Some(new_line)) = (
             k.key == "enter" && m.shift && !m.control && !m.alt,
             self.new_line,
         ) {
-            self.write(new_line.as_bytes());
+            self.write(new_line.as_bytes(), cx);
         } else if m.shift && (k.key == "pageup" || k.key == "pagedown") {
             self.moved = true;
             let page = self.size.1 as i32;
@@ -719,7 +888,7 @@ impl TerminalView {
             else {
                 return;
             };
-            self.write(&bytes);
+            self.write(&bytes, cx);
             if k.key == "enter" {
                 cx.emit(TerminalEvent::Submitted);
             }
@@ -781,7 +950,7 @@ impl TerminalView {
             ctrl: mods.control,
         };
         if let Some(bytes) = mouse::report(button, action, mods, (col, row), m) {
-            (self.writer)(&String::from_utf8_lossy(&bytes));
+            self.gate.write(&String::from_utf8_lossy(&bytes));
         }
     }
 
@@ -996,7 +1165,7 @@ impl TerminalView {
                 (false, true) => b"\x1bOB",
                 (false, false) => b"\x1b[B",
             };
-            (self.writer)(&String::from_utf8_lossy(
+            self.gate.write(&String::from_utf8_lossy(
                 &key.repeat(lines.unsigned_abs() as usize),
             ));
         } else {
@@ -1063,9 +1232,14 @@ impl TerminalView {
 
         let cols = ((bounds.size.width / cell_width).floor() as usize).max(2);
         let rows = ((bounds.size.height / line_height).floor() as usize).max(2);
+        *self.core.cell.lock().unwrap() = (
+            f32::from(cell_width).round() as u16,
+            f32::from(line_height) as u16,
+        );
         // A moving grid resizes nothing (a reflow of the whole scrollback and a pty resize per
         // frame); a pane that never started waits to start at its final size.
-        if (cols, rows) != self.size && !HOLD.load(Ordering::Relaxed) {
+        let held = HOLD.load(Ordering::Relaxed) && !(self.starter.is_some() && self.at_final_size);
+        if (cols, rows) != self.size && !held {
             self.size = (cols, rows);
             self.core.term.lock().resize(GridSize { cols, rows });
             if *TIMING {
@@ -1073,10 +1247,13 @@ impl TerminalView {
             }
             match self.starter.take() {
                 // The first size known: start the pane, or reattach to it, at this size.
-                Some(start) => start(cols as u16, rows as u16, cx),
+                Some(start) => {
+                    self.core.clock.mark(Moment::Sized);
+                    start(cols as u16, rows as u16, cx)
+                }
                 None => {
                     RESIZES.fetch_add(1, Ordering::Relaxed);
-                    (self.resizer)(cols as u16, rows as u16)
+                    self.gate.resize(cols as u16, rows as u16)
                 }
             }
         }
@@ -1333,11 +1510,10 @@ impl TerminalView {
             }
         }
         drop(term);
-        self.background = Some(background);
-        let _ = cx;
         if let Some(started) = started {
             eprintln!(
-                "term-frame: layout {:.2} ms bytes {} t={:.1}",
+                "term-frame: {} layout {:.2} ms bytes {} t={:.1}",
+                self.command,
                 started.elapsed().as_secs_f64() * 1e3,
                 self.core.bytes.load(Ordering::Relaxed),
                 stamp()
@@ -1403,14 +1579,22 @@ impl Render for TerminalView {
         let view = cx.entity();
         let focus = self.focus.clone();
         let core = self.core.clone();
-        // The grid's background, as last drawn (a program may set its own), around it too.
-        let bg = self
-            .background
-            .or_else(|| {
-                cx.try_global::<crate::theme::TerminalColors>()
-                    .map(|p| p.background)
-            })
-            .unwrap_or_else(|| hsla(default_color(257)));
+        let name = if *TIMING {
+            self.command.clone()
+        } else {
+            String::new()
+        };
+        // The grid's background (a program may set its own), around it too.
+        let bg = color(
+            Color::Named(NamedColor::Background),
+            self.core.term.lock().colors(),
+            cx.try_global::<crate::theme::TerminalColors>(),
+        );
+        let since = self.core.clock.at(Moment::Shown);
+        if (self.starting.as_mut()).is_some_and(|s| !s.go_on(&self.core)) {
+            self.starting = None;
+        }
+        let starting = (self.starting.as_ref().zip(since)).and_then(|(s, t)| s.layer(t, bg, cx));
         let drawer = self.drawer;
         let grid = div().size_full().overflow_hidden().bg(bg).map(|d| {
             if drawer {
@@ -1454,11 +1638,17 @@ impl Render for TerminalView {
                     }
                     if *TIMING {
                         report_probe(&core);
+                        if core.has_text() {
+                            if let Some(line) = core.clock.drawn(&name) {
+                                eprintln!("{line} t={:.1}", stamp());
+                            }
+                        }
                     }
                 },
             )
             .size_full(),
         );
+        let grid = grid.relative().children(starting);
         // The visual bell: the grid dims to 45% and comes back over 160ms (`host.animate`).
         let grid = if self.bells > 0 {
             crate::motion::animate(
@@ -1546,7 +1736,7 @@ impl EntityInputHandler for TerminalView {
         cx: &mut Context<Self>,
     ) {
         self.marked = None;
-        self.write(text.as_bytes());
+        self.write(text.as_bytes(), cx);
         cx.notify();
     }
 
@@ -1590,6 +1780,16 @@ fn hsla(rgb: Rgb) -> Hsla {
         a: 1.,
     }
     .into()
+}
+
+fn rgb8(c: Hsla) -> Rgb {
+    let c = Rgba::from(c);
+    let b = |v: f32| (v.clamp(0., 1.) * 255.).round() as u8;
+    Rgb {
+        r: b(c.r),
+        g: b(c.g),
+        b: b(c.b),
+    }
 }
 
 /// The 16 ANSI colours, then foreground, background and cursor: a dark default until the
@@ -1654,6 +1854,11 @@ fn color(color: Color, colors: &Colors, palette: Option<&crate::theme::TerminalC
         Color::Named(named) => named as usize,
         Color::Indexed(i) => i as usize,
     };
+    color_at(index, colors, palette)
+}
+
+/// The same by its index: 0–255, then alacritty's named ones.
+fn color_at(index: usize, colors: &Colors, palette: Option<&crate::theme::TerminalColors>) -> Hsla {
     if let Some(set) = colors[index] {
         return hsla(set);
     }
@@ -1680,6 +1885,74 @@ mod tests {
     use super::*;
     // `gpui_kit::*` has a `test` of its own.
     use core::prelude::v1::test;
+
+    fn core(looks: bool) -> (Arc<TermCore>, Arc<Mutex<Vec<String>>>) {
+        let log = Arc::new(Mutex::new(vec![]));
+        let to = log.clone();
+        let writer: PaneWriter = Arc::new(move |d: &str| to.lock().unwrap().push(d.into()));
+        (TermCore::new(writer, looks), log)
+    }
+
+    const QUESTIONS: &str = "\x1b]11;?\x1b\\\x1b[14t\x1b[c";
+
+    #[test]
+    fn a_cli_hears_the_colours_and_the_size_in_the_order_it_asked() {
+        let (c, log) = core(true);
+        // A colour the program set itself wins over the theme's.
+        c.feed("\x1b]11;#ffffff\x07", false);
+        *c.cell.lock().unwrap() = (9, 20);
+        c.feed(QUESTIONS, false);
+        let got = log.lock().unwrap().join("");
+        assert_eq!(
+            got,
+            "\x1b]11;rgb:ffff/ffff/ffff\x1b\\\x1b[4;480;720t\x1b[?6c"
+        );
+    }
+
+    #[test]
+    fn who_cannot_read_colours_gets_only_what_it_got_before() {
+        let (c, log) = core(false);
+        c.feed(QUESTIONS, false);
+        assert_eq!(log.lock().unwrap().join(""), "\x1b[?6c");
+    }
+
+    #[test]
+    fn a_replayed_screen_is_not_answered_and_what_comes_after_is() {
+        let (c, log) = core(true);
+        c.feed(QUESTIONS, true);
+        c.feed("\x1b[6n", true);
+        c.feed("plain", false);
+        assert!(log.lock().unwrap().is_empty());
+        c.feed("\x1b[c", false);
+        assert_eq!(*log.lock().unwrap(), ["\x1b[?6c"]);
+    }
+
+    #[test]
+    fn text_is_what_can_be_seen() {
+        let (c, _) = core(true);
+        c.feed("\x1b[?2004h\x1b[2J  \r\n", false);
+        assert!(!c.has_text());
+        c.feed("hi", false);
+        assert!(c.has_text());
+        let (c, _) = core(true);
+        c.reattached();
+        assert!(
+            c.has_text(),
+            "an empty screen it came back to is its screen"
+        );
+    }
+
+    #[test]
+    fn a_colour_survives_the_way_to_the_answer() {
+        for v in [0x0f1115u32, 0xffffff, 0x61afef] {
+            let c = Rgb {
+                r: (v >> 16) as u8,
+                g: (v >> 8) as u8,
+                b: v as u8,
+            };
+            assert_eq!(rgb8(hsla(c)), c);
+        }
+    }
 
     #[test]
     fn a_line_typed_and_not_entered_is_known() {

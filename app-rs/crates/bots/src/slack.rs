@@ -19,7 +19,7 @@ use tungstenite::{Message, WebSocket};
 use crate::book::{Arrived, Attached, Book, Heard};
 use crate::net::{local, time_for, Body, Fail, Http, NoAnswer, Request};
 use crate::text::{chunks, line, quoted, scrub};
-use crate::{Button, Messenger, Place, Platform, Press, Stop, Who, FILE_MAX};
+use crate::{Button, Entity, Messenger, Place, Platform, Press, Stop, Who, FILE_MAX};
 
 pub const API: &str = "https://slack.com/api";
 const QUICK: Duration = Duration::from_secs(20);
@@ -137,6 +137,7 @@ fn files(m: &Value) -> Vec<Attached> {
             size: f["size"].as_u64(),
             path: None,
             problem: (!here).then(|| "Slack doesn\u{2019}t have the file itself".into()),
+            ..Attached::default()
         }
     };
     list.iter().map(one).collect()
@@ -559,7 +560,13 @@ impl Messenger for Slack {
         Ok(())
     }
 
-    fn send_text(&self, place: &str, text: &str, buttons: &[Button]) -> Result<(), Fail> {
+    fn send_text(
+        &self,
+        place: &str,
+        text: &str,
+        _: &[Entity],
+        buttons: &[Button],
+    ) -> Result<(), Fail> {
         let mut m = json!({
             "channel": place,
             // Slack would open links an agent wrote.

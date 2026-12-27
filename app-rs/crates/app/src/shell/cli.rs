@@ -3,8 +3,9 @@
 //! them (`shell/web.rs`). A refusal goes back in an `ok` reply (`core::chats::Refusal`). There is
 //! no way to answer an approval here: the user does that in the window.
 
+use beekumi_chat::peers::saved_items;
 use beekumi_chat::said::said;
-use beekumi_chat::{views, ChatThread};
+use beekumi_chat::ChatItem;
 use beekumi_core::chats::{find, shown_id, ChatRow, Refusal, CHAT_ACTION};
 use beekumi_core::config::{Config, Pane, Workspace};
 use beekumi_core::paths::{home_dir, resolve_user_path};
@@ -66,13 +67,19 @@ pub(super) async fn answer(this: &super::Lead, action: &Value, cx: &mut AsyncApp
         None => closed(),
         Some(Err((kind, message))) => kind.reply(message),
         Some(Ok(Answer::Now(reply))) => reply,
-        // A chat not shown since the app started: its saved view, read off the UI thread, and
+        // Read off the UI thread; for a chat not shown since the app started its saved view, and
         // no agent started just to look at it.
-        Some(Ok(Answer::Saved { pane, last, steps })) => {
+        Some(Ok(Answer::Read {
+            pane,
+            open,
+            state,
+            last,
+            steps,
+        })) => {
             cx.background_spawn(async move {
                 let dir = beekumi_core::paths::current_user_data_dir().join("chats");
-                let thread = ChatThread::parse(views::load_view(&dir, &pane).as_deref());
-                json!({ "ok": true, "state": "idle", "messages": said(&thread.items, last, steps) })
+                let items = open.unwrap_or_else(|| saved_items(&dir, &pane));
+                json!({ "ok": true, "state": state, "messages": said(&items, last, steps) })
             })
             .await
         }
@@ -81,8 +88,11 @@ pub(super) async fn answer(this: &super::Lead, action: &Value, cx: &mut AsyncApp
 
 enum Answer {
     Now(Value),
-    Saved {
+    Read {
         pane: String,
+        /// Its messages, when it is open.
+        open: Option<Vec<ChatItem>>,
+        state: String,
         last: usize,
         steps: bool,
     },
@@ -192,15 +202,13 @@ impl Shell {
                     "read" => {
                         let last = action["last"].as_u64().unwrap_or(1) as usize;
                         let steps = action["steps"] == true;
-                        let Some(view) = self.chats.get(&pane_id) else {
-                            return Ok(Answer::Saved {
-                                pane: pane_id,
-                                last,
-                                steps,
-                            });
-                        };
-                        let messages = said(view.read(cx).items(), last, steps);
-                        json!({ "ok": true, "state": row.state, "messages": messages })
+                        return Ok(Answer::Read {
+                            open: self.open_items(&pane_id, steps, cx),
+                            pane: pane_id,
+                            state: row.state,
+                            last,
+                            steps,
+                        });
                     }
                     _ => {
                         let words = text(action, "text").unwrap_or_default();

@@ -565,7 +565,7 @@ impl Shell {
             Some(RowTone::Warn) => icon("Shield", p.warn),
             Some(RowTone::Bad) => icon("Error", p.err),
             Some(RowTone::Working) if status != Some("starting") => {
-                sidebar::turning_logo(&cli, &name, 14., &p, cx)
+                sidebar::turning_logo(&cli, &name, 14., &p)
             }
             _ => sidebar::provider_logo(&cli, &name, 14., &p),
         }

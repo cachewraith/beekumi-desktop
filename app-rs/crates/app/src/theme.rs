@@ -339,13 +339,15 @@ pub fn apply(r: &ResolvedTheme, window: Option<&mut Window>, cx: &mut App) {
         del: hsla(c.diff_del),
     });
     let term = &r.terminal;
-    cx.set_global(TerminalColors {
+    let colors = TerminalColors {
         ansi: term.ansi.map(hsla),
         foreground: hsla(term.foreground),
         background: hsla(term.background),
         cursor: hsla(term.cursor),
         selection: hsla(term.selection),
-    });
+    };
+    crate::terminal::sync_palette(colors.clone());
+    cx.set_global(colors);
     cx.refresh_windows();
 }
 

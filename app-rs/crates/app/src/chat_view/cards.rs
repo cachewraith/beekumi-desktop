@@ -133,6 +133,8 @@ pub(super) trait CardHost: Sized + 'static {
         near: Option<String>,
         cx: &mut Context<Self>,
     );
+    /// Shows another chat of the project (`peers.rs`).
+    fn open_chat(&mut self, id: String, cx: &mut Context<Self>);
 
     fn toggle_opened(&mut self, id: &str, cx: &mut Context<Self>) {
         let opened = &mut self.cards_mut().opened;
@@ -457,7 +459,7 @@ pub(super) fn tool_card<V: CardHost>(
         return div()
             .min_h(cpx(STEP_H * dens))
             .flex()
-            .items_baseline()
+            .items_center()
             .text_size(cpx(13.))
             .line_height(cpx(20.))
             .text_color(theme.muted_foreground)
@@ -502,13 +504,17 @@ pub(super) fn tool_card<V: CardHost>(
     let home = beekumi_core::paths::home_dir();
     // `stepText`: a shell step's own description, else its command without a leading
     // `cd` (the folder goes to "in <dir>"); all of it as the title.
-    let words = step_text(t, &cwd, &home.to_string_lossy());
+    let peer = super::peers::words(t, &this.card_setup().workspace);
+    let kind = peer.as_ref().map_or(t.tool_kind, |p| p.0);
+    let code = peer.is_none();
+    let words = peer.map_or_else(|| step_text(t, &cwd, &home.to_string_lossy()), |p| p.1);
     let subtitle = words.text.clone();
     // A command and a path are code; what the agent says a command does, and tasks, are words.
-    let code = t.tool_kind != ToolKind::Todo
+    let code = code
+        && t.tool_kind != ToolKind::Todo
         && (t.tool_kind != ToolKind::Shell
             || words.full.contains(words.text.trim_end_matches('…')));
-    let verb = step_verb(t.tool_kind, state);
+    let verb = step_verb(kind, state);
     let verb_w = verb_w();
     let name = verb.to_string();
     let _ = tool_verb;
@@ -652,7 +658,10 @@ pub(super) fn tool_card<V: CardHost>(
                         })
                         .child({
                             let label = this.card_marked(ix, TOOL_SUBTITLE, subtitle, cx);
-                            super::file_links::step_path(t, &words.full, label, cx)
+                            match super::peers::step(t) {
+                                Some(_) => super::peers::link(this, t, label, cx),
+                                None => super::file_links::step_path(t, &words.full, label, cx),
+                            }
                         }),
                 )
                 // `.ct-dir`: 12px `--fa`, at most 45% of the row.

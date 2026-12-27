@@ -71,7 +71,7 @@ In `app-rs/crates/`:
 - `git`: status, diff, worktrees, checkpoints, PRs, review threads, comments on lines, drafts, events through gh; `files`: rules of the Files tab
 - `tasks`: Linear/Jira; `secrets`: named tokens in the keyring, else a 0600 file; `schedule`: jobs, also started by events (`events/`)
 - `team`: a team's board (ADR 0009), run by `shell/coordinator.rs`; `bots`: Telegram, Slack; `computer`: computer use (ADR 0010, own test display)
-- `themes`, `usage`, `mods`, `remote` (ssh), `cloud` (account), `relay` (web access; `src/testdata/ts-*.json` pin the web app's format), `voice`,
+- `icons`: colour icons, own project icons (outside files are read by `child.rs`, its own process); `themes`, `usage`, `mods`, `remote` (ssh), `cloud` (account), `relay` (web access; `src/testdata/ts-*.json` pin the web app's format), `voice`,
   `docs` (PDF/DOCX), `process` (starts background programs), `pe-imports` (Windows package check)
 
 Elsewhere:
@@ -137,14 +137,16 @@ Elsewhere:
 - Project memory: `<userData>/memory/<sha256 of the normalized folder>.md` (`~` expanded with HOME: a
   scratch HOME has other memory); claude `--append-system-prompt-file` (`memory/prompt/`) every start,
   codex `developerInstructions` on `thread/start`, agy first message; user-triggered only.
-- Never `Xvfb -displayfd`: it ignores lock files and took over a running Xwayland's socket; use `xvfb-run -a`.
+- Never `Xvfb -displayfd` (it took over a running Xwayland's socket): `xvfb-run -a`. There, first `xrandr --output screen --off` (else the pointer
+  stops at x=1279) and unset `DBUS_SESSION_BUS_ADDRESS` (else file dialogs open on the real screen).
+- `beekumi icon-render` stays first in `main()`. Parse agents' Markdown with `chat::sent::tree` (the crate can panic or overflow the stack).
+  Terminals, files and diffs are redrawn only when notified or when `terminal::Looks` (`doc_as_drawn` in `shell/docs.rs`) changed: add new outside inputs there.
 - Single instance per user-data dir (`runtime::single_instance`); tests use
   `BEEKUMI_USER_DATA_DIR`. Relay: ping every 25 s, drop after 70 s silence.
 - Linux checks don't compile `#[cfg(windows)]`/`not(unix)` code: what only a `#[cfg(unix)]` test uses is imported inside
   that test. Before pushing such changes to main: `gh workflow run gpui.yml --ref <branch>` and wait for green.
 
 ## Current focus
-- On feat/rename-beekumi-20261226, not merged: the rename (this repo and the website's feat/beekumi-20261226).
+- On feat/issues-292-298-20261227, not released: #292–#299 (see CHANGELOG 2026-12-27).
 - v2.20.0 has #262–#291 and the new name. What nobody has tried yet, and what is left, is in TODO → Now and Next.
-- #287 waits for fluent speakers of Khmer, Portuguese and Indonesian; #291 for a try on a real Mac and Windows PC.
-- v2.20.0 (2026-12-26) is the last release.
+- #287 waits for fluent speakers (km, pt-BR, id); #291 for a real Mac and Windows PC. Last release: v2.20.0.

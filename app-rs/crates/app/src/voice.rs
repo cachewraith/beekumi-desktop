@@ -5,11 +5,17 @@
 //! (`chat_view/voice.rs`); the blocking calls run on the background executor.
 
 use beekumi_i18n::t;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
+use beekumi_bots::Unheard;
+use beekumi_voice::note::{decode, Unread};
 use beekumi_voice::{self as engine, Engine, Live, Recording};
 use gpui_kit::*;
+
+// What a bot refuses unheard is what the engine would.
+const _: () = assert!(beekumi_bots::VOICE_MAX_S == engine::MAX_SECS);
 
 #[derive(Default)]
 pub struct VoiceHub {
@@ -133,6 +139,28 @@ impl VoiceHub {
             .engine
             .transcribe_in(&rec.finish_since(done.until), done.lang.or(chosen))?;
         Ok(engine::joined(&done.text, &rest))
+    }
+
+    /// The words of a voice message a bot got (blocking, up to a minute or so). Apart from the
+    /// microphone: both can go on at once.
+    pub fn hear(
+        self: &Arc<Self>,
+        note: &Path,
+        lang: Option<&'static str>,
+    ) -> Result<String, Unheard> {
+        engine::cpu_supported().map_err(|_| Unheard::Processor)?;
+        if !engine::model_ready() {
+            // As the mic does.
+            self.fetch();
+            return Err(Unheard::NoModel);
+        }
+        let bytes = std::fs::read(note).map_err(|e| Unheard::Failed(e.to_string()))?;
+        let audio = decode(&bytes).map_err(|e| match e {
+            Unread::TooLong => Unheard::TooLong,
+            Unread::Damaged => Unheard::Damaged,
+        })?;
+        let text = self.engine.transcribe_note(&audio, lang);
+        text.map_err(Unheard::Failed)
     }
 
     /// Stops without writing anything.

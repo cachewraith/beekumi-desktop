@@ -18,6 +18,8 @@ use cpal::{FromSample, Sample, SampleFormat, SizedSample};
 use sha2::{Digest, Sha256};
 use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
 
+pub mod note;
+
 pub const MODEL_FILE: &str = "ggml-small-q5_1.bin";
 /// Pinned to a commit of ggerganov/whisper.cpp on Hugging Face, so the file can't change under us.
 const MODEL_URL: &str = "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small-q5_1.bin";
@@ -288,6 +290,16 @@ const CUT_TO: usize = RATE as usize * 11;
 /// detects the language (a whole extra 30 s pass of the model, ~2.5 s on a laptop), which then
 /// stays fixed for the recording.
 const FIRST_PASS_AT: usize = RATE as usize;
+
+/// A recording that is there as a whole is read in pieces of at most this, cut at a pause:
+/// Whisper reads 30 s at a time and would cut the next word in two.
+const PIECE_FROM: usize = RATE as usize * 15;
+const PIECE_TO: usize = RATE as usize * 28;
+
+/// Above this a part is taken for noise. As measured with this model: a room's hum 0.9, sentences
+/// 0.1, also quiet or in noise, but a single short word up to 0.56, so OpenAI's own 0.6 is too
+/// close to a spoken "yes".
+const NO_SPEECH: f32 = 0.8;
 
 /// The languages offered in Settings (`voiceLanguage`); anything else is detected.
 const LANGUAGES: &[&str] = &["en", "km", "fr", "de", "es", "ja", "zh"];
@@ -640,6 +652,30 @@ impl Engine {
         self.pass(audio, false, lang, None).map(|(text, _)| text)
     }
 
+    /// A whole recording (`note::decode`) → text, as it was spoken: `voiceTranslate` is for
+    /// typing. Without `lang` it is detected, once.
+    pub fn transcribe_note(
+        &self,
+        audio: &[f32],
+        mut lang: Option<&'static str>,
+    ) -> Result<String, String> {
+        let (mut text, mut rest) = (String::new(), audio);
+        while !rest.is_empty() {
+            let at = match rest.len() > PIECE_TO {
+                true => quiet_cut(rest, PIECE_FROM, PIECE_TO),
+                false => rest.len(),
+            };
+            let (said, spoken) = self.read(&rest[..at], false, lang, None, true)?;
+            // A piece without words says nothing about the language.
+            if !said.is_empty() {
+                lang = lang.or(spoken);
+            }
+            text = joined(&text, &said);
+            rest = &rest[at..];
+        }
+        Ok(text)
+    }
+
     /// `transcribe`, and the language it was in. `quick`: the encoder cut to the audio's length
     /// (faster on short clips, a little less exact: fine for the words shown while talking).
     /// Stops early, with an error, once `abort` is set.
@@ -650,6 +686,18 @@ impl Engine {
         lang: Option<&'static str>,
         abort: Option<&AtomicBool>,
     ) -> Result<(String, Option<&'static str>), String> {
+        self.read(audio, quick, lang, abort, false)
+    }
+
+    /// `note`: a recording as a whole, not voice typing: never translated, and noise is no words.
+    fn read(
+        &self,
+        audio: &[f32],
+        quick: bool,
+        lang: Option<&'static str>,
+        abort: Option<&AtomicBool>,
+        note: bool,
+    ) -> Result<(String, Option<&'static str>), String> {
         if audio.len() < MIN_SAMPLES || audio.iter().all(|s| s.abs() < 1e-3) {
             return Ok((String::new(), lang));
         }
@@ -659,7 +707,7 @@ impl Engine {
             .map_err(|e| t!("Couldn't start the speech model: {e}", e = e))?;
         let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
         params.set_language(Some(lang.unwrap_or("auto")));
-        params.set_translate(self.translate.load(Ordering::Relaxed));
+        params.set_translate(!note && self.translate.load(Ordering::Relaxed));
         params.set_n_threads(threads());
         params.set_no_context(true);
         params.set_no_timestamps(true);
@@ -698,6 +746,10 @@ impl Engine {
         let mut text = String::new();
         for i in 0..state.full_n_segments() {
             if let Some(seg) = state.get_segment(i) {
+                // Nobody watches the words appear: noise must not become a message ("you").
+                if note && seg.no_speech_probability() > NO_SPEECH {
+                    continue;
+                }
                 if let Ok(s) = seg.to_str_lossy() {
                     text.push_str(&s);
                 }
@@ -917,6 +969,8 @@ mod tests {
         let e = Engine::default();
         assert_eq!(e.transcribe_in(&[0.0; 32_000], None).unwrap(), "");
         assert_eq!(e.transcribe_in(&[0.5; 100], None).unwrap(), "");
+        // Piece by piece, to its end.
+        assert_eq!(e.transcribe_note(&vec![0.0; 1_600_000], None).unwrap(), "");
     }
 
     /// Downloads the real model if missing (into `$HOME/.beekumi/models`) and
@@ -948,6 +1002,29 @@ mod tests {
         assert!(text
             .to_lowercase()
             .contains("ask not what your country can do for you"));
+    }
+
+    /// The words of a voice note, with the model that is there: `cargo test -p beekumi-voice
+    /// voice_note -- --ignored --nocapture`; `WG_VOICE_NOTE=x.ogg` prints another one's.
+    #[test]
+    #[ignore]
+    fn live_voice_note() {
+        let file = std::env::var("WG_VOICE_NOTE").ok();
+        let ogg = match &file {
+            Some(f) => std::fs::read(f).unwrap(),
+            None => include_bytes!("testdata/jfk.ogg").to_vec(),
+        };
+        let t = Instant::now();
+        let audio = note::decode(&ogg).unwrap();
+        let decoded = t.elapsed();
+        let text = Engine::default().transcribe_note(&audio, None).unwrap();
+        eprintln!("{text:?}: decoded in {decoded:?}, all in {:?}", t.elapsed());
+        assert!(
+            file.is_some()
+                || text
+                    .to_lowercase()
+                    .contains("what your country can do for you")
+        );
     }
 
     /// Plays a 16-bit mono WAV into `live` in real time (as the mic would) and prints each

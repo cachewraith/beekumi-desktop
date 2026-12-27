@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use beekumi_chat::compose::split_quotes;
 pub use beekumi_chat::plain::plain_markdown;
 use beekumi_chat::present::{step_text, tool_verb, turn_footer};
-use beekumi_chat::slash::{leading_command, split_mentions};
+use beekumi_chat::slash::{leading_command, mention_label, split_mentions};
 use beekumi_chat::ChatItem;
 use gpui_kit::component::input::{self, Input, InputEvent, InputState};
 use gpui_kit::component::text::{RangeHighlight, RenderedText, TextViewState};
@@ -190,7 +190,7 @@ pub fn user_fields(text: &str) -> (Vec<String>, Option<String>, Vec<(bool, Strin
         .into_iter()
         .map(|p| {
             if p.mention {
-                (true, p.text)
+                (true, mention_label(&p.text).to_string())
             } else {
                 (false, p.text.trim().to_string())
             }
@@ -432,10 +432,18 @@ impl ChatView {
                 let cwd = self.setup.cwd.to_string_lossy();
                 let home = beekumi_core::paths::home_dir();
                 // The row's words as drawn (#236): a shell step without its leading `cd`.
-                let mut out = vec![
-                    plain(tool_verb(t.tool_kind).unwrap_or(&t.name)),
-                    plain(&step_text(t, &cwd, &home.to_string_lossy()).text),
-                ];
+                let mut out = match super::peers::words(t, &self.setup.workspace) {
+                    Some((kind, words)) => {
+                        vec![
+                            plain(tool_verb(kind).unwrap_or_default()),
+                            plain(&words.text),
+                        ]
+                    }
+                    None => vec![
+                        plain(tool_verb(t.tool_kind).unwrap_or(&t.name)),
+                        plain(&step_text(t, &cwd, &home.to_string_lossy()).text),
+                    ],
+                };
                 let opened = open.contains(&format!("tool:{}", t.id))
                     != (t.tool_kind == beekumi_chat::ToolKind::Todo || super::prefs::tools_open());
                 if let (true, Some(o)) = (opened, &t.output) {

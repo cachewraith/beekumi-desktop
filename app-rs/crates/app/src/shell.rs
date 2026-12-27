@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures::StreamExt as _;
 use gpui_kit::component::ActiveTheme as _;
@@ -46,8 +46,9 @@ use crate::runtime::spawn_env;
 use crate::scheduled_view::{ScheduledEvent, ScheduledView};
 use crate::settings::{SettingsEvent, SettingsView};
 use crate::shortcuts_sheet::{ShortcutsSheet, ShortcutsSheetEvent};
+use crate::terminal::start::{answers_looks, Gate, Moment, Starting, Steps, LOOK};
 use crate::terminal::{
-    PaneResizer, PaneStarter, PaneWriter, TermCore, TerminalEvent, TerminalStyle, TerminalView,
+    PaneStarter, PaneWriter, TermCore, TerminalEvent, TerminalStyle, TerminalView,
 };
 use crate::usage_view::{UsageView, UsageViewEvent};
 pub(crate) use app_state::{AppState, Lead};
@@ -91,6 +92,7 @@ mod machines;
 mod menu;
 mod pane_bars;
 mod pane_menu;
+pub(crate) mod peers;
 pub(crate) mod plugins;
 mod preview;
 mod project_page;
@@ -176,6 +178,12 @@ pub struct Shell {
     split_bounds: Rc<RefCell<HashMap<Vec<usize>, Bounds<Pixels>>>>,
     pane_bounds: Rc<RefCell<HashMap<String, Bounds<Pixels>>>>,
     drag: Option<DividerDrag>,
+    /// What every terminal is drawn with, besides its own state and the theme, as of the last
+    /// frame; and whether this frame has the same, so a terminal without news is drawn from it.
+    terms_looks: Option<(crate::terminal::Looks, bool)>,
+    terms_as_drawn: bool,
+    /// The settings and the minute each file and diff tab was last drawn with.
+    docs_drawn: HashMap<String, (Rc<Config>, i64)>,
     /// Split, close and zoom animate (#209, `grid_motion.rs`).
     grid_motion: grid_motion::GridMotion,
     /// The rows of tabs over the panes.
@@ -274,6 +282,9 @@ impl Shell {
             split_bounds: Rc::default(),
             pane_bounds: Rc::default(),
             drag: None,
+            terms_looks: None,
+            terms_as_drawn: false,
+            docs_drawn: HashMap::new(),
             grid_motion: Default::default(),
             tabs: Default::default(),
             window_active: true,
@@ -852,6 +863,7 @@ impl Shell {
                 ChatViewEvent::OpenFile { target, near } => {
                     this.open_chat_file(&pane_id, target, near.clone(), window, cx)
                 }
+                ChatViewEvent::OpenPeer(id) => this.open_peer(&pane_id, id, window, cx),
                 ChatViewEvent::ReadAloud(key, md) => this.read_aloud(key.clone(), md, cx),
                 ChatViewEvent::SideOpened => cx.notify(),
                 ChatViewEvent::Plugin { plugin, command } => this.run_plugin(plugin, command, cx),
@@ -2905,11 +2917,24 @@ impl Shell {
         cx.notify();
     }
 
+    /// Ends a pane's process and forgets its terminal. One that is still starting is called off
+    /// first: the host doesn't have it yet, so a kill alone would miss it (#296).
+    fn end_terminal(&mut self, pane_id: &str) {
+        if let Some(gate) = self.gates.get(pane_id) {
+            gate.cancel();
+            // One at work stays: the pane's next start waits for its end.
+            if !gate.working() {
+                self.gates.remove(pane_id);
+            }
+        }
+        self.host_for(pane_id).kill(pane_id);
+        self.router.unregister(pane_id);
+        self.terminals.remove(pane_id);
+    }
+
     /// Starts an exited pane again: its old process is cleared from the host first.
     fn restart_pane(&mut self, pane_id: String, cx: &mut Context<Self>) {
-        self.host_for(&pane_id).kill(&pane_id);
-        self.router.unregister(&pane_id);
-        self.terminals.remove(&pane_id);
+        self.end_terminal(&pane_id);
         self.ended_at.remove(&pane_id);
         self.login_started.remove(&pane_id);
         self.focused = Some(pane_id);
@@ -3027,6 +3052,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         self.leaving.set(true);
+        bots::leave(cx);
         crate::files_view::keep_unsaved(cx);
         let waits = self.leave_chats(true, cx);
         let host = self.host.clone();
@@ -3054,6 +3080,7 @@ impl Shell {
     /// Saves, then leaves the agents to the host (`keep`) or stops them all, and quits.
     fn quit(&mut self, keep: bool, cx: &mut Context<Self>) {
         self.leaving.set(true);
+        bots::leave(cx);
         crate::files_view::keep_unsaved(cx);
         self.tray.set(None);
         self._tray_tasks.take();
@@ -3097,6 +3124,14 @@ impl Shell {
         if let Some(pane_id) = self.focused.clone() {
             // A new pane has no view until it is drawn: it is focused on the frame after. Until
             // then no pane has the keyboard: the one that had it would be the focused one again.
+            // A terminal is made here instead, so what is typed at once reaches it (#296).
+            let cli = (self.pane_by_id(&pane_id).map(|(_, p)| p.clone()))
+                .filter(|p| p.view == PaneView::Terminal);
+            if let Some(pane) = cli {
+                let view = self.terminal(&pane, cx);
+                window.focus(&view.focus_handle(cx), cx);
+                return cx.notify();
+            }
             let drawn = self.terminals.contains_key(&pane_id) || self.chats.contains_key(&pane_id);
             if !drawn {
                 window.blur(cx);
@@ -3243,6 +3278,7 @@ impl Shell {
             extra: Default::default(),
         };
         let pane_id = pane.id.clone();
+        self.fresh.insert(pane_id.clone(), Instant::now());
         let into = ws.unwrap_or_else(|| self.config().active_workspace.clone());
         let here = into == self.config().active_workspace;
         let target = if here { self.focused.clone() } else { None };
@@ -3536,9 +3572,7 @@ impl Shell {
     fn drop_pane(&mut self, pane_id: &str, archive: bool, cx: &mut Context<Self>) {
         let siblings = beekumi_core::layout::tabs_with(self.layout_now().as_ref(), pane_id)
             .unwrap_or_default();
-        self.host_for(pane_id).kill(pane_id);
-        self.router.unregister(pane_id);
-        self.terminals.remove(pane_id);
+        self.end_terminal(pane_id);
         // A chat's drawer shell ends with it (`endDrawer`).
         self.end_drawer_view(pane_id);
         // Dropping the view stops its dev server.
@@ -3704,25 +3738,56 @@ impl Shell {
         let remote = self.machine_of_pane(&pane.id).map(|m| self.remote_for(&m));
         let host = remote.as_ref().map_or(self.host.clone(), |r| r.pane_host());
         let pane_id = pane.id.clone();
-        let writer: PaneWriter = {
-            let (host, id) = (host.clone(), pane_id.clone());
-            Arc::new(move |data: &str| host.write(&id, data))
+        let gate = {
+            let (to, id) = (host.clone(), pane_id.clone());
+            let (sized, size_id) = (host.clone(), pane_id.clone());
+            Gate::new(
+                Arc::new(move |data: &str| to.write(&id, data)),
+                Arc::new(move |cols, rows| sized.resize(&size_id, cols, rows)),
+            )
         };
-        let resizer: PaneResizer = {
-            let (host, id) = (host.clone(), pane_id.clone());
-            Arc::new(move |cols, rows| host.resize(&id, cols, rows))
+        // A start of this pane that was called off a moment ago may still have to end what it made.
+        gate.after(self.gates.insert(pane_id.clone(), gate.clone()));
+        let answers: PaneWriter = {
+            let gate = gate.clone();
+            Arc::new(move |data: &str| gate.answer(data))
         };
-        let core = TermCore::new(writer.clone());
+        let cli = Some(self.spawn_spec(pane)).filter(|s| !s.shell);
+        let cli = cli.map(|s| s.cli);
+        let looks = answers_looks(cli, cfg!(windows) && remote.is_none());
+        let core = TermCore::new(answers, looks);
+        // Made in this run and never started: no host has it, so none is asked (#296).
+        let made = self.fresh.remove(&pane.id);
+        if let Some(made) = made {
+            core.clock.mark_at(Moment::Asked, made);
+        }
         self.router.register(&pane_id, core.clone());
         let spec = self.with_own_session(pane, self.spawn_spec(pane));
         let account_id = pane.account_id.clone();
         let cfg = self.config().clone();
         crate::agent_tools::keep(&cfg);
         let starter: PaneStarter = {
-            let core = core.clone();
+            let (core, gate) = (core.clone(), gate.clone());
             Box::new(move |cols, rows, cx: &mut App| {
+                let timer = cx.background_executor().clone();
                 cx.background_spawn(async move {
-                    if let Some(attached) = host.attach(&spec.pane_id, cols, rows) {
+                    let Some(working) = gate.begin() else {
+                        return;
+                    };
+                    let mut steps = Steps::new(&spec.pane_id);
+                    let mut did = |step| {
+                        if let Some(s) = &mut steps {
+                            s.done(step)
+                        }
+                    };
+                    let there = made
+                        .is_none()
+                        .then(|| host.attach(&spec.pane_id, cols, rows));
+                    did("attach");
+                    if let Some(attached) = there.flatten() {
+                        if !gate.started((cols, rows)) {
+                            return host.kill(&spec.pane_id);
+                        }
                         core.reattached();
                         if let Some(exit) = attached.exit {
                             core.end(t!(
@@ -3730,20 +3795,43 @@ impl Shell {
                                 exit_code = exit.exit_code
                             ));
                         }
+                        // It has run for a while: it reads keys.
+                        while !gate.open(core.bracketed(), Instant::now()) {
+                            timer.timer(LOOK).await;
+                        }
                         return;
                     }
                     let spec = SpawnSpec { cols, rows, ..spec };
-                    if let Some(remote) = remote {
-                        if let Err(error) = remote.spawn(&spec) {
-                            core.end(error);
+                    let id = spec.pane_id.clone();
+                    let kill = || host.kill(&id);
+                    let agent = !spec.shell;
+                    let of = gate.clone();
+                    let began = move |made: Result<bool, String>| async move {
+                        drop(working);
+                        match made {
+                            Ok(true) => {
+                                core.clock.mark(Moment::Created);
+                                let created = Instant::now();
+                                while !gate.look(&core, created, agent) {
+                                    timer.timer(LOOK).await;
+                                }
+                            }
+                            Ok(false) => {}
+                            Err(error) => core.end(error),
                         }
-                        return;
+                    };
+                    if let Some(remote) = remote {
+                        let made = of.start((cols, rows), || remote.spawn(&spec).map(|_| ()), kill);
+                        did("create");
+                        return began(made).await;
                     }
                     // The provider's shared instructions and skills, linked in first (`syncShared`).
                     if let (false, Some(account)) = (spec.shell, account_id.as_deref()) {
                         crate::mods_glue::sync_before_start(&cfg, account);
                     }
+                    did("shared");
                     let env = spawn_env();
+                    did("path");
                     let home: PathBuf = home_dir();
                     let s = &cfg.settings;
                     let ctx = ResolveContext {
@@ -3759,13 +3847,16 @@ impl Shell {
                     // The agent tools' key and server (#281).
                     let cli = (!spec.shell).then_some(spec.cli);
                     let (key, first) = crate::agent_tools::for_start(cli, &spec.pane_id);
+                    did("tools");
                     let req = resolve_spawn_with(&spec, &ctx, &first).map(|mut req| {
                         crate::agent_tools::give_key(&mut req.env, key);
                         req
                     });
-                    if let Err(error) = req.and_then(|req| host.create(req)) {
-                        core.end(error);
-                    }
+                    did("find");
+                    let create = || host.create(req?).map(|_| ());
+                    let made = of.start((cols, rows), create, kill);
+                    did("create");
+                    began(made).await;
                 })
                 .detach();
             })
@@ -3785,8 +3876,10 @@ impl Shell {
             !self.spawn_spec(pane).shell,
             beekumi_core::config::drawer_owner(&pane.id) != pane.id,
         );
+        let machine = self.machine_of_pane(&pane.id).map(|m| m.name);
+        let starting = Starting::new(cli.map(|c| (c.as_str(), c.spec().provider_label)), machine);
         let view = cx.new(|cx| {
-            TerminalView::new(core, writer, resizer, starter, command, new_line, place, cx)
+            TerminalView::new(core, gate, starter, command, new_line, place, cx).starting(starting)
         });
         self.subscribe_terminal(&view, &pane.id, cx);
         self.terminals.insert(pane_id, view.clone());
@@ -3794,7 +3887,15 @@ impl Shell {
     }
 
     fn subscribe_terminal(&self, view: &Entity<TerminalView>, id: &str, cx: &mut Context<Self>) {
-        let redraw = cx.observe(view, |_, _, cx| cx.notify());
+        // Its output is its own to draw; the window shows its title and that it ended.
+        let mut shown = (view.read(cx).title(), view.read(cx).ended());
+        let redraw = cx.observe(view, move |_, view, cx| {
+            let now = (view.read(cx).title(), view.read(cx).ended());
+            if now != shown {
+                shown = now;
+                cx.notify();
+            }
+        });
         let submitted = id.to_string();
         let heard = cx.subscribe(
             view,
@@ -4171,9 +4272,10 @@ impl Shell {
         // size while the grid moves and resize once when it stops.
         let size = self.grid_motion.bounds.get().map(|b| b.size);
         let mut boxes = None;
+        let gap = self.pane_gap(window, cx);
         let motion = size.and_then(|size| {
             let zoom = zoomed.as_ref().map(|p| p.id.as_str());
-            let target = grid_motion::GridMotion::target(layout.as_ref(), zoom, size, px(0.));
+            let target = grid_motion::GridMotion::target(layout.as_ref(), zoom, size, px(0.), gap);
             boxes = Some(target.clone());
             let key = format!("{layout:?}|{zoom:?}");
             let still = self.drag.is_some();
@@ -4181,9 +4283,11 @@ impl Shell {
         });
         let alone = zoomed.as_ref().map(|p| p.id.as_str());
         self.lay_tabs(layout.as_ref(), alone, boxes.as_ref());
-        crate::terminal::hold_resizes(
-            self.drag.is_some() || motion.is_some() || self.drawer_drag.is_some(),
-        );
+        let held = self.drag.is_some() || motion.is_some() || self.drawer_drag.is_some();
+        crate::terminal::hold_resizes(held);
+        let looks = (crate::terminal::looks(cx), held);
+        self.terms_as_drawn = self.terms_looks.as_ref() == Some(&looks);
+        self.terms_looks = Some(looks);
         let grid = match (motion, &zoomed, layout) {
             (Some(frame), _, _) => self.moving_grid(frame, &ws.panes, window, cx),
             (None, Some(p), _) => self.pane(p, window, cx),
@@ -4238,7 +4342,7 @@ impl Shell {
         for (b, o) in frame.ghosts {
             root = root.child(place(b, o).bg(p.bg));
         }
-        for (id, b, o) in frame.panes {
+        for (id, b, o, full) in frame.panes {
             if o <= 0.01 {
                 continue;
             }
@@ -4250,7 +4354,19 @@ impl Shell {
                     self.node(&node, panes, vec![], window, cx)
                 }
                 None => match panes.iter().find(|p| p.id == id) {
-                    Some(pane) => self.pane(&pane.clone(), window, cx),
+                    Some(pane) => {
+                        let el = self.pane(&pane.clone(), window, cx);
+                        // A terminal that opens is laid out at its final size, the growing box
+                        // showing more and more of it: its program starts now, at that size.
+                        match full.zip(self.terminals.get(&id)) {
+                            Some((full, terminal)) => {
+                                terminal.update(cx, |t, _| t.is_at_final_size());
+                                let el = div().w(full.width).h(full.height).child(el);
+                                el.into_any_element()
+                            }
+                            None => el,
+                        }
+                    }
                     None => continue,
                 },
             };
@@ -4365,13 +4481,11 @@ impl Shell {
                             .is_some_and(|d| d.path == path && d.index == i - 1);
                         let hair = p.tx.opacity(0.08);
                         // Cards: an 8px gap between the cards, no hairline.
-                        let (gap, hair) = if cards {
-                            (
-                                z(8.).to_pixels(window.rem_size()),
-                                gpui_kit::transparent_black(),
-                            )
+                        let gap = self.pane_gap(window, cx);
+                        let hair = if cards {
+                            gpui_kit::transparent_black()
                         } else {
-                            (px(1.), hair)
+                            hair
                         };
                         let handle = div()
                             .relative()
@@ -4849,7 +4963,8 @@ impl Shell {
             Some((ws, account, cwd, chat)) => {
                 let id = self.add_pane(Some(ws), Some(account), cwd, vec![], false, chat, cx);
                 self.focused = Some(id);
-                cx.notify();
+                // The keyboard goes to it, as after the New chat dialog.
+                self.close_modal(window, cx);
             }
             None => self.open_new_pane(window, cx),
         }
@@ -4952,6 +5067,14 @@ impl Shell {
         }
     }
 
+    /// The space between two panes: a hairline, or a gap between cards.
+    fn pane_gap(&self, window: &Window, cx: &App) -> Pixels {
+        match self.cards_on(cx) {
+            true => z(8.).to_pixels(window.rem_size()),
+            false => px(1.),
+        }
+    }
+
     fn pane(&mut self, pane: &Pane, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = sidebar::pal(cx);
         let config = self.config().clone();
@@ -4980,6 +5103,15 @@ impl Shell {
                 view.into_any_element()
             }
         };
+        // Output elsewhere draws the window, not this pane. A chat is drawn each time: it has
+        // changes only the window learns of (`stop_session`), and reads what doesn't announce
+        // itself (the other accounts' models, the project's notes).
+        let drawn_as = |view: AnyView, as_drawn: bool| -> AnyElement {
+            match as_drawn {
+                true => (view.cached(StyleRefinement::default().size_full())).into_any_element(),
+                false => view.into_any_element(),
+            }
+        };
         let body: AnyElement = if preview {
             let view = self.preview(pane, window, cx);
             div().size_full().child(view).into_any_element()
@@ -4988,10 +5120,19 @@ impl Shell {
             if view.read(cx).has_focus(window, cx) {
                 self.focused = Some(pane.id.clone());
             }
-            div().size_full().child(view).into_any_element()
+            let as_drawn = self.doc_as_drawn(&pane.id);
+            div()
+                .size_full()
+                .child(drawn_as(view.into(), as_drawn))
+                .into_any_element()
         } else if pane.view == PaneView::Diff {
-            let view = self.diff_tab(pane, window, cx);
-            div().size_full().child(view).into_any_element()
+            let (view, changed) = self.diff_tab(pane, window, cx);
+            // What it is told while a frame is drawn redraws nothing by itself.
+            let as_drawn = self.doc_as_drawn(&pane.id) && !changed;
+            div()
+                .size_full()
+                .child(drawn_as(view.into(), as_drawn))
+                .into_any_element()
         } else if chat {
             let view = self.chat(pane, window, cx);
             // A change the view doesn't announce (a message sent starts a run) is seen here:
@@ -5042,7 +5183,7 @@ impl Shell {
             div()
                 .size_full()
                 .when(dim, |d| d.opacity(0.4))
-                .child(body_of(view.into()))
+                .child(drawn_as(view.into(), self.terms_as_drawn))
                 .into_any_element()
         };
         let exited = ended_text.is_some();

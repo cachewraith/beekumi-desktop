@@ -11,12 +11,13 @@ use std::path::Path;
 
 use crate::book::{Ask, Book, Letter, Saved, Step, Talk, What};
 use crate::commands::{help, pick, read, Command, Said};
+use crate::format::{formatted, plain, Part};
 use crate::news::{describe, news, Turn};
-use crate::text::{chunks, line, quoted, random_id};
+use crate::text::{line, quoted, random_id};
 use crate::{files, Button, Desk, Look, Platform, Press, Refused, Want};
 
 /// One answer in at most this many messages; the rest stays in Beekumi.
-const PARTS_MAX: usize = 8;
+pub(crate) const PARTS_MAX: usize = 8;
 /// A text file up to this size goes into the message itself, so the agent needs no permission to
 /// read it; a larger one, or another kind, is named by its path.
 const INLINE_MAX: u64 = 48 * 1024;
@@ -87,20 +88,29 @@ impl<'a> Brain<'a> {
         Ok(self.book.change(f)?)
     }
 
+    /// Beekumi's own words, or a question's: as they are, so a command to approve shows each of
+    /// its signs.
     fn say_in(&self, s: &mut Saved, place: &str, text: &str, buttons: Vec<Button>) {
-        let mut parts = chunks(text, self.platform.text_max(), PARTS_MAX);
-        let last = parts.pop();
-        for text in parts {
+        let parts = plain(text, self.platform.text_max(), PARTS_MAX);
+        self.put_in(s, place, parts, buttons);
+    }
+
+    fn put_in(&self, s: &mut Saved, place: &str, parts: Vec<Part>, mut buttons: Vec<Button>) {
+        let last = parts.len();
+        for (i, Part { text, entities }) in parts.into_iter().enumerate() {
+            // Under the last one.
+            let buttons = match i + 1 == last {
+                true => std::mem::take(&mut buttons),
+                false => vec![],
+            };
             s.put(
                 place,
                 What::Text {
                     text,
-                    buttons: vec![],
+                    entities,
+                    buttons,
                 },
             );
-        }
-        if let Some(text) = last {
-            s.put(place, What::Text { text, buttons });
         }
     }
 
@@ -128,7 +138,7 @@ impl<'a> Brain<'a> {
             for l in lost {
                 let text = format!(
                     "Beekumi was closed while it gave this message to the agent: \u{201c}{}\u{201d}. It may not have arrived, and isn\u{2019}t sent again by itself. Look at {}status, and send it again if nothing came of it.",
-                    line(&l.text, 200),
+                    line(&[l.text.as_str(), &l.spoken()].join(" "), 200),
                     self.platform.bang()
                 );
                 self.say_in(s, &l.place, &text, vec![]);
@@ -411,17 +421,37 @@ impl<'a> Brain<'a> {
     /// Hands a message to the conversation's chat, opening one first when there is none.
     /// `new`: the text of `/new`, which always opens one. False: it waits.
     fn message(&self, l: &Letter, new: Option<String>) -> Result<bool, Later> {
-        if l.files
-            .iter()
-            .any(|f| f.path.is_none() && f.problem.is_none())
-        {
+        if !l.files.iter().all(|f| f.settled()) {
             return Ok(false);
+        }
+        // Without it, what was written with it would say something else.
+        if let Some(why) = l
+            .files
+            .iter()
+            .find_map(|f| f.problem.as_ref().filter(|_| f.voice))
+        {
+            let mut text = format!("The voice message was not sent to the agent: {why}");
+            if !l.text.trim().is_empty() {
+                text += &format!(
+                    "\n\nWhat you wrote with it wasn\u{2019}t sent either: \u{201c}{}\u{201d}",
+                    l.text.trim()
+                );
+            }
+            self.done(l, &text)?;
+            return Ok(true);
         }
         let talk = self.talk(l);
         let words = new.as_deref().unwrap_or(&l.text).trim().to_string();
-        if new.is_none() && l.files.is_empty() && !l.forwarded {
-            if let Some(ask) = talk.ask.as_ref().filter(|a| !a.questions.is_empty()) {
-                return self.answer(l, &talk, ask, &words);
+        if new.is_none() && l.files.iter().all(|f| f.voice) && !l.forwarded {
+            let typed = l.files.is_empty();
+            let ask = talk.ask.as_ref().filter(|a| !a.questions.is_empty());
+            if let Some(ask) = ask.filter(|a| typed || may_say(l, a)) {
+                let picked = spoken_pick(ask, &l.spoken()).filter(|_| words.is_empty());
+                let said = match typed {
+                    true => words,
+                    false => picked.unwrap_or_else(|| compose(l, &words).0),
+                };
+                return self.answer(l, &talk, ask, &said);
             }
         }
         let failed: Vec<String> = (l.files.iter())
@@ -772,6 +802,8 @@ impl<'a> Brain<'a> {
         {
             return Ok(());
         }
+        // Read before the book is held: a long answer takes a moment.
+        let told: Vec<Vec<Part>> = (n.turns.iter()).map(|t| self.turn_text(talk, t)).collect();
         self.change(|s| {
             if let Some(t) = s.talks.get_mut(place) {
                 t.pane = look.pane.clone();
@@ -786,8 +818,11 @@ impl<'a> Brain<'a> {
                     t.ask = None;
                 }
             }
-            for turn in &n.turns {
-                self.tell_turn(s, place, talk, look, turn);
+            for (turn, parts) in n.turns.iter().zip(told) {
+                self.put_in(s, place, parts, vec![]);
+                for path in files::images_in(&look.folder, &turn.answer) {
+                    s.put(place, What::File { path });
+                }
             }
             if let Some((ask, text, buttons)) = new_ask {
                 self.say_in(s, place, &text, buttons);
@@ -798,38 +833,36 @@ impl<'a> Brain<'a> {
         })
     }
 
-    fn tell_turn(&self, s: &mut Saved, place: &str, talk: &Talk, look: &Look, turn: &Turn) {
+    /// What a turn's end says. Only the agent's answer is Markdown, which Slack reads itself.
+    fn turn_text(&self, talk: &Talk, turn: &Turn) -> Vec<Part> {
         // Asked in the window: say what this answers.
         let there = (turn.asked.iter()).find(|(id, _)| !talk.mine.contains(id));
-        let mut text = match there {
+        let before = match there {
             Some((_, q)) if turn.asked.iter().all(|(id, _)| !talk.mine.contains(id)) => {
                 format!("Asked in Beekumi: \u{201c}{}\u{201d}\n\n", line(q, 160))
             }
             _ => String::new(),
         };
-        text += &turn.answer;
-        let end = match (&turn.error, turn.stopped, turn.cut) {
+        let mut end = match (&turn.error, turn.stopped, turn.cut) {
             (Some(e), ..) => format!("The turn failed: {}", line(e, 600)),
             (None, true, _) => "Stopped.".into(),
             (None, _, true) => "The turn ended early: it was stopped, or the agent was closed. Send a message to go on.".into(),
             _ if turn.answer.is_empty() => "Done.".into(),
             _ => String::new(),
         };
-        if !end.is_empty() {
-            if !turn.answer.is_empty() {
-                text += "\n\n";
-            }
-            text += &end;
+        if !end.is_empty() && !turn.answer.is_empty() {
+            end.insert_str(0, "\n\n");
         }
-        self.say_in(s, place, &text, vec![]);
-        for path in files::images_in(&look.folder, &turn.answer) {
-            s.put(place, What::File { path });
+        let (max, answer) = (self.platform.text_max(), &turn.answer);
+        match self.platform {
+            Platform::Telegram => formatted(&before, answer, &end, max, PARTS_MAX),
+            Platform::Slack => plain(&format!("{before}{answer}{end}"), max, PARTS_MAX),
         }
     }
 }
 
 /// The conversation of a letter, made when it is the first.
-fn talk_of<'s>(s: &'s mut Saved, l: &Letter) -> &'s mut Talk {
+pub(crate) fn talk_of<'s>(s: &'s mut Saved, l: &Letter) -> &'s mut Talk {
     let t = s.talks.entry(l.place.clone()).or_default();
     t.private = l.private;
     if l.private {
@@ -891,6 +924,25 @@ fn question(ask: &Ask) -> (String, Vec<Button>) {
     (text, buttons)
 }
 
+/// Whether a voice message may answer the question: the one it was sent after, and none that
+/// allows a tool, which only its buttons do. Any other is a message like one without a question.
+fn may_say(l: &Letter, ask: &Ask) -> bool {
+    !ask.token.is_empty() && l.ask == ask.token && !ask.questions.iter().any(|q| q.permission)
+}
+
+/// The option someone said: "yes." is "Yes", and "2." or "1, 3." are numbers.
+fn spoken_pick(ask: &Ask, said: &str) -> Option<String> {
+    let end = |c: char| c.is_whitespace() || ".,!?\u{3002}\u{17d4}".contains(c);
+    let short = said.trim_end_matches(end);
+    let same = |label: &str| label.trim().to_lowercase() == short.to_lowercase();
+    let options = ask.questions.get(ask.answers.len()).map(|q| &q.options);
+    if let Some(o) = options.and_then(|all| all.iter().find(|o| same(&o.label))) {
+        return Some(o.label.clone());
+    }
+    let numbers = short.split(',').all(|n| n.trim().parse::<usize>().is_ok());
+    numbers.then(|| short.into())
+}
+
 /// The message for the agent and the files to go with it.
 fn compose(l: &Letter, words: &str) -> (String, Vec<std::path::PathBuf>) {
     let mut text = if l.forwarded && !words.is_empty() {
@@ -901,8 +953,20 @@ fn compose(l: &Letter, words: &str) -> (String, Vec<std::path::PathBuf>) {
     } else {
         words.to_string()
     };
+    let spoken = l.spoken();
+    if !spoken.is_empty() {
+        // Said to be one: a word may be misheard, and what is spoken is no command of the
+        // agent's either (`/compact`).
+        text += &match l.forwarded {
+            true => format!(
+                "\n\nA voice message I was sent, forwarded to you as it is:\n\n{}",
+                quoted(&spoken)
+            ),
+            false => format!("\n\nVoice message: {spoken}"),
+        };
+    }
     let mut paths = vec![];
-    for f in &l.files {
+    for f in l.files.iter().filter(|f| !f.voice) {
         let Some(path) = &f.path else { continue };
         match small_text(path) {
             Some(body) => {

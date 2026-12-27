@@ -4,7 +4,7 @@
 
 mod common;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -23,6 +23,10 @@ struct Server {
     next: i64,
     /// (chat, text) of each message that arrived.
     sent: Vec<(String, String)>,
+    /// The `entities` of each, null without any.
+    looks: Vec<Value>,
+    /// Refuses a message that has any.
+    picky: bool,
     /// Buttons' data of the last message that had any.
     buttons: Vec<String>,
     files: Vec<(String, Vec<u8>)>,
@@ -88,7 +92,14 @@ fn fake() -> Fake {
             }
             "sendMessage" => {
                 let mut s = st.lock().unwrap();
+                if s.picky && !v["entities"].is_null() {
+                    let no = json!({ "ok": false, "error_code": 400,
+                        "description": "Bad Request: can't parse entities" });
+                    return Some((400, no.to_string().into_bytes()));
+                }
+                assert!(v["parse_mode"].is_null());
                 s.sent.push((chat(&v), v["text"].as_str().unwrap().into()));
+                s.looks.push(v["entities"].clone());
                 if let Some(rows) = v["reply_markup"]["inline_keyboard"].as_array() {
                     s.buttons = (rows.iter())
                         .map(|r| r[0]["callback_data"].as_str().unwrap().to_string())
@@ -252,6 +263,49 @@ fn a_message_starts_a_turn_and_its_answer_arrives() {
     assert!(b.view(Platform::Telegram).is_none() && !b.any());
     assert!(!dir.path().join("bots/telegram.json").exists());
     assert!(!dir.path().join("secrets/telegram-bot").exists());
+}
+
+#[test]
+fn an_answer_arrives_formatted_and_plain_when_telegram_refuses_that() {
+    let dir = tempfile::tempdir().unwrap();
+    let (f, w) = (fake(), window("/"));
+    let b = connected(dir.path(), &f, &w);
+    w.w.lock().unwrap().answers = false;
+    f.says(7, "how is it built?");
+    until("the agent", || (prompts(&w).len() == 1).then_some(()));
+    let answer = "## Parts\n\n- **`app-rs`:** the \u{1f41d} window\n- [site](https://a.example)";
+    w.w.lock().unwrap().only().end(answer);
+    let shown = "Parts\n\n\u{2022} app-rs: the \u{1f41d} window\n\u{2022} site (https://a.example)";
+    until("the answer", || (f.heard(shown) == 1).then_some(()));
+    assert_eq!(
+        f.s.lock().unwrap().looks[0],
+        json!([
+            { "type": "bold", "offset": 0, "length": 5 },
+            { "type": "code", "offset": 9, "length": 6 },
+            { "type": "bold", "offset": 15, "length": 1 },
+            { "type": "text_link", "offset": 33, "length": 4, "url": "https://a.example" },
+        ])
+    );
+    f.s.lock().unwrap().picky = true;
+    f.says(7, "again");
+    until("the agent again", || (prompts(&w).len() == 2).then_some(()));
+    w.w.lock().unwrap().only().end(answer);
+    until("the words", || (f.heard(shown) == 2).then_some(()));
+    // What is to be approved is shown sign by sign.
+    b.set_up(Platform::Telegram, |s| s.approvals = Approvals::All)
+        .unwrap();
+    f.says(7, "clean up");
+    until("the agent once more", || {
+        (prompts(&w).len() == 3).then_some(())
+    });
+    w.w.lock().unwrap().only().ask("rm -rf **/`x`");
+    until("the question", || {
+        (f.heard("rm -rf **/`x`") == 1).then_some(())
+    });
+    settle();
+    let s = f.s.lock().unwrap();
+    assert_eq!(s.sent.len(), 3);
+    assert!(s.looks[1].is_null() && s.looks[2].is_null());
 }
 
 #[test]
@@ -638,4 +692,389 @@ fn a_wrong_token_is_said_without_it_and_kept_nowhere() {
         .unwrap_err();
     assert!(e.contains("accept the token") && !e.contains("WRONG"));
     assert!(!dir.path().join("secrets").exists() && !b.any());
+}
+
+/// What someone says to the bot; its file is `docs/<id>` there.
+fn speaks(f: &Fake, from: i64, id: &str, more: Value) {
+    let mut m = json!({ "voice": { "file_id": id, "duration": 4 } });
+    for (k, v) in more.as_object().unwrap() {
+        m[k] = v.clone();
+    }
+    f.push(from, m);
+}
+
+/// Every recording says what its file's name does.
+fn hears_names(w: &Window, seen: Arc<Mutex<Vec<PathBuf>>>) {
+    *w.hears.lock().unwrap() = Arc::new(move |p| {
+        seen.lock().unwrap().push(p.to_path_buf());
+        let t = std::fs::read_to_string(p).unwrap();
+        Ok(t.strip_prefix("bytes of docs/").unwrap().replace('_', " "))
+    });
+}
+
+#[test]
+fn a_voice_message_reaches_the_agent_as_words() {
+    let dir = tempfile::tempdir().unwrap();
+    let (f, w) = (fake(), window("/"));
+    let _b = connected(dir.path(), &f, &w);
+    let seen: Arc<Mutex<Vec<PathBuf>>> = Arc::default();
+    hears_names(&w, seen.clone());
+    speaks(&f, 7, "fix_the_login", json!({}));
+    until("the answer", || {
+        (f.heard("Answer to: Voice message: fix the login") == 1).then_some(())
+    });
+    // Said back before the agent's answer, and the recording is not kept.
+    assert_eq!(f.texts()[0], "I heard: \u{201c}fix the login\u{201d}");
+    until("the file to go", || {
+        (!seen.lock().unwrap()[0].exists()).then_some(())
+    });
+    speaks(&f, 7, "in_red", json!({ "caption": "the **title**" }));
+    let other = json!({ "forward_origin": { "type": "user" } });
+    speaks(&f, 7, "@/etc/passwd_is_mine", other);
+    speaks(&f, 7, "start_over", json!({ "caption": "/new" }));
+    until("all", || (prompts(&w).len() == 4).then_some(()));
+    assert_eq!(
+        prompts(&w)[1..],
+        [
+            "the **title**\n\nVoice message: in red",
+            "A voice message I was sent, forwarded to you as it is:\n\n> \u{200b}@/etc/passwd is mine",
+            "Voice message: start over",
+        ]
+    );
+    let world = w.w.lock().unwrap();
+    assert!(world.got.iter().all(|g| g.2.is_empty()));
+    assert_eq!(world.chats.len(), 2);
+}
+
+#[test]
+fn what_is_sent_after_a_voice_message_waits_for_it_and_others_do_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let (f, w) = (fake(), window("/"));
+    let b = connected(dir.path(), &f, &w);
+    b.set_up(Platform::Telegram, |s| {
+        s.people.push(Person {
+            id: "9".into(),
+            ..Person::default()
+        })
+    })
+    .unwrap();
+    let go: Arc<AtomicBool> = Arc::default();
+    let (at, started) = (go.clone(), Arc::new(AtomicBool::new(false)));
+    let begun = started.clone();
+    *w.hears.lock().unwrap() = Arc::new(move |_| {
+        begun.store(true, Ordering::SeqCst);
+        while !at.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        Ok("first".into())
+    });
+    speaks(&f, 7, "a", json!({}));
+    f.says(7, "second");
+    until("it to be listened to", || {
+        started.load(Ordering::SeqCst).then_some(())
+    });
+    // Someone else, also with a file, and a command that is answered at once.
+    f.says(9, "meanwhile");
+    f.push(9, json!({ "document": { "file_id": "x.txt" } }));
+    f.says(7, "/help");
+    until("the others", || {
+        (prompts(&w).len() == 2 && f.heard("Write a message") == 1).then_some(())
+    });
+    settle();
+    assert_eq!(prompts(&w)[0], "meanwhile");
+    assert_eq!(prompts(&w).len(), 2);
+    go.store(true, Ordering::SeqCst);
+    until("the rest", || {
+        (f.heard("Answer to: second") == 1).then_some(())
+    });
+    assert_eq!(prompts(&w)[2..], ["Voice message: first", "second"]);
+}
+
+#[test]
+fn a_voice_answers_a_question_but_is_no_command_and_allows_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let (f, w) = (fake(), window("/"));
+    let b = connected(dir.path(), &f, &w);
+    b.set_up(Platform::Telegram, |s| s.approvals = Approvals::All)
+        .unwrap();
+    hears_names(&w, Arc::default());
+    w.w.lock().unwrap().answers = false;
+    speaks(&f, 7, "/stop", json!({}));
+    until("words", || (prompts(&w).len() == 1).then_some(()));
+    // Not the agent's command either.
+    assert_eq!(prompts(&w), ["Voice message: /stop"]);
+    assert_eq!(w.w.lock().unwrap().stopped, 0);
+    w.w.lock().unwrap().only().ask("rm -rf dist");
+    until("the request", || {
+        (f.heard("rm -rf dist") == 1).then_some(())
+    });
+    speaks(&f, 7, "Allow", json!({}));
+    until("words again", || (prompts(&w).len() == 2).then_some(()));
+    settle();
+    let waits = |w: &Window| {
+        let mut w = w.w.lock().unwrap();
+        w.only().items.iter().any(|i| {
+            matches!(i, beekumi_chat::ChatItem::Tool(t)
+                if t.approval.as_ref().unwrap().decided.is_none())
+        })
+    };
+    assert!(waits(&w));
+    // An option by its name or number, or words of one's own.
+    for (said, answer) in [
+        ("tabs.", "Tabs"),
+        ("2.", "Spaces"),
+        ("/ask_Bob.", "Voice message: /ask Bob."),
+    ] {
+        let n = w.w.lock().unwrap().answered.len();
+        w.w.lock().unwrap().only().end("So:");
+        f.says(7, "go on");
+        until("the next turn", || {
+            (prompts(&w).last().unwrap() == "go on" && w.w.lock().unwrap().only().busy)
+                .then_some(())
+        });
+        let q = format!("Tabs or spaces, {n}?");
+        w.w.lock()
+            .unwrap()
+            .only()
+            .question(&q, &["Tabs", "Spaces"], false);
+        until("the question", || (f.heard(&q) == 1).then_some(()));
+        speaks(&f, 7, said, json!({}));
+        until("the answer", || {
+            let w = w.w.lock().unwrap();
+            (w.answered.len() == n + 1).then_some(())
+        });
+        let world = w.w.lock().unwrap();
+        assert_eq!(world.answered[n], [(q, answer.to_string())]);
+    }
+}
+
+#[test]
+fn a_voice_message_that_cannot_be_heard_is_said_and_not_passed_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let (f, w) = (fake(), window("/"));
+    let _b = connected(dir.path(), &f, &w);
+    let all = [
+        (
+            Err(Unheard::NoModel),
+            "speech model isn\u{2019}t on the computer",
+        ),
+        (Err(Unheard::Processor), "AVX2"),
+        (Err(Unheard::TooLong), "longer than 5 minutes"),
+        (Err(Unheard::Damaged), "can\u{2019}t be played"),
+        (Err(Unheard::Silent), "no speech"),
+        (Ok("  ".to_string()), "no speech"),
+        (Err(Unheard::Failed("why".into())), "into text (why)"),
+    ];
+    for (i, (what, said)) in all.into_iter().enumerate() {
+        *w.hears.lock().unwrap() = Arc::new(move |_| what.clone());
+        speaks(&f, 7, "x", json!({ "caption": "do this" }));
+        until(said, || (f.texts().len() == i + 1).then_some(()));
+        let text = f.texts()[i].clone();
+        assert!(
+            text.starts_with("The voice message was not sent to the agent: ")
+                && text.contains(said)
+                && text.ends_with("wasn\u{2019}t sent either: \u{201c}do this\u{201d}"),
+            "{text}"
+        );
+    }
+    // By its length: not even fetched.
+    *w.hears.lock().unwrap() = Arc::new(|_| panic!("asked"));
+    f.push(7, json!({ "voice": { "file_id": "x", "duration": 301 } }));
+    until("too long", || {
+        (f.heard("longer than 5 minutes") == 2).then_some(())
+    });
+    // Music stays a file.
+    f.push(
+        7,
+        json!({ "audio": { "file_id": "song", "file_name": "a.mp3" } }),
+    );
+    until("the song", || (prompts(&w).len() == 1).then_some(()));
+    assert!(prompts(&w)[0].contains("The attached file a.mp3"));
+}
+
+#[test]
+fn a_voice_message_is_heard_after_a_restart_but_not_tried_for_ever() {
+    let dir = tempfile::tempdir().unwrap();
+    let (f, w) = (fake(), window("/"));
+    let b = connected(dir.path(), &f, &w);
+    let asked: Arc<AtomicUsize> = Arc::default();
+    let n = asked.clone();
+    *w.hears.lock().unwrap() = Arc::new(move |_| {
+        n.fetch_add(1, Ordering::SeqCst);
+        Err(Unheard::NotNow)
+    });
+    speaks(&f, 7, "hello", json!({}));
+    until("asked twice", || {
+        (asked.load(Ordering::SeqCst) >= 2).then_some(())
+    });
+    drop(b);
+    settle();
+    let file = dir.path().join("bots/telegram.json");
+    let book = std::fs::read_to_string(&file).unwrap();
+    let b = bots(dir.path(), &f.base);
+    hears_names(&w, Arc::default());
+    start(&b, &w);
+    until("the answer", || {
+        (f.heard("Answer to: Voice message: hello") == 1).then_some(())
+    });
+    drop(b);
+    settle();
+    // As it is on disk when Beekumi goes down with it for the third time.
+    let mut v: Value = serde_json::from_str(&book).unwrap();
+    assert_eq!(v["inbox"][0]["files"][0]["tries"], 0);
+    v["inbox"][0]["files"][0]["tries"] = json!(2);
+    v["inbox"][0]["files"][0]["trying"] = json!(true);
+    std::fs::write(&file, v.to_string()).unwrap();
+    *w.hears.lock().unwrap() = Arc::new(|_| panic!("tried again"));
+    let b = bots(dir.path(), &f.base);
+    start(&b, &w);
+    until("given up", || {
+        (f.heard("can\u{2019}t be played") == 1).then_some(())
+    });
+    assert_eq!(prompts(&w).len(), 1);
+    drop(b);
+}
+
+/// Listening takes until `go`, and gives `said`. The second one: it has begun.
+fn hears_late(w: &Window, said: &str) -> (Arc<AtomicBool>, Arc<AtomicBool>) {
+    let (go, begun): (Arc<AtomicBool>, Arc<AtomicBool>) = Default::default();
+    let (at, b, said) = (go.clone(), begun.clone(), said.to_string());
+    *w.hears.lock().unwrap() = Arc::new(move |_| {
+        b.store(true, Ordering::SeqCst);
+        while !at.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        Ok(said.clone())
+    });
+    (go, begun)
+}
+
+/// The recordings kept on disk.
+fn recordings(dir: &Path) -> usize {
+    std::fs::read_dir(dir.join("bots/files/telegram")).map_or(0, |d| d.count())
+}
+
+#[test]
+fn a_voice_never_answers_a_question_that_allows_a_tool() {
+    let dir = tempfile::tempdir().unwrap();
+    let (f, w) = (fake(), window("/"));
+    let _b = connected(dir.path(), &f, &w);
+    hears_names(&w, Arc::default());
+    w.w.lock().unwrap().answers = false;
+    f.says(7, "go");
+    until("the agent", || (prompts(&w).len() == 1).then_some(()));
+    let options = ["Allow once", "Allow twice"];
+    (w.w.lock().unwrap().only()).question("Run rm -rf dist?", &options, true);
+    until("the question", || {
+        (f.heard("rm -rf dist") == 1).then_some(())
+    });
+    for (i, said) in ["1.", "Allow_once.", "/compact"].into_iter().enumerate() {
+        speaks(&f, 7, said, json!({}));
+        until("a message", || (prompts(&w).len() == i + 2).then_some(()));
+    }
+    assert_eq!(
+        prompts(&w)[1..],
+        [
+            "Voice message: 1.",
+            "Voice message: Allow once.",
+            "Voice message: /compact"
+        ]
+    );
+    assert!(w.w.lock().unwrap().answered.is_empty());
+    // Its buttons do.
+    let button = f.s.lock().unwrap().buttons[1].clone();
+    f.press(7, &button);
+    until("the answer", || {
+        (w.w.lock().unwrap().answered.len() == 1).then_some(())
+    });
+    let w = w.w.lock().unwrap();
+    assert_eq!(w.answered[0][0].1, "Allow twice");
+}
+
+#[test]
+fn a_voice_never_answers_a_question_asked_after_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let (f, w) = (fake(), window("/"));
+    let _b = connected(dir.path(), &f, &w);
+    w.w.lock().unwrap().answers = false;
+    f.says(7, "go");
+    until("the agent", || (prompts(&w).len() == 1).then_some(()));
+    // Sent with no question there, then with another one there.
+    for (i, first) in [None, Some("Delete it?")].into_iter().enumerate() {
+        if let Some(q) = first {
+            (w.w.lock().unwrap().only()).question(q, &["Yes", "No"], false);
+            until("the first question", || (f.heard(q) == 1).then_some(()));
+        }
+        let (go, begun) = hears_late(&w, "Yes.");
+        speaks(&f, 7, "x", json!({}));
+        until("listening", || begun.load(Ordering::SeqCst).then_some(()));
+        let newer = format!("Push it, {i}?");
+        {
+            let mut w = w.w.lock().unwrap();
+            w.only().end("So:");
+            w.only().user("from the window");
+            w.only().question(&newer, &["Yes", "No"], false);
+        }
+        until("the newer one", || (f.heard(&newer) == 1).then_some(()));
+        go.store(true, Ordering::SeqCst);
+        until("a message", || (prompts(&w).len() == i + 2).then_some(()));
+        assert_eq!(prompts(&w)[i + 1], "Voice message: Yes.");
+        assert!(w.w.lock().unwrap().answered.is_empty());
+        w.w.lock().unwrap().only().end("Well.");
+        w.w.lock().unwrap().only().user("on");
+    }
+}
+
+#[test]
+fn closing_beekumi_while_it_listens_is_not_held_against_the_recording() {
+    let dir = tempfile::tempdir().unwrap();
+    let (f, w) = (fake(), window("/"));
+    let file = dir.path().join("bots/telegram.json");
+    let note = || {
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        v["inbox"][0]["files"][0].clone()
+    };
+    let mut b = connected(dir.path(), &f, &w);
+    let (_go, mut begun) = hears_late(&w, "never");
+    speaks(&f, 7, "hello", json!({}));
+    for i in 0..4 {
+        until("listening", || begun.load(Ordering::SeqCst).then_some(()));
+        let n = note();
+        assert_eq!((&n["trying"], &n["tries"]), (&json!(true), &json!(0)));
+        // As the app does it.
+        b.leave();
+        assert_eq!(note()["trying"], false);
+        drop(b);
+        match i {
+            3 => hears_names(&w, Arc::default()),
+            _ => begun = hears_late(&w, "never").1,
+        }
+        b = bots(dir.path(), &f.base);
+        start(&b, &w);
+    }
+    until("the answer", || {
+        (f.heard("Answer to: Voice message: hello") == 1).then_some(())
+    });
+}
+
+#[test]
+fn stop_leaves_no_recording_behind() {
+    let dir = tempfile::tempdir().unwrap();
+    let (f, w) = (fake(), window("/"));
+    let _b = connected(dir.path(), &f, &w);
+    let (go, begun) = hears_late(&w, "never");
+    for id in ["a", "b"] {
+        speaks(&f, 7, id, json!({}));
+    }
+    until("both", || {
+        (recordings(dir.path()) == 2 && begun.load(Ordering::SeqCst)).then_some(())
+    });
+    f.says(7, "/stop");
+    until("stopped", || {
+        (f.heard("were not sent: 2") == 1).then_some(())
+    });
+    assert_eq!(recordings(dir.path()), 0);
+    go.store(true, Ordering::SeqCst);
+    settle();
+    assert!(prompts(&w).is_empty() && f.heard("I heard") == 0);
 }

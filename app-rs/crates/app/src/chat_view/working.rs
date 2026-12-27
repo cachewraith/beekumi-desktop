@@ -5,9 +5,8 @@
 
 use crate::tokens::cpx;
 use beekumi_i18n::t;
-use std::cell::RefCell;
 use std::collections::HashMap;
-use std::sync::{Arc, OnceLock};
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use beekumi_chat::{now_ms, ChatItem};
@@ -17,6 +16,7 @@ use gpui_kit::*;
 
 use super::transcript::TEXT_QUIET_MS;
 use super::ChatView;
+use crate::colour_icon::{colour_icon, Drawing, FRAMES};
 
 /// The line icons the chat draws (`icons_svg.rs`).
 #[derive(Clone, Copy)]
@@ -38,26 +38,6 @@ impl Icon {
             Icon::Quote => "Quote",
         }
     }
-}
-
-thread_local! {
-    static IMAGES: RefCell<HashMap<String, Arc<Image>>> = RefCell::new(HashMap::new());
-}
-
-/// One SVG as an image, made once per text.
-fn svg_image(svg: String) -> Arc<Image> {
-    IMAGES.with(|m| {
-        m.borrow_mut()
-            .entry(svg.clone())
-            .or_insert_with(|| Arc::new(Image::from_bytes(ImageFormat::Svg, svg.into_bytes())))
-            .clone()
-    })
-}
-
-fn hex(c: Hsla) -> (String, f32) {
-    let c = Rgba::from(c);
-    let b = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
-    (format!("#{:02x}{:02x}{:02x}", b(c.r), b(c.g), b(c.b)), c.a)
 }
 
 /// The icon at `size` px in `color`.
@@ -89,8 +69,6 @@ fn provider_logos() -> &'static HashMap<String, (String, f64, f64)> {
     })
 }
 
-/// Frames of one turn of the pop.
-pub(crate) const FRAMES: usize = 40;
 const POP: Duration = Duration::from_millis(1600);
 
 /// `ui-icon-pop` at `t` (0..1): scale and turn (degrees). Up to 1.2 and 45° at 40%, back to
@@ -110,58 +88,25 @@ pub fn pop_at(t: f32) -> (f32, f32) {
     }
 }
 
-/// An SVG `body` (a `w`×`h` view box) at one frame of its pop, declared `size` px wide: its
-/// parts turn about the centre inside a box a half larger, so the corners never clip. Also
-/// the sidebar's working icons (`shell/sidebar.rs`).
-pub(crate) fn pop_svg(body: &str, w: f64, h: f64, frame: usize, size: f32) -> String {
-    let (scale, turn) = pop_at(frame as f32 / FRAMES as f32);
-    let (pw, ph) = (w * 0.25, h * 0.25);
-    format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="{size:.0}" height="{size:.0}" viewBox="{} {} {} {}"><g transform="translate({} {}) rotate({turn:.2}) scale({scale:.3}) translate({} {})">{}</g></svg>"#,
-        -pw,
-        -ph,
-        w * 1.5,
-        h * 1.5,
-        w / 2.,
-        h / 2.,
-        -w / 2.,
-        -h / 2.,
-        body
-    )
-}
-
-/// The logo at one frame of its pop; the row keeps its 15px place.
-fn logo_frame(cli: &str, color: Hsla, frame: usize) -> Option<Arc<Image>> {
-    let (body, w, h) = provider_logos().get(cli)?;
-    let (c, _) = hex(color);
-    let body = body.replace("currentColor", &c);
-    Some(svg_image(pop_svg(&body, *w, *h, frame, 96.)))
-}
-
 /// The working logo, popping and turning; a CLI without a mark: its initial, still.
-pub(super) fn working_logo(cli: &str, name: &str, id: SharedString, cx: &App) -> AnyElement {
+pub(crate) fn working_logo(cli: &str, name: &str, id: SharedString, cx: &App) -> AnyElement {
     let color = cx.theme().foreground;
-    if logo_frame(cli, color, 0).is_none() {
+    let Some((body, w, h)) = provider_logos().get(cli) else {
         return crate::shell::provider_mark(cli, name, 15., cx);
-    }
-    let cli = cli.to_string();
+    };
+    let drawing = Drawing {
+        body,
+        view: [0., 0., *w, *h],
+    };
     crate::motion::looping(
-        div().relative().flex_none().size(cpx(15.)),
+        div().flex_none().size(cpx(15.)),
         id,
         POP.as_millis() as u64,
         0.,
         |t| t,
         move |d, t| {
             let frame = ((t * FRAMES as f32) as usize).min(FRAMES - 1);
-            d.when_some(logo_frame(&cli, color, frame), |d, image| {
-                d.child(
-                    img(image)
-                        .absolute()
-                        .left(cpx(-3.75))
-                        .top(cpx(-3.75))
-                        .size(cpx(22.5)),
-                )
-            })
+            d.child(colour_icon(drawing, 15., color, Some(frame), false))
         },
     )
 }
@@ -232,7 +177,7 @@ impl ChatView {
 
     /// "Thinking" / "Working" under the last row while a turn runs, with its time
     /// (`chat-working`).
-    pub(super) fn working_line(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn working_line(&self, scale: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.working_shown() {
             return None;
         }
@@ -243,6 +188,7 @@ impl ChatView {
             &self.pane_id,
             &self.thread,
             (&self.setup.cli, &name),
+            self.plan.tip.then_some(scale),
             cx,
         ))
     }
@@ -250,11 +196,13 @@ impl ChatView {
 
 /// The working line of a thread that runs (`chat-working`): the CLI's logo popping, "Working"
 /// after a step or text, else "Thinking", and the turn's time from two seconds. Drawn by the
-/// chat and its side chat (#239); `key` keeps their animations apart.
+/// chat and its side chat (#239); `key` keeps their animations apart. `tip`, the screen's
+/// scale, when a run's line comes down into the logo (`sp-tip`).
 pub(super) fn working_row(
     key: &str,
     thread: &beekumi_chat::ChatThread,
     (cli, name): (&str, &str),
+    tip: Option<f32>,
     cx: &App,
 ) -> AnyElement {
     let label = match thread.items.last() {
@@ -273,6 +221,20 @@ pub(super) fn working_row(
         .items_center()
         .gap(cpx(9.))
         .text_size(cpx(13.))
+        .when_some(tip, |d, scale| {
+            use super::timeline::{spine, LINE_X};
+            let s = spine(crate::tokens::zoom(), scale, 26., 5.);
+            // The logo (15px) is centred on the line, which ends just above its middle.
+            d.pl(cpx(LINE_X - 7.5)).child(
+                div()
+                    .absolute()
+                    .left(px(s.line_left))
+                    .top_0()
+                    .h(cpx(11.))
+                    .w(px(s.line_w))
+                    .bg(cx.theme().input),
+            )
+        })
         .child(logo)
         .child(shimmer_label(
             label,
@@ -314,13 +276,5 @@ mod tests {
         let mid = shimmer_at(7, 0.5);
         assert!(mid[3] > 0.9 && mid[0] < 0.1);
         assert!(shimmer_at(7, 0.95).iter().all(|k| *k == 0.));
-    }
-
-    #[test]
-    fn every_logo_frame_is_an_svg() {
-        for frame in [0, 10, FRAMES - 1] {
-            assert!(logo_frame("claude", gpui_kit::black(), frame).is_some());
-        }
-        assert!(logo_frame("nope", gpui_kit::black(), 0).is_none());
     }
 }

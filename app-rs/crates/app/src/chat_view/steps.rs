@@ -26,7 +26,7 @@ pub struct RowPlan {
     pub folded: bool,
     /// The last row of its run in view: the timeline stops at its dot.
     pub end: bool,
-    /// The next drawn row is of the same run: no gap, so the line is unbroken.
+    /// The next thing drawn is of the same run: no gap, so the line is unbroken.
     pub joined: bool,
     /// Its folder ("in web"), when the step before it in its run ran elsewhere (#236).
     pub dir: String,
@@ -51,6 +51,34 @@ pub struct StepPlan {
     /// Every item that folds, whether or not its run was opened by hand: what may fold while
     /// the reader is up in the chat (`held`).
     pub folds: HashSet<String>,
+    /// The working line is the end of a run's timeline (`run_to_working`).
+    pub tip: bool,
+}
+
+impl StepPlan {
+    /// Working is the timeline's last point: when the last thing drawn is a run's (a row, or
+    /// only its line while all of it is folded), the line goes on down to it.
+    pub fn run_to_working(&mut self) {
+        let Some(i) = (0..self.rows.len()).rev().find(|&i| self.draws(i)) else {
+            return;
+        };
+        let row = &mut self.rows[i];
+        if row.run.is_none() {
+            return;
+        }
+        row.joined = true;
+        if !row.skip && !row.folded {
+            row.end = false;
+        } else if let Some(h) = self.heads.get_mut(&i) {
+            h.down = true;
+        }
+        self.tip = true;
+    }
+
+    /// The item's entry shows something: its row, or its run's line.
+    fn draws(&self, i: usize) -> bool {
+        self.heads.contains_key(&i) || !(self.rows[i].skip || self.rows[i].folded)
+    }
 }
 
 pub fn is_plan_tool(name: &str) -> bool {
@@ -312,17 +340,22 @@ pub fn plan_steps(items: &[ChatItem], o: &PlanOptions) -> StepPlan {
         end = start;
     }
     let Plan { heads, folds, .. } = plan;
-    // A row joins the next drawn row of its run.
-    let mut next_drawn: Option<usize> = None;
-    for i in (0..rows.len()).rev() {
-        if rows[i].skip || rows[i].folded {
-            continue;
+    let mut plan = StepPlan {
+        rows,
+        heads,
+        folds,
+        tip: false,
+    };
+    // A row, or a run's line, joins the next thing drawn of its run.
+    let mut next: Option<usize> = None;
+    for i in (0..plan.rows.len()).rev() {
+        let run = plan.rows[i].run;
+        plan.rows[i].joined = run.is_some() && next.is_some_and(|n| plan.rows[n].run == run);
+        if plan.draws(i) {
+            next = Some(i);
         }
-        rows[i].joined =
-            next_drawn.is_some_and(|n| rows[n].run.is_some() && rows[n].run == rows[i].run);
-        next_drawn = Some(i);
     }
-    StepPlan { rows, heads, folds }
+    plan
 }
 
 /// What `plan_steps` fills in, one run at a time.
@@ -770,6 +803,131 @@ mod tests {
             })
             .collect();
         assert_eq!(states, [ToolState::Stopped, ToolState::Running]);
+    }
+
+    /// (starts the line, goes on to the next, where it ends) for each drawn row.
+    fn line(p: &StepPlan) -> Vec<(bool, bool, bool)> {
+        p.rows
+            .iter()
+            .filter(|r| !r.skip && !r.folded && r.run.is_some())
+            .map(|r| (r.cont, r.joined, r.end))
+            .collect()
+    }
+
+    fn working(items: &[ChatItem], open: &[&str], tools: ToolCalls) -> StepPlan {
+        let open: HashSet<String> = open.iter().map(|s| s.to_string()).collect();
+        let mut o = PlanOptions::new(true, &open, "/p", "/h");
+        o.tool_calls = tools;
+        let mut p = plan_steps(items, &o);
+        p.run_to_working();
+        p
+    }
+
+    #[test]
+    fn one_step_is_a_dot_alone_until_working_follows() {
+        let one = vec![shell("a", None)];
+        let p = plan_with(&one, true, |_| {});
+        assert_eq!(line(&p), [(false, false, true)]);
+        assert!(!p.tip);
+        let p = working(&one, &[], ToolCalls::All);
+        assert_eq!(line(&p), [(false, true, false)]);
+        assert!(p.tip);
+    }
+
+    #[test]
+    fn folded_earlier_steps_join_the_line_to_the_first_row_shown() {
+        let items: Vec<ChatItem> = (0..5)
+            .map(|i| shell(&format!("s{i}"), (i < 4).then_some("ok")))
+            .collect();
+        let p = plan_with(&items, true, |_| {});
+        // The first entry is only the run's line: no gap under it.
+        assert!(p.heads[&0].down && p.rows[0].folded && p.rows[0].joined);
+        assert_eq!(
+            line(&p),
+            [
+                (true, true, false),
+                (true, true, false),
+                (true, false, true)
+            ]
+        );
+        let p = working(&items, &[], ToolCalls::All);
+        assert_eq!(line(&p)[2], (true, true, false));
+    }
+
+    #[test]
+    fn an_opened_run_has_one_line_from_its_head_to_its_last_step() {
+        let items = vec![
+            shell("a", Some("ok")),
+            failed("b"),
+            shell("c", Some("ok")),
+            say("d", "x"),
+        ];
+        let open: HashSet<String> = ["a".to_string()].into();
+        let p = plan_steps(&items, &PlanOptions::new(false, &open, "/p", "/h"));
+        assert!(p.heads[&0].down);
+        assert_eq!(
+            line(&p),
+            [
+                (true, true, false),
+                (true, true, false),
+                (true, false, true)
+            ]
+        );
+    }
+
+    #[test]
+    fn working_hangs_from_a_run_that_is_all_folded() {
+        let items = vec![say("s", "x"), shell("a", Some("ok")), shell("b", None)];
+        let p = working(&items, &[], ToolCalls::HideAll);
+        assert!(p.rows[1].folded && p.rows[2].folded);
+        assert!(p.heads[&1].down && p.rows[1].joined && p.tip);
+    }
+
+    #[test]
+    fn working_does_not_join_text_and_ended_runs_stop_at_their_dot() {
+        let items = vec![shell("a", Some("ok")), say("c", "x")];
+        let p = working(&items, &[], ToolCalls::All);
+        assert!(!p.tip && p.rows[0].end && !p.rows[0].joined);
+        assert!(!working(&[], &[], ToolCalls::All).tip);
+    }
+
+    #[test]
+    fn waiting_and_stopped_steps_keep_their_place_on_the_line() {
+        let mut ask = shell("b", None);
+        if let ChatItem::Tool(t) = &mut ask {
+            t.approval = Some(beekumi_chat::ToolApproval {
+                req_id: "r".into(),
+                can_always: false,
+                decided: None,
+                questions: None,
+                answers: None,
+            });
+        }
+        // Nothing works while it waits: the line ends at the amber dot.
+        let p = plan_with(&[shell("a", Some("ok")), ask], true, |_| {});
+        assert_eq!(line(&p), [(false, true, false), (true, false, true)]);
+        // A step a Stop left, in an ended turn.
+        let p = plan_with(&[shell("a", Some("ok")), shell("b", None)], false, |o| {
+            o.fold = false
+        });
+        assert!(!p.rows[1].current && p.rows[1].end);
+    }
+
+    #[test]
+    fn every_tool_calls_mode_reaches_working() {
+        let items = vec![shell("a", Some("ok")), failed("b"), shell("c", None)];
+        for mode in [
+            ToolCalls::All,
+            ToolCalls::HideSuccessful,
+            ToolCalls::Zen,
+            ToolCalls::HideAll,
+        ] {
+            let p = working(&items, &[], mode);
+            assert!(p.tip, "{mode:?}");
+            // Exactly the last entry drawn goes on into Working.
+            let last = (0..3).rev().find(|&i| p.draws(i)).expect("something drawn");
+            assert!(p.rows[last].joined && !p.rows[last].end, "{mode:?}");
+        }
     }
 
     #[test]

@@ -673,5 +673,11 @@
   "Worktree ready: {parts} ({secs}s)": "Worktree siap: {parts} ({secs}s)",
   "any": "apa saja",
   "Takes a POST from this computer while Beekumi is open or in the tray. Sign the body with the secret as GitHub does: X-Hub-Signature-256: sha256=<HMAC-SHA256>. The same X-GitHub-Delivery (without one, the same body) counts once.": "Menerima POST dari komputer ini selama Beekumi terbuka atau ada di baki. Tanda tangani isinya dengan rahasia seperti GitHub: X-Hub-Signature-256: sha256=<HMAC-SHA256>. X-GitHub-Delivery yang sama (jika tidak ada, isi yang sama) dihitung sekali.",
-  "24 hours": "24 jam"
+  "24 hours": "24 jam",
+  "What this project’s agents may use": "Yang boleh dipakai agen proyek ini",
+  "Agent tools": "Alat agen",
+  "Let agents use the preview": "Izinkan agen memakai pratinjau",
+  "They can open, read and click pages of this computer in the project’s Preview.": "Agen bisa membuka, membaca, dan mengeklik halaman komputer ini di Pratinjau proyek.",
+  "Let chats read each other": "Izinkan chat saling membaca",
+  "Each chat can list, read and search the project’s other chats, open or closed. It can’t write to them. Chats that already run get the tools at their next start.": "Setiap chat bisa melihat daftar, membaca, dan mencari di chat lain proyek ini, terbuka atau tertutup. Chat tidak bisa menulis ke sana. Chat yang sudah berjalan mendapat alatnya saat dimulai berikutnya."
 }

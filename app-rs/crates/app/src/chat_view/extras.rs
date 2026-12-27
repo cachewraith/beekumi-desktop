@@ -152,7 +152,7 @@ pub(super) const TIGHT_BOX: f32 = 300.;
 /// `.cc-file` (parts.css wins): no border, radius 8, `--fill`, 3px 4px 3px 8px, gap 5, 12px
 /// `--mu`, at most 240px (the name ellipsized), an 11px icon, the full text as its tooltip and
 /// an 18px round × (`--fa`; hover `--raise` with `--tx`). It pops in (`chat-pop-in`).
-fn attach_chip(
+pub(super) fn attach_chip(
     key: String,
     icon: &'static str,
     label: SharedString,
@@ -1164,7 +1164,7 @@ impl ChatView {
                     .aria_label(t!("Thought process"))
                     .aria_expanded(open)
                     // One of the steps' own rows.
-                    .h(cpx(super::cards::STEP_H))
+                    .h(cpx(super::cards::STEP_H * crate::theme::density(cx)))
                     .mx(cpx(-super::cards::STEP_PAD))
                     .px(cpx(super::cards::STEP_PAD))
                     .rounded(crate::tokens::radius(crate::tokens::R2))

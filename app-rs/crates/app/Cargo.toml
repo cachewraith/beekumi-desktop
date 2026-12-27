@@ -27,6 +27,7 @@ beekumi-cloud = { path = "../cloud" }
 beekumi-computer = { path = "../computer" }
 beekumi-core = { path = "../core" }
 beekumi-docs = { path = "../docs" }
+beekumi-icons = { path = "../icons" }
 beekumi-chat = { path = "../chat" }
 beekumi-files = { path = "../files" }
 beekumi-git = { path = "../git" }
@@ -49,6 +50,7 @@ wry = { package = "lb-wry", version = "=0.53.3" }
 tungstenite = { version = "=0.30.0", default-features = false, features = ["handshake", "rustls-tls-webpki-roots"] }
 
 [dev-dependencies]
+tempfile = "=3.27.0"
 # The icon test parses every icon as GPUI will (already in the lock through GPUI).
 usvg = "=0.46.0"
 # The letters the bundled fonts have (already in the lock through GPUI).

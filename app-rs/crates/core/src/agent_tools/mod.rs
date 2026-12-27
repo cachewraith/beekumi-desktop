@@ -8,12 +8,14 @@
 //! `shell/agent_tools.rs`; the way in, the checks and the MCP server stay as they are.
 
 pub mod access;
+pub mod chats;
 pub mod client;
 pub mod computer;
 pub mod key;
 pub mod mcp;
 pub mod picture;
 pub mod preview;
+pub mod quote;
 pub mod register;
 pub mod team;
 
@@ -57,7 +59,7 @@ pub struct CliCall {
     pub out: Option<String>,
 }
 
-pub const SETS: &[&ToolSet] = &[&preview::SET, &computer::SET];
+pub const SETS: &[&ToolSet] = &[&preview::SET, &computer::SET, &chats::SET];
 
 /// The set with this id.
 pub fn set_of(id: &str) -> Option<&'static ToolSet> {
