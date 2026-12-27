@@ -5,14 +5,14 @@
 //! another account as the chip under the chat does.
 
 use beekumi_i18n::{mark, t, tr};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::mpsc::{sync_channel, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use beekumi_bots::{
-    Approvals, Attempt, AttemptKind, Bots, Desk, Look, Platform, Refused, Setup, Want,
+    Approvals, Attempt, AttemptKind, Bots, Desk, Look, Platform, Refused, Setup, Unheard, Want,
 };
 use beekumi_chat::{views, ApprovalDecision, ChatItem, ChatThread};
 use beekumi_core::chats::find;
@@ -342,6 +342,13 @@ pub(super) fn any(cx: &App) -> bool {
     cx.try_global::<Connected>().is_some_and(|b| b.0.any())
 }
 
+/// The app quits.
+pub(super) fn leave(cx: &App) {
+    if let Some(b) = cx.try_global::<Connected>() {
+        b.0.leave();
+    }
+}
+
 impl Desk for Ui {
     fn projects(&self) -> Result<Vec<(String, String)>, Refused> {
         self.look_at(|s, _| {
@@ -529,6 +536,15 @@ impl Desk for Ui {
             view.update(cx, |v, cx| v.web_answer(&ask, Some(answers), cx))
                 .map_err(Refused::No)
         })
+    }
+
+    fn hear(&self, note: &Path) -> Result<String, Unheard> {
+        let got = self.look_at(|s, cx| {
+            let chosen = beekumi_core::prefs::text(&s.config().settings.prefs, "voiceLanguage");
+            Ok((crate::voice::language(chosen), crate::voice::hub(cx)))
+        });
+        let (lang, hub) = got.map_err(|_| Unheard::NotNow)?;
+        hub.hear(note, lang)
     }
 
     fn stranger(&self, platform: Platform, who: &Attempt) {

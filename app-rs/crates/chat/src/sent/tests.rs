@@ -570,6 +570,11 @@ fn typed_text_is_no_tint() {
 #[test]
 fn what_the_parser_cannot_take_is_plain_text() {
     assert_eq!(sent_markdown("**a**\n1. ```\n-"), None);
+    // Nor for others that read Markdown through here, with constructs of their own.
+    let gfm = markdown::ParseOptions::gfm();
+    assert!(tree("**a**\n1. ```\n-", &gfm).is_none());
+    assert!(tree(&"> ".repeat(10_000), &gfm).is_none());
+    assert!(tree("# a\n\n> b", &gfm).is_some());
 }
 
 #[test]

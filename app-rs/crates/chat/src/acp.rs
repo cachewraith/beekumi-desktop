@@ -702,6 +702,7 @@ impl AcpAdapter {
                         description: String::new(),
                     })
                     .collect(),
+                permission: true,
             }]
         });
         let answers = if question {
@@ -1046,6 +1047,11 @@ mod tests {
         let two = ["allow_once", "allow_once", "reject_once"];
         let out = ask(&mut chat(ChatMode::BypassPermissions, dir.path()), q, &two);
         assert!(out.replies.is_empty());
+        // And it says that an answer may allow something.
+        let Some(ChatEvent::Approval { questions, .. }) = out.events.last() else {
+            panic!("{:?}", out.events);
+        };
+        assert!(questions.as_ref().unwrap()[0].permission);
     }
 
     #[test]

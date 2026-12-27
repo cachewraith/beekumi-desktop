@@ -6,7 +6,7 @@
 //! Only the drawing uses this; the agent, Copy and Rewind keep the typed text.
 
 use std::ops::Range;
-use std::panic::catch_unwind;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use markdown::mdast::{AlignKind, List, Node, Table};
 use markdown::{Constructs, ParseOptions};
@@ -115,21 +115,26 @@ pub fn sent_markdown(body: &str) -> Option<Sent> {
     })
 }
 
-/// The tree of `src`; None when it is nested too deep to go down it.
-fn parse(src: &str) -> Option<Node> {
+/// The tree of `src`; None when it is nested too deep to go down it, or can't be parsed.
+pub fn tree(src: &str, options: &ParseOptions) -> Option<Node> {
     if too_many_boxes(src) {
         return None;
     }
+    // The parser panics on some texts ("1. ```", then "-"), which would end the app.
+    let root = catch_unwind(AssertUnwindSafe(|| markdown::to_mdast(src, options)))
+        .ok()?
+        .ok()?;
+    if too_deep(&root) {
+        take_apart(root);
+        return None;
+    }
+    Some(root)
+}
+
+fn parse(src: &str) -> Option<Node> {
     let mut masked = src.to_string();
     for round in 0.. {
-        // The parser panics on some texts ("1. ```", then "-"), which would end the app.
-        let root = catch_unwind(|| markdown::to_mdast(&masked, &options()))
-            .ok()?
-            .ok()?;
-        if too_deep(&root) {
-            take_apart(root);
-            return None;
-        }
+        let root = tree(&masked, &options())?;
         let mut signs = Vec::new();
         if round < MAX_ROUNDS {
             loose_fences(src, &root, &mut signs);

@@ -14,7 +14,7 @@
 //! under another account or CLI.
 
 use beekumi_i18n::t;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use beekumi_chat::ChatItem;
@@ -25,21 +25,27 @@ mod bots;
 mod brain;
 mod commands;
 mod files;
+mod format;
 mod net;
 mod news;
 mod slack;
 mod stop;
 mod telegram;
 mod text;
+mod voice;
 
 pub use book::{
     Approvals, Arrived, Attached, Attempt, AttemptKind, Book, Group, Heard, Person, Setup,
 };
 pub use bots::{Bots, Tokens, View};
+pub use format::{Entity, Kind as EntityKind};
 pub use net::{ureq_http, Body, Fail, Http, NoAnswer, Request, Response};
 pub use slack::{new_app_url, Slack};
 pub use stop::Stop;
 pub use telegram::Telegram;
+
+/// The longest voice message that is turned into text, in seconds: as voice typing.
+pub const VOICE_MAX_S: u64 = 300;
 
 /// The largest file taken from or sent to a messenger (Telegram gives bots no larger one).
 pub const FILE_MAX: u64 = 20 * 1024 * 1024;
@@ -150,7 +156,14 @@ pub trait Messenger: Send + Sync {
     /// again after a pause. A message `heard` did not write down (`Err`) is not confirmed to the
     /// service, which gives it again.
     fn listen(&self, book: &Book, stop: &Stop, heard: &dyn Heard) -> Result<(), Fail>;
-    fn send_text(&self, place: &str, text: &str, buttons: &[Button]) -> Result<(), Fail>;
+    /// `looks`: how parts of `text` look, for a service that takes them apart from it.
+    fn send_text(
+        &self,
+        place: &str,
+        text: &str,
+        looks: &[Entity],
+        buttons: &[Button],
+    ) -> Result<(), Fail>;
     fn send_file(&self, place: &str, name: &str, bytes: &[u8]) -> Result<(), Fail>;
     /// A button was heard: its message becomes `text`, without buttons.
     fn pressed(&self, place: &str, press: &Press, text: &str) -> Result<(), Fail>;
@@ -169,6 +182,24 @@ pub enum Refused {
     Busy,
     /// What to tell the sender.
     No(String),
+}
+
+/// Why a voice message did not become text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Unheard {
+    /// The window can't be asked now: try again later.
+    NotNow,
+    /// The speech model isn't on this computer yet.
+    NoModel,
+    /// This computer's processor can't run it.
+    Processor,
+    /// Longer than `VOICE_MAX_S`.
+    TooLong,
+    /// Not a recording that can be played.
+    Damaged,
+    /// Nobody speaks in it.
+    Silent,
+    Failed(String),
 }
 
 /// A chat as it is now, with what is new in it.
@@ -249,6 +280,9 @@ pub trait Desk: Send + Sync {
     ) -> Result<(), Refused>;
     /// Answers the agent's questions of the tool item `ask` (question, answer).
     fn answer(&self, chat: &str, ask: &str, answers: Vec<(String, String)>) -> Result<(), Refused>;
+    /// The words of the voice message in the file `note`. Takes as long as that takes, and only
+    /// one is asked for at a time. The recording never leaves this computer.
+    fn hear(&self, note: &Path) -> Result<String, Unheard>;
     /// Someone not on the list wrote to the bot: the user should see it.
     fn stranger(&self, platform: Platform, who: &Attempt);
 }

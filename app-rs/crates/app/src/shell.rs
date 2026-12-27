@@ -3029,6 +3029,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         self.leaving.set(true);
+        bots::leave(cx);
         crate::files_view::keep_unsaved(cx);
         let waits = self.leave_chats(true, cx);
         let host = self.host.clone();
@@ -3056,6 +3057,7 @@ impl Shell {
     /// Saves, then leaves the agents to the host (`keep`) or stops them all, and quits.
     fn quit(&mut self, keep: bool, cx: &mut Context<Self>) {
         self.leaving.set(true);
+        bots::leave(cx);
         crate::files_view::keep_unsaved(cx);
         self.tray.set(None);
         self._tray_tasks.take();

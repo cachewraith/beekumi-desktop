@@ -519,6 +519,7 @@ mod tests {
             header: "Pick".into(),
             multi_select: false,
             options: vec![],
+            permission: false,
         };
         let mut p = QuestionPick::default();
         p.toggle("A", false);

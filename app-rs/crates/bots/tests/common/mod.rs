@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -68,6 +68,19 @@ impl Chat {
         });
         self.busy = false;
     }
+    /// The agent asks its user something; `permission`: to allow a tool, one way or another.
+    pub fn question(&mut self, question: &str, options: &[&str], permission: bool) {
+        self.ask("");
+        let Some(ChatItem::Tool(t)) = self.items.last_mut() else {
+            unreachable!()
+        };
+        let options: Vec<_> = (options.iter())
+            .map(|o| json!({ "label": o, "description": "" }))
+            .collect();
+        let q = json!({ "question": question, "header": "", "options": options, "multiSelect": false,
+                        "permission": permission });
+        t.approval.as_mut().unwrap().questions = Some(vec![serde_json::from_value(q).unwrap()]);
+    }
     pub fn ask(&mut self, command: &str) {
         let id = self.id("tool");
         self.items.push(ChatItem::Tool(ToolItem {
@@ -110,6 +123,8 @@ pub struct World {
     pub one_at_a_time: bool,
     pub stopped: usize,
     pub strangers: Vec<Attempt>,
+    /// Each time the agent's questions were answered: (question, answer).
+    pub answered: Vec<Vec<(String, String)>>,
     pub setup: Vec<Setup>,
     next: usize,
 }
@@ -118,7 +133,11 @@ pub struct Window {
     pub w: Mutex<World>,
     /// Called as a message is handed over, before the window answers.
     pub on_send: Mutex<Option<Box<dyn Fn() + Send>>>,
+    /// What is said in a voice message, by its file.
+    pub hears: Mutex<Hears>,
 }
+
+type Hears = Arc<dyn Fn(&Path) -> Result<String, Unheard> + Send + Sync>;
 
 pub fn window(folder: &str) -> Arc<Window> {
     let account = |id: &str, name: &str, cli: &str| {
@@ -149,10 +168,12 @@ pub fn window(folder: &str) -> Arc<Window> {
             one_at_a_time: false,
             stopped: 0,
             strangers: vec![],
+            answered: vec![],
             setup: vec![],
             next: 0,
         }),
         on_send: Mutex::default(),
+        hears: Mutex::new(Arc::new(|_| Err(Unheard::Silent))),
     })
 }
 
@@ -348,8 +369,17 @@ impl Desk for Window {
         Err(Refused::No("That request isn't waiting any more.".into()))
     }
 
-    fn answer(&self, _: &str, _: &str, _: Vec<(String, String)>) -> Result<(), Refused> {
+    fn answer(&self, chat: &str, _: &str, answers: Vec<(String, String)>) -> Result<(), Refused> {
+        let mut w = self.w.lock().unwrap();
+        w.answered.push(answers);
+        let id = w.pane(chat).unwrap().id;
+        w.chats.get_mut(&id).unwrap().end("Good.");
         Ok(())
+    }
+
+    fn hear(&self, note: &Path) -> Result<String, Unheard> {
+        let hears = self.hears.lock().unwrap().clone();
+        hears(note)
     }
 
     fn stranger(&self, _: Platform, who: &Attempt) {
