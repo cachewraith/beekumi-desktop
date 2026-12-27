@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures::StreamExt as _;
 use gpui_kit::component::ActiveTheme as _;
@@ -46,6 +46,7 @@ use crate::runtime::spawn_env;
 use crate::scheduled_view::{ScheduledEvent, ScheduledView};
 use crate::settings::{SettingsEvent, SettingsView};
 use crate::shortcuts_sheet::{ShortcutsSheet, ShortcutsSheetEvent};
+use crate::terminal::start::{Moment, Steps};
 use crate::terminal::{
     PaneResizer, PaneStarter, PaneWriter, TermCore, TerminalEvent, TerminalStyle, TerminalView,
 };
@@ -3243,6 +3244,7 @@ impl Shell {
             extra: Default::default(),
         };
         let pane_id = pane.id.clone();
+        self.fresh.insert(pane_id.clone(), Instant::now());
         let into = ws.unwrap_or_else(|| self.config().active_workspace.clone());
         let here = into == self.config().active_workspace;
         let target = if here { self.focused.clone() } else { None };
@@ -3713,6 +3715,9 @@ impl Shell {
             Arc::new(move |cols, rows| host.resize(&id, cols, rows))
         };
         let core = TermCore::new(writer.clone());
+        if let Some(made) = self.fresh.remove(&pane.id) {
+            core.clock.mark_at(Moment::Asked, made);
+        }
         self.router.register(&pane_id, core.clone());
         let spec = self.with_own_session(pane, self.spawn_spec(pane));
         let account_id = pane.account_id.clone();
@@ -3722,7 +3727,15 @@ impl Shell {
             let core = core.clone();
             Box::new(move |cols, rows, cx: &mut App| {
                 cx.background_spawn(async move {
-                    if let Some(attached) = host.attach(&spec.pane_id, cols, rows) {
+                    let mut steps = Steps::new(&spec.pane_id);
+                    let mut did = |step| {
+                        if let Some(s) = &mut steps {
+                            s.done(step)
+                        }
+                    };
+                    let attached = host.attach(&spec.pane_id, cols, rows);
+                    did("attach");
+                    if let Some(attached) = attached {
                         core.reattached();
                         if let Some(exit) = attached.exit {
                             core.end(t!(
@@ -3734,16 +3747,20 @@ impl Shell {
                     }
                     let spec = SpawnSpec { cols, rows, ..spec };
                     if let Some(remote) = remote {
-                        if let Err(error) = remote.spawn(&spec) {
-                            core.end(error);
+                        match remote.spawn(&spec) {
+                            Ok(_) => core.clock.mark(Moment::Created),
+                            Err(error) => core.end(error),
                         }
+                        did("create");
                         return;
                     }
                     // The provider's shared instructions and skills, linked in first (`syncShared`).
                     if let (false, Some(account)) = (spec.shell, account_id.as_deref()) {
                         crate::mods_glue::sync_before_start(&cfg, account);
                     }
+                    did("shared");
                     let env = spawn_env();
+                    did("path");
                     let home: PathBuf = home_dir();
                     let s = &cfg.settings;
                     let ctx = ResolveContext {
@@ -3759,13 +3776,17 @@ impl Shell {
                     // The agent tools' key and server (#281).
                     let cli = (!spec.shell).then_some(spec.cli);
                     let (key, first) = crate::agent_tools::for_start(cli, &spec.pane_id);
+                    did("tools");
                     let req = resolve_spawn_with(&spec, &ctx, &first).map(|mut req| {
                         crate::agent_tools::give_key(&mut req.env, key);
                         req
                     });
-                    if let Err(error) = req.and_then(|req| host.create(req)) {
-                        core.end(error);
+                    did("find");
+                    match req.and_then(|req| host.create(req)) {
+                        Ok(_) => core.clock.mark(Moment::Created),
+                        Err(error) => core.end(error),
                     }
+                    did("create");
                 })
                 .detach();
             })

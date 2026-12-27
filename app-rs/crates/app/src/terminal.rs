@@ -8,6 +8,7 @@
 mod links;
 mod mouse;
 mod osc;
+pub mod start;
 
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -30,6 +31,7 @@ use gpui_kit::component::input;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use self::start::Moment;
 use crate::keys::{self, Mods};
 
 /// Settings → Terminal (`termLineHeight`, `termScrollback`, `termCursor`, `termBlink`,
@@ -239,7 +241,8 @@ impl EventListener for Listener {
 /// `BEEKUMI_TERM_TIMING=1` (#208): prints each key's path to stderr, `term-timing: write
 /// W echo E paint P ms` (from the key press to `host.write`, to the echo's `feed`, to the
 /// frame that drew it), every frame's layout time as `term-frame: layout L ms`, and the
-/// window's whole frame as `shell-frame: work W ms` (`shell/bench.rs`).
+/// window's whole frame as `shell-frame: work W ms` (`shell/bench.rs`). A pane's start is timed
+/// too (`start.rs`).
 static TIMING: LazyLock<bool> =
     LazyLock::new(|| std::env::var("BEEKUMI_TERM_TIMING").is_ok_and(|v| v == "1"));
 static EPOCH: LazyLock<Instant> = LazyLock::new(Instant::now);
@@ -296,6 +299,10 @@ pub struct TermCore {
     notices: Mutex<Vec<osc::TermNotice>>,
     /// Something may be typed at the prompt and not entered (#279).
     line_open: AtomicBool,
+    /// The moments of its start (#296).
+    pub clock: start::Clock,
+    /// The program wrote something that can be seen.
+    text: AtomicBool,
 }
 
 /// Whether a prompt line holds text after `data` was typed; `was`: it did before.
@@ -338,6 +345,8 @@ impl TermCore {
             scanner: Mutex::default(),
             notices: Mutex::default(),
             line_open: AtomicBool::new(false),
+            clock: start::Clock::default(),
+            text: AtomicBool::new(false),
         })
     }
 
@@ -357,6 +366,12 @@ impl TermCore {
             parser.advance(&mut *self.term.lock(), slice);
         }
         self.bytes.fetch_add(data.len() as u64, Ordering::Relaxed);
+        if !self.has_text() {
+            self.clock.mark(Moment::Output);
+            let seen = (self.term.lock().grid().display_iter())
+                .any(|c| !c.c.is_whitespace() && c.c != '\0');
+            self.text.store(seen, Ordering::Release);
+        }
         if *TIMING {
             let mut probe = self.probe.lock().unwrap();
             if probe.sent.is_some() && probe.fed.is_none() {
@@ -364,6 +379,11 @@ impl TermCore {
             }
         }
         self.wake();
+    }
+
+    /// The program wrote something that can be seen.
+    pub fn has_text(&self) -> bool {
+        self.text.load(Ordering::Acquire)
     }
 
     /// The pane stopped (`message` says why); its screen stays.
@@ -490,6 +510,7 @@ impl TerminalView {
                 .timer(wait.max(Duration::from_millis(20)))
                 .await;
         });
+        core.clock.mark(Moment::Shown);
         Self {
             focus: cx.focus_handle(),
             core,
@@ -1073,7 +1094,10 @@ impl TerminalView {
             }
             match self.starter.take() {
                 // The first size known: start the pane, or reattach to it, at this size.
-                Some(start) => start(cols as u16, rows as u16, cx),
+                Some(start) => {
+                    self.core.clock.mark(Moment::Sized);
+                    start(cols as u16, rows as u16, cx)
+                }
                 None => {
                     RESIZES.fetch_add(1, Ordering::Relaxed);
                     (self.resizer)(cols as u16, rows as u16)
@@ -1337,7 +1361,8 @@ impl TerminalView {
         let _ = cx;
         if let Some(started) = started {
             eprintln!(
-                "term-frame: layout {:.2} ms bytes {} t={:.1}",
+                "term-frame: {} layout {:.2} ms bytes {} t={:.1}",
+                self.command,
                 started.elapsed().as_secs_f64() * 1e3,
                 self.core.bytes.load(Ordering::Relaxed),
                 stamp()
@@ -1403,6 +1428,11 @@ impl Render for TerminalView {
         let view = cx.entity();
         let focus = self.focus.clone();
         let core = self.core.clone();
+        let name = if *TIMING {
+            self.command.clone()
+        } else {
+            String::new()
+        };
         // The grid's background, as last drawn (a program may set its own), around it too.
         let bg = self
             .background
@@ -1454,6 +1484,11 @@ impl Render for TerminalView {
                     }
                     if *TIMING {
                         report_probe(&core);
+                        if core.has_text() {
+                            if let Some(line) = core.clock.drawn(&name) {
+                                eprintln!("{line} t={:.1}", stamp());
+                            }
+                        }
                     }
                 },
             )
