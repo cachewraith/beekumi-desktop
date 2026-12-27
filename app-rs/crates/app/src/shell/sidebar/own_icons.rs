@@ -80,6 +80,7 @@ pub(super) fn remove_button(id: &str, p: &Pal, cx: &mut Context<Shell>) -> State
         .opacity(0.)
         .group_hover("pip-cell", |s| s.opacity(1.))
         .tooltip(move |window, cx| crate::tooltip::tip(tip.clone()).build(window, cx))
+        .child(crate::motion::press(crate::tokens::r2()))
         .child(glyph(Glyph::Close, 12., p.mu, p.panel))
         .on_click(cx.listener(move |this, _, _, cx| {
             // Not also a pick of the icon under it.
