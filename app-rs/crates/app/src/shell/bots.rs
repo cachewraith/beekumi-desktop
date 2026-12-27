@@ -342,6 +342,13 @@ pub(super) fn any(cx: &App) -> bool {
     cx.try_global::<Connected>().is_some_and(|b| b.0.any())
 }
 
+/// The app quits.
+pub(super) fn leave(cx: &App) {
+    if let Some(b) = cx.try_global::<Connected>() {
+        b.0.leave();
+    }
+}
+
 impl Desk for Ui {
     fn projects(&self) -> Result<Vec<(String, String)>, Refused> {
         self.look_at(|s, _| {

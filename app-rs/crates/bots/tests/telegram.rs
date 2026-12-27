@@ -823,7 +823,7 @@ fn a_voice_answers_a_question_but_is_no_command_and_allows_nothing() {
     for (said, answer) in [
         ("tabs.", "Tabs"),
         ("2.", "Spaces"),
-        ("Ask_Bob.", "Ask Bob."),
+        ("/ask_Bob.", "Voice message: /ask Bob."),
     ] {
         let n = w.w.lock().unwrap().answered.len();
         w.w.lock().unwrap().only().end("So:");
@@ -833,7 +833,10 @@ fn a_voice_answers_a_question_but_is_no_command_and_allows_nothing() {
                 .then_some(())
         });
         let q = format!("Tabs or spaces, {n}?");
-        w.w.lock().unwrap().only().question(&q, &["Tabs", "Spaces"]);
+        w.w.lock()
+            .unwrap()
+            .only()
+            .question(&q, &["Tabs", "Spaces"], false);
         until("the question", || (f.heard(&q) == 1).then_some(()));
         speaks(&f, 7, said, json!({}));
         until("the answer", || {
@@ -869,7 +872,8 @@ fn a_voice_message_that_cannot_be_heard_is_said_and_not_passed_on() {
         let text = f.texts()[i].clone();
         assert!(
             text.starts_with("The voice message was not sent to the agent: ")
-                && text.contains(said),
+                && text.contains(said)
+                && text.ends_with("wasn\u{2019}t sent either: \u{201c}do this\u{201d}"),
             "{text}"
         );
     }
@@ -915,9 +919,11 @@ fn a_voice_message_is_heard_after_a_restart_but_not_tried_for_ever() {
     });
     drop(b);
     settle();
-    // As it is on disk after Beekumi went down with it three times.
+    // As it is on disk when Beekumi goes down with it for the third time.
     let mut v: Value = serde_json::from_str(&book).unwrap();
-    v["inbox"][0]["files"][0]["tries"] = json!(3);
+    assert_eq!(v["inbox"][0]["files"][0]["tries"], 0);
+    v["inbox"][0]["files"][0]["tries"] = json!(2);
+    v["inbox"][0]["files"][0]["trying"] = json!(true);
     std::fs::write(&file, v.to_string()).unwrap();
     *w.hears.lock().unwrap() = Arc::new(|_| panic!("tried again"));
     let b = bots(dir.path(), &f.base);
@@ -927,4 +933,148 @@ fn a_voice_message_is_heard_after_a_restart_but_not_tried_for_ever() {
     });
     assert_eq!(prompts(&w).len(), 1);
     drop(b);
+}
+
+/// Listening takes until `go`, and gives `said`. The second one: it has begun.
+fn hears_late(w: &Window, said: &str) -> (Arc<AtomicBool>, Arc<AtomicBool>) {
+    let (go, begun): (Arc<AtomicBool>, Arc<AtomicBool>) = Default::default();
+    let (at, b, said) = (go.clone(), begun.clone(), said.to_string());
+    *w.hears.lock().unwrap() = Arc::new(move |_| {
+        b.store(true, Ordering::SeqCst);
+        while !at.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        Ok(said.clone())
+    });
+    (go, begun)
+}
+
+/// The recordings kept on disk.
+fn recordings(dir: &Path) -> usize {
+    std::fs::read_dir(dir.join("bots/files/telegram")).map_or(0, |d| d.count())
+}
+
+#[test]
+fn a_voice_never_answers_a_question_that_allows_a_tool() {
+    let dir = tempfile::tempdir().unwrap();
+    let (f, w) = (fake(), window("/"));
+    let _b = connected(dir.path(), &f, &w);
+    hears_names(&w, Arc::default());
+    w.w.lock().unwrap().answers = false;
+    f.says(7, "go");
+    until("the agent", || (prompts(&w).len() == 1).then_some(()));
+    let options = ["Allow once", "Allow twice"];
+    (w.w.lock().unwrap().only()).question("Run rm -rf dist?", &options, true);
+    until("the question", || {
+        (f.heard("rm -rf dist") == 1).then_some(())
+    });
+    for (i, said) in ["1.", "Allow_once.", "/compact"].into_iter().enumerate() {
+        speaks(&f, 7, said, json!({}));
+        until("a message", || (prompts(&w).len() == i + 2).then_some(()));
+    }
+    assert_eq!(
+        prompts(&w)[1..],
+        [
+            "Voice message: 1.",
+            "Voice message: Allow once.",
+            "Voice message: /compact"
+        ]
+    );
+    assert!(w.w.lock().unwrap().answered.is_empty());
+    // Its buttons do.
+    let button = f.s.lock().unwrap().buttons[1].clone();
+    f.press(7, &button);
+    until("the answer", || {
+        (w.w.lock().unwrap().answered.len() == 1).then_some(())
+    });
+    let w = w.w.lock().unwrap();
+    assert_eq!(w.answered[0][0].1, "Allow twice");
+}
+
+#[test]
+fn a_voice_never_answers_a_question_asked_after_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let (f, w) = (fake(), window("/"));
+    let _b = connected(dir.path(), &f, &w);
+    w.w.lock().unwrap().answers = false;
+    f.says(7, "go");
+    until("the agent", || (prompts(&w).len() == 1).then_some(()));
+    // Sent with no question there, then with another one there.
+    for (i, first) in [None, Some("Delete it?")].into_iter().enumerate() {
+        if let Some(q) = first {
+            (w.w.lock().unwrap().only()).question(q, &["Yes", "No"], false);
+            until("the first question", || (f.heard(q) == 1).then_some(()));
+        }
+        let (go, begun) = hears_late(&w, "Yes.");
+        speaks(&f, 7, "x", json!({}));
+        until("listening", || begun.load(Ordering::SeqCst).then_some(()));
+        let newer = format!("Push it, {i}?");
+        {
+            let mut w = w.w.lock().unwrap();
+            w.only().end("So:");
+            w.only().user("from the window");
+            w.only().question(&newer, &["Yes", "No"], false);
+        }
+        until("the newer one", || (f.heard(&newer) == 1).then_some(()));
+        go.store(true, Ordering::SeqCst);
+        until("a message", || (prompts(&w).len() == i + 2).then_some(()));
+        assert_eq!(prompts(&w)[i + 1], "Voice message: Yes.");
+        assert!(w.w.lock().unwrap().answered.is_empty());
+        w.w.lock().unwrap().only().end("Well.");
+        w.w.lock().unwrap().only().user("on");
+    }
+}
+
+#[test]
+fn closing_beekumi_while_it_listens_is_not_held_against_the_recording() {
+    let dir = tempfile::tempdir().unwrap();
+    let (f, w) = (fake(), window("/"));
+    let file = dir.path().join("bots/telegram.json");
+    let note = || {
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        v["inbox"][0]["files"][0].clone()
+    };
+    let mut b = connected(dir.path(), &f, &w);
+    let (_go, mut begun) = hears_late(&w, "never");
+    speaks(&f, 7, "hello", json!({}));
+    for i in 0..4 {
+        until("listening", || begun.load(Ordering::SeqCst).then_some(()));
+        let n = note();
+        assert_eq!((&n["trying"], &n["tries"]), (&json!(true), &json!(0)));
+        // As the app does it.
+        b.leave();
+        assert_eq!(note()["trying"], false);
+        drop(b);
+        match i {
+            3 => hears_names(&w, Arc::default()),
+            _ => begun = hears_late(&w, "never").1,
+        }
+        b = bots(dir.path(), &f.base);
+        start(&b, &w);
+    }
+    until("the answer", || {
+        (f.heard("Answer to: Voice message: hello") == 1).then_some(())
+    });
+}
+
+#[test]
+fn stop_leaves_no_recording_behind() {
+    let dir = tempfile::tempdir().unwrap();
+    let (f, w) = (fake(), window("/"));
+    let _b = connected(dir.path(), &f, &w);
+    let (go, begun) = hears_late(&w, "never");
+    for id in ["a", "b"] {
+        speaks(&f, 7, id, json!({}));
+    }
+    until("both", || {
+        (recordings(dir.path()) == 2 && begun.load(Ordering::SeqCst)).then_some(())
+    });
+    f.says(7, "/stop");
+    until("stopped", || {
+        (f.heard("were not sent: 2") == 1).then_some(())
+    });
+    assert_eq!(recordings(dir.path()), 0);
+    go.store(true, Ordering::SeqCst);
+    settle();
+    assert!(prompts(&w).is_empty() && f.heard("I heard") == 0);
 }

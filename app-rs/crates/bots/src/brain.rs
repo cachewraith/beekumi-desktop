@@ -430,20 +430,26 @@ impl<'a> Brain<'a> {
             .iter()
             .find_map(|f| f.problem.as_ref().filter(|_| f.voice))
         {
-            self.done(
-                l,
-                &format!("The voice message was not sent to the agent: {why}"),
-            )?;
+            let mut text = format!("The voice message was not sent to the agent: {why}");
+            if !l.text.trim().is_empty() {
+                text += &format!(
+                    "\n\nWhat you wrote with it wasn\u{2019}t sent either: \u{201c}{}\u{201d}",
+                    l.text.trim()
+                );
+            }
+            self.done(l, &text)?;
             return Ok(true);
         }
         let talk = self.talk(l);
         let words = new.as_deref().unwrap_or(&l.text).trim().to_string();
         if new.is_none() && l.files.iter().all(|f| f.voice) && !l.forwarded {
-            if let Some(ask) = talk.ask.as_ref().filter(|a| !a.questions.is_empty()) {
-                let said = match (words.is_empty(), l.files.is_empty()) {
-                    (_, true) => words,
-                    (true, _) => spoken_pick(ask, &l.spoken()),
-                    _ => format!("{words}\n{}", l.spoken()),
+            let typed = l.files.is_empty();
+            let ask = talk.ask.as_ref().filter(|a| !a.questions.is_empty());
+            if let Some(ask) = ask.filter(|a| typed || may_say(l, a)) {
+                let picked = spoken_pick(ask, &l.spoken()).filter(|_| words.is_empty());
+                let said = match typed {
+                    true => words,
+                    false => picked.unwrap_or_else(|| compose(l, &words).0),
                 };
                 return self.answer(l, &talk, ask, &said);
             }
@@ -918,19 +924,23 @@ fn question(ask: &Ask) -> (String, Vec<Button>) {
     (text, buttons)
 }
 
-/// What someone said to a question: "yes." is the option "Yes", and "2." or "1, 3." are numbers.
-fn spoken_pick(ask: &Ask, said: &str) -> String {
+/// Whether a voice message may answer the question: the one it was sent after, and none that
+/// allows a tool, which only its buttons do. Any other is a message like one without a question.
+fn may_say(l: &Letter, ask: &Ask) -> bool {
+    !ask.token.is_empty() && l.ask == ask.token && !ask.questions.iter().any(|q| q.permission)
+}
+
+/// The option someone said: "yes." is "Yes", and "2." or "1, 3." are numbers.
+fn spoken_pick(ask: &Ask, said: &str) -> Option<String> {
     let end = |c: char| c.is_whitespace() || ".,!?\u{3002}\u{17d4}".contains(c);
     let short = said.trim_end_matches(end);
     let same = |label: &str| label.trim().to_lowercase() == short.to_lowercase();
     let options = ask.questions.get(ask.answers.len()).map(|q| &q.options);
     if let Some(o) = options.and_then(|all| all.iter().find(|o| same(&o.label))) {
-        return o.label.clone();
+        return Some(o.label.clone());
     }
-    match short.split(',').all(|n| n.trim().parse::<usize>().is_ok()) {
-        true => short.into(),
-        false => said.into(),
-    }
+    let numbers = short.split(',').all(|n| n.trim().parse::<usize>().is_ok());
+    numbers.then(|| short.into())
 }
 
 /// The message for the agent and the files to go with it.

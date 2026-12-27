@@ -73,6 +73,10 @@ pub struct ChatQuestion {
     pub header: String,
     pub multi_select: bool,
     pub options: Vec<ChatQuestionOption>,
+    /// Its options may allow a tool: a permission request with several ways to say yes, which
+    /// can't be told from a plain question.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub permission: bool,
 }
 
 /// The picked answers by question text; several picks joined with ", " (as claude reads them).

@@ -284,10 +284,20 @@ impl Bots {
         })
     }
 
+    /// The app ends: nothing new is begun, and what is being sent still gets to be written
+    /// down as sent.
+    pub fn leave(&self) {
+        for r in lock(&self.running).values() {
+            r.stop.stop();
+            crate::voice::leave(&r.book);
+        }
+    }
+
     fn run(&self, p: Platform, book: Book, wire: Arc<dyn Messenger>) {
         let Some(desk) = self.desk.get().cloned() else {
             return;
         };
+        crate::voice::recover(&book);
         let r = Running {
             book: Arc::new(book),
             stop: Arc::default(),
@@ -396,8 +406,8 @@ impl Bots {
 
 impl Drop for Bots {
     fn drop(&mut self) {
+        self.leave();
         for r in lock(&self.running).values() {
-            r.stop.stop();
             r.book.close();
         }
     }
@@ -582,11 +592,12 @@ fn fetch(
             .filter(|l| l.key == key)
             .flat_map(|l| l.files.iter_mut())
             .find(|x| x.id == f.id && x.path.is_none() && x.problem.is_none());
-        if let Some(x) = file {
-            match got {
-                Ok(p) => x.path = Some(p),
-                Err(e) => x.problem = Some(e),
-            }
+        match (file, got) {
+            (Some(x), Ok(p)) => x.path = Some(p),
+            (Some(x), Err(e)) => x.problem = Some(e),
+            // Dropped meanwhile.
+            (None, Ok(p)) if f.voice => drop(std::fs::remove_file(p)),
+            _ => {}
         }
     });
     saved.map(|_| true).map_err(Fail::Said)

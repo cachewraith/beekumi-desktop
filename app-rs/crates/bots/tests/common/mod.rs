@@ -68,8 +68,8 @@ impl Chat {
         });
         self.busy = false;
     }
-    /// The agent asks its user something.
-    pub fn question(&mut self, question: &str, options: &[&str]) {
+    /// The agent asks its user something; `permission`: to allow a tool, one way or another.
+    pub fn question(&mut self, question: &str, options: &[&str], permission: bool) {
         self.ask("");
         let Some(ChatItem::Tool(t)) = self.items.last_mut() else {
             unreachable!()
@@ -77,8 +77,8 @@ impl Chat {
         let options: Vec<_> = (options.iter())
             .map(|o| json!({ "label": o, "description": "" }))
             .collect();
-        let q =
-            json!({ "question": question, "header": "", "options": options, "multiSelect": false });
+        let q = json!({ "question": question, "header": "", "options": options, "multiSelect": false,
+                        "permission": permission });
         t.approval.as_mut().unwrap().questions = Some(vec![serde_json::from_value(q).unwrap()]);
     }
     pub fn ask(&mut self, command: &str) {

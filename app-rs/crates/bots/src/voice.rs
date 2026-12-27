@@ -5,7 +5,7 @@
 //! What was heard is never a command and never allows anything: a word can be misheard. It may
 //! answer an agent's question, as typed words do.
 
-use crate::book::{Book, What};
+use crate::book::{Attached, Book, What};
 use crate::brain::{talk_of, PARTS_MAX};
 use crate::format::plain;
 use crate::net::Fail;
@@ -30,6 +30,27 @@ pub(crate) fn why(e: &Unheard) -> String {
     }
 }
 
+fn each(book: &Book, f: impl Fn(&mut Attached)) {
+    let _ = book.change(|s| {
+        (s.inbox.iter_mut().flat_map(|l| &mut l.files))
+            .filter(|x| x.trying)
+            .for_each(f)
+    });
+}
+
+/// At a start: one that was being read when Beekumi went down may be why it did.
+pub(crate) fn recover(book: &Book) {
+    each(book, |x| {
+        x.trying = false;
+        x.tries = x.tries.saturating_add(1);
+    });
+}
+
+/// Beekumi is closed: what is being read isn't to blame.
+pub(crate) fn leave(book: &Book) {
+    each(book, |x| x.trying = false);
+}
+
 /// Turns the next voice message into text; false when there is none.
 pub(crate) fn hear(book: &Book, desk: &dyn Desk, platform: Platform) -> Result<bool, Fail> {
     let next = book.read(|s| {
@@ -44,11 +65,11 @@ pub(crate) fn hear(book: &Book, desk: &dyn Desk, platform: Platform) -> Result<b
     let Some(path) = &f.path else {
         return Ok(false);
     };
-    let tries = |n: u8| {
+    let trying = |on: bool| {
         let set = book.change(|s| {
             let all = s.inbox.iter_mut().filter(|l| l.key == key);
             for x in all.flat_map(|l| &mut l.files).filter(|x| x.id == f.id) {
-                x.tries = n;
+                x.trying = on;
             }
         });
         set.map_err(Fail::Said)
@@ -56,14 +77,14 @@ pub(crate) fn hear(book: &Book, desk: &dyn Desk, platform: Platform) -> Result<b
     let got = if f.tries >= TRIES {
         Err(Unheard::Damaged)
     } else {
-        tries(f.tries + 1)?;
+        trying(true)?;
         match desk.hear(path).map(|t| t.trim().to_string()) {
             Ok(t) if t.is_empty() => Err(Unheard::Silent),
             r => r,
         }
     };
     if got == Err(Unheard::NotNow) {
-        tries(f.tries)?;
+        trying(false)?;
         return Err(Fail::Said(why(&Unheard::NotNow)));
     }
     let done = book.change(|s| {
@@ -76,6 +97,7 @@ pub(crate) fn hear(book: &Book, desk: &dyn Desk, platform: Platform) -> Result<b
         match &got {
             Err(e) => x.problem = Some(why(e)),
             Ok(said) => {
+                x.trying = false;
                 x.said = Some(said.clone());
                 let l = s.inbox[i].clone();
                 // There is a conversation to write to from its first message on.

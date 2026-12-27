@@ -46,6 +46,7 @@ pub fn questions_of(input: &Value) -> Vec<ChatQuestion> {
                 })
                 .filter(|o| !o.label.is_empty())
                 .collect(),
+            permission: false,
         })
         .filter(|q| !q.question.is_empty())
         .collect()

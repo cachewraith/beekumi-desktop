@@ -112,7 +112,9 @@ pub struct Attached {
     pub voice: bool,
     /// What is said in it.
     pub said: Option<String>,
-    /// How often it was tried to be turned into text.
+    /// It is being turned into text: found like this at a start, that ended Beekumi.
+    pub trying: bool,
+    /// How often it did.
     pub tries: u8,
 }
 
@@ -177,6 +179,9 @@ pub(crate) struct Letter {
     pub step: Step,
     /// The sender knows it waits for the turn to end.
     pub told: bool,
+    /// The question (`Ask::token`) that waited when it came: a voice message, which takes a
+    /// while to read, answers no other.
+    pub ask: String,
 }
 
 impl Letter {
@@ -354,6 +359,7 @@ impl Saved {
         match self.entry(&a) {
             Entry::Early => None,
             Entry::Open => {
+                let ask = self.asked(&a.place.id);
                 self.inbox.push(Letter {
                     key: a.key,
                     place: a.place.id,
@@ -364,6 +370,7 @@ impl Saved {
                     forwarded: a.forwarded,
                     files: a.files,
                     press: a.press,
+                    ask,
                     ..Letter::default()
                 });
                 None
@@ -380,6 +387,21 @@ impl Saved {
                 self.attempts.truncate(ATTEMPTS_MAX);
                 old.is_none().then_some(t)
             }
+        }
+    }
+
+    /// The question that waits in a conversation, once it is all sent there.
+    fn asked(&self, place: &str) -> String {
+        let Some(ask) = self.talks.get(place).and_then(|t| t.ask.as_ref()) else {
+            return String::new();
+        };
+        let unsent = self.outbox.iter().any(|o| {
+            o.place == place
+                && matches!(&o.what, What::Text { text, .. } if ask.text.contains(text.as_str()))
+        });
+        match unsent {
+            true => String::new(),
+            false => ask.token.clone(),
         }
     }
 
@@ -505,7 +527,15 @@ impl Book {
             let text = serde_json::to_string(&next).map_err(|e| e.to_string())?;
             write_file_atomic(&self.file, &text)
                 .map_err(|e| t!("Could not save the bot\u{2019}s messages ({e}).", e = e))?;
-            inner.saved = next;
+            let old = std::mem::replace(&mut inner.saved, next);
+            // The recordings of messages that are gone, however they went.
+            let now = &inner.saved.inbox;
+            let gone = (old.inbox.iter()).filter(|l| !now.iter().any(|x| x.key == l.key));
+            for f in gone.flat_map(|l| &l.files).filter(|f| f.voice) {
+                if let Some(path) = &f.path {
+                    let _ = std::fs::remove_file(path);
+                }
+            }
         }
         Ok(out)
     }
@@ -693,6 +723,40 @@ pub(crate) mod tests {
         .unwrap();
         b.set_up(|s| s.people.clear()).unwrap();
         b.read(|s| assert!(s.inbox.is_empty() && s.outbox.is_empty() && s.talks.is_empty()));
+    }
+
+    #[test]
+    fn a_message_knows_the_question_it_was_sent_after() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = book(dir.path());
+        let ask = |token: &str| Ask {
+            token: token.into(),
+            text: "Which?".into(),
+            ..Ask::default()
+        };
+        let came = |key: &str| {
+            b.change(|s| s.take(arrived(key, "7", "x"))).unwrap();
+            b.read(|s| s.inbox.last().unwrap().ask.clone())
+        };
+        assert_eq!(came("u1"), "");
+        b.change(|s| {
+            let t = Talk {
+                ask: Some(ask("q1")),
+                ..Talk::default()
+            };
+            s.talks.insert("7".into(), t);
+            let what = What::Text {
+                text: "Which?".into(),
+                entities: vec![],
+                buttons: vec![],
+            };
+            s.put("7", what);
+        })
+        .unwrap();
+        // Nobody there has seen it yet.
+        assert_eq!(came("u2"), "");
+        b.change(|s| s.outbox.clear()).unwrap();
+        assert_eq!(came("u3"), "q1");
     }
 
     #[test]
