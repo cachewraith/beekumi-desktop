@@ -2,6 +2,7 @@
 
 ## 2026-12-27
 
+- [release] 2.22.0: #300–#303 (files: app/Cargo.toml, Cargo.lock, docs/{WHATS-NEW,CONTEXT,TODO}.md)
 - [ui] Every click answers smoothly: presses and fills fade, dialogs, menus, lists, toasts and the right panel close with a fade, the system's reduced motion wins (#300) (files: motion.rs, motion/{leave,press,system}.rs, shell/{leaving,tool_panel,toasts}.rs, ui_rules.rs)
 - [sidebar] Cable with plugs, mint for working, cards coloured by state with a light from the project, time worked, Done until opened in any window (#302) (files: shell/sidebar/{cable,beat,cards,chats}.rs, shell/turns.rs, theme.rs)
 - [tasks] Quieter issue list with each issue's chat and Start chat, the issue as a page with a fixed button bar (#303) (files: changes/tasks.rs, changes/tasks/{list,page}.rs, shell/tasks.rs, tasks/src/chats.rs, git/src/review.rs)

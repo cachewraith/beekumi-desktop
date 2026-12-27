@@ -1,3 +1,24 @@
+# What's new in 2.22.0: a clearer sidebar, a new Tasks tab, and smooth animation everywhere
+
+*v2.22.0 · 2026-12-27*
+
+On a Mac with Wraithgrid 2.12 or older: that version can't update itself. Quit it, delete Wraithgrid from Applications, then download this version below and open it. From then on it updates itself.
+
+Files named Wraithgrid below are the same downloads, there so that copies installed under the old name can update.
+
+| New | What it does |
+|---|---|
+| Sidebar | See at a glance who is working: a mint light runs from the project into the chat's card, with how long it has worked. Cards are coloured when a chat needs you or failed, and a chat that finished says Done until you open it |
+| Tasks | The list shows which issues already have a chat, and whether it is working or needs you. Start a chat right from the list. An issue opens as a page, with its buttons always in reach |
+| Smooth everywhere | Buttons answer when you press them, and menus, dialogs, messages and the right panel close smoothly. If your system asks for reduced motion, Beekumi keeps still |
+
+| Fix | What changed |
+|---|---|
+| Leaving a terminal | `exit` or Ctrl+D now closes a chat's terminal, or the shell's own tab. A shell that crashed or couldn't start stays open and says why |
+| Worktrees | After the question about removing a worktree, you can type in the next chat right away |
+
+---
+
 # What's new in 2.21.0: CLI chats that open at once, chats that read each other, and your own project icons
 
 *v2.21.0 · 2026-12-27*
