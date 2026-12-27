@@ -678,7 +678,7 @@ impl Shell {
         // (`.side-chat.busy`).
         let mark_size = 12.;
         let mark = match account {
-            Some(a) if busy => turning_logo(a.cli.as_str(), &a.name, mark_size, &p, cx),
+            Some(a) if busy => turning_logo(a.cli.as_str(), &a.name, mark_size, &p),
             Some(a) => quiet_logo(a.cli.as_str(), &a.name, mark_size, &p),
             None => glyph(Glyph::Terminal, 13., p.fa, p.side).into_any_element(),
         };

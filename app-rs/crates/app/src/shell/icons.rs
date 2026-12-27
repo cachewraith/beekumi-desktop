@@ -1,10 +1,6 @@
 //! The window's icons by name (`icons_svg.rs`, the one set), in any colour; shared by the
 //! rail, the list, the top row, pane headers and menus.
 
-use std::cell::RefCell;
-use std::collections::HashMap;
-use std::sync::Arc;
-
 use gpui_kit::*;
 
 /// CSS px that follow the app zoom.
@@ -124,32 +120,6 @@ impl Glyph {
             Glyph::PrClosed => "PrClosed",
         }
     }
-}
-
-thread_local! {
-    static IMAGES: RefCell<HashMap<String, Arc<Image>>> = RefCell::new(HashMap::new());
-}
-
-/// One SVG as an image, made once per text (rasterized at 64 px so it stays sharp).
-pub(super) fn svg_image(svg: String) -> Arc<Image> {
-    IMAGES.with(|m| {
-        let mut m = m.borrow_mut();
-        if let Some(i) = m.get(&svg) {
-            return i.clone();
-        }
-        let image = Arc::new(Image::from_bytes(
-            ImageFormat::Svg,
-            svg.clone().into_bytes(),
-        ));
-        m.insert(svg, image.clone());
-        image
-    })
-}
-
-pub(super) fn hex(c: Hsla) -> (String, f32) {
-    let c = Rgba::from(c);
-    let b = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
-    (format!("#{:02x}{:02x}{:02x}", b(c.r), b(c.g), b(c.b)), c.a)
 }
 
 /// The icon at `size` CSS px in `color`.

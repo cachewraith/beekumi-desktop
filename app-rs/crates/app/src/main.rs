@@ -17,6 +17,7 @@ mod chat_places;
 mod chat_view;
 mod cli_tty;
 mod cloud;
+mod colour_icon;
 mod computer;
 mod dialogs;
 mod file_icons;

@@ -24,11 +24,12 @@ use gpui_kit::component::{ActiveTheme as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::icons::{glyph, hex, svg_image, z, Glyph};
+use super::icons::{glyph, z, Glyph};
 use super::menu::MenuItem;
 use super::top_bar::UtilAct;
 use super::{pane_label, Shell};
 use crate::a11y::A11y as _;
+use crate::colour_icon::{colour_icon, Drawing, FRAMES};
 use crate::team_section::team_pane_ids;
 
 mod cards;
@@ -236,15 +237,30 @@ pub(super) fn pal(cx: &App) -> Pal {
 
 pub(crate) struct SvgIcon {
     body: String,
+    left: f64,
+    top: f64,
     width: f64,
     height: f64,
 }
 
-fn svg_icon(i: &serde_json::Value, width: f64, height: f64) -> Option<SvgIcon> {
+impl SvgIcon {
+    pub(crate) fn drawing(&'static self) -> Drawing {
+        Drawing {
+            body: &self.body,
+            view: [self.left, self.top, self.width, self.height],
+        }
+    }
+}
+
+/// `view`: the set's left, top, width and height, for what an icon does not say itself.
+fn svg_icon(i: &serde_json::Value, view: [f64; 4]) -> Option<SvgIcon> {
+    let of = |key: &str, or: f64| i[key].as_f64().unwrap_or(or);
     Some(SvgIcon {
         body: i["body"].as_str()?.into(),
-        width: i["width"].as_f64().unwrap_or(width),
-        height: i["height"].as_f64().unwrap_or(height),
+        left: of("left", view[0]),
+        top: of("top", view[1]),
+        width: of("width", view[2]),
+        height: of("height", view[3]),
     })
 }
 
@@ -253,10 +269,15 @@ pub(crate) fn parse_icons(json: &str) -> HashMap<String, SvgIcon> {
     let v: serde_json::Value = serde_json::from_str(json).unwrap_or_default();
     let mut out = HashMap::new();
     for (set, s) in v.as_object().into_iter().flatten() {
-        let w = s["width"].as_f64().unwrap_or(16.0);
-        let h = s["height"].as_f64().unwrap_or(16.0);
+        let of = |key: &str, or: f64| s[key].as_f64().unwrap_or(or);
+        let view = [
+            of("left", 0.),
+            of("top", 0.),
+            of("width", 16.),
+            of("height", 16.),
+        ];
         for (name, i) in s["icons"].as_object().into_iter().flatten() {
-            if let Some(icon) = svg_icon(i, w, h) {
+            if let Some(icon) = svg_icon(i, view) {
                 out.insert(format!("{set}:{name}"), icon);
             }
         }
@@ -271,17 +292,27 @@ fn project_icons() -> &'static HashMap<String, SvgIcon> {
     ICONS.get_or_init(|| parse_icons(include_str!("../../assets/project-icons.json")))
 }
 
+/// Every bundled project icon and provider logo, for the test that draws them all.
+#[cfg(test)]
+pub(crate) fn bundled_drawings() -> Vec<(String, Drawing)> {
+    let logos = provider_logos()
+        .iter()
+        .map(|(n, i)| (n.clone(), i.drawing()));
+    project_icons()
+        .iter()
+        .map(|(n, i)| (n.clone(), i.drawing()))
+        .chain(logos)
+        .collect()
+}
+
 /// A Material Icon Theme file icon by its name ("rust").
 pub(crate) fn mit_icon(name: &str) -> Option<&'static SvgIcon> {
     project_icons().get(&format!("mit:{name}"))
 }
 
 /// An icon in its own colours at `size` CSS px; `ink` for the parts without one.
-pub(crate) fn svg_icon_img(icon: &SvgIcon, ink: Hsla, size: f32) -> AnyElement {
-    img(svg_image(svg_sized(icon, ink, size)))
-        .size(z(size))
-        .flex_none()
-        .into_any_element()
+pub(crate) fn svg_icon_img(icon: &'static SvgIcon, ink: Hsla, size: f32) -> AnyElement {
+    colour_icon(icon.drawing(), size, ink, None, false)
 }
 
 /// Offline provider marks (`provider-logos.json`, docs/PROVIDER-LOGOS.md).
@@ -294,7 +325,7 @@ fn provider_logos() -> &'static HashMap<String, SvgIcon> {
         v.as_object()
             .into_iter()
             .flatten()
-            .filter_map(|(cli, logo)| Some((cli.clone(), svg_icon(logo, 16.0, 16.0)?)))
+            .filter_map(|(cli, logo)| Some((cli.clone(), svg_icon(logo, [0., 0., 16., 16.])?)))
             .collect()
     })
 }
@@ -316,21 +347,6 @@ fn chosen_icon(id: &str) -> Option<&'static SvgIcon> {
     (id != DEFAULT_ICON && valid_icon_id(id))
         .then(|| project_icons().get(id))
         .flatten()
-}
-
-fn svg_of(icon: &SvgIcon, color: Hsla) -> String {
-    svg_sized(icon, color, 32.)
-}
-
-/// `svg_of` declared at `size` px: GPUI draws images at 2×, so a 16px mark shrinks 2:1.
-fn svg_sized(icon: &SvgIcon, color: Hsla, size: f32) -> String {
-    let (c, _) = hex(color);
-    format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="{size:.0}" height="{size:.0}" viewBox="0 0 {} {}">{}</svg>"#,
-        icon.width,
-        icon.height,
-        icon.body.replace("currentColor", &c)
-    )
 }
 
 /// A project's icon in its own colours (`ProjectIcon`); the outlined folder (`.pj-icon.plain`)
@@ -373,10 +389,7 @@ fn initial(name: &str, size: f32, p: &Pal) -> Div {
 /// A CLI's mark (`ProviderLogo`), else the name's letter.
 pub(super) fn provider_logo(cli: &str, name: &str, size: f32, p: &Pal) -> AnyElement {
     match provider_logos().get(cli) {
-        Some(logo) => img(svg_image(svg_of(logo, p.tx)))
-            .size(z(size))
-            .flex_none()
-            .into_any_element(),
+        Some(logo) => svg_icon_img(logo, p.tx, size),
         None => initial(name, size, p).into_any_element(),
     }
 }
@@ -384,11 +397,10 @@ pub(super) fn provider_logo(cli: &str, name: &str, size: f32, p: &Pal) -> AnyEle
 /// [`provider_logo`] in grey, for a chat at rest: colour is for one at work.
 fn quiet_logo(cli: &str, name: &str, size: f32, p: &Pal) -> AnyElement {
     match provider_logos().get(cli) {
-        Some(logo) => img(svg_image(svg_of(logo, p.tx)))
-            .size(z(size))
+        Some(logo) => div()
             .flex_none()
-            .grayscale(true)
             .opacity(0.75)
+            .child(colour_icon(logo.drawing(), size, p.tx, None, true))
             .into_any_element(),
         None => initial(name, size, p).into_any_element(),
     }
@@ -400,7 +412,6 @@ fn quiet_logo(cli: &str, name: &str, size: f32, p: &Pal) -> AnyElement {
 /// icon in the sidebar reads this one clock, so they turn together and no row keeps a timer
 /// of its own. None with motion off or reduced.
 fn pop_now() -> Option<(usize, std::time::Duration)> {
-    use crate::chat_view::working::FRAMES;
     static EPOCH: OnceLock<std::time::Instant> = OnceLock::new();
     let period = crate::motion::ms(1600)?.as_secs_f64();
     let step = period / FRAMES as f64;
@@ -416,15 +427,9 @@ fn pop_now() -> Option<(usize, std::time::Duration)> {
     ))
 }
 
-type PopImages =
-    std::cell::RefCell<HashMap<(usize, String, u32, usize), Option<std::sync::Arc<RenderImage>>>>;
-
 thread_local! {
     /// A redraw for the next frame is on its way.
     static POP_TICK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    /// Each icon's frames, drawn once and at once (an `Image` loads in the background and
-    /// would blink empty the first time round): (icon, colour, size, frame).
-    static POP_IMAGES: PopImages = std::cell::RefCell::new(HashMap::new());
 }
 
 /// Asks for the window to redraw at the next frame of the pop, only while the icon it sits
@@ -452,56 +457,15 @@ fn pop_tick(wait: std::time::Duration) -> impl IntoElement {
 }
 
 /// A working icon (`.side-chat.busy .provider-logo`, `.proj.working .pj-icon`,
-/// `.rail-ws.working .pj-icon`, ui.css): its parts pop and turn about its centre. `icon`
-/// None is the outlined folder. Still with motion off or reduced.
-fn turning(
-    icon: Option<&'static SvgIcon>,
-    size: f32,
-    declared: f32,
-    color: Hsla,
-    cx: &App,
-) -> Option<AnyElement> {
+/// `.rail-ws.working .pj-icon`, ui.css): it pops and turns about its centre. `icon` None is
+/// the outlined folder. Still with motion off or reduced.
+fn turning(icon: Option<&'static SvgIcon>, size: f32, color: Hsla) -> Option<AnyElement> {
     let (frame, wait) = pop_now()?;
     let el = div().relative().flex_none().size(z(size));
     let el = match icon {
-        Some(icon) => {
-            let (c, _) = hex(color);
-            let key = (
-                icon as *const SvgIcon as usize,
-                c.clone(),
-                declared.to_bits(),
-                frame,
-            );
-            let image = POP_IMAGES.with(|m| {
-                m.borrow_mut()
-                    .entry(key)
-                    .or_insert_with(|| {
-                        let body = icon.body.replace("currentColor", &c);
-                        let svg = crate::chat_view::working::pop_svg(
-                            &body,
-                            icon.width,
-                            icon.height,
-                            frame,
-                            declared * 1.5,
-                        );
-                        Image::from_bytes(ImageFormat::Svg, svg.into_bytes())
-                            .to_image_data(cx.svg_renderer())
-                            .ok()
-                    })
-                    .clone()
-            })?;
-            el.child(
-                img(image)
-                    .absolute()
-                    .left(z(-size / 4.))
-                    .top(z(-size / 4.))
-                    .size(z(size * 1.5)),
-            )
-        }
+        Some(icon) => el.child(colour_icon(icon.drawing(), size, color, Some(frame), false)),
         None => {
-            let (scale, turn) = crate::chat_view::working::pop_at(
-                frame as f32 / crate::chat_view::working::FRAMES as f32,
-            );
+            let (scale, turn) = crate::chat_view::working::pop_at(frame as f32 / FRAMES as f32);
             el.child(
                 glyph(Glyph::Folder, size, color, color).with_transformation(
                     Transformation::scale(gpui_kit::size(scale, scale))
@@ -514,16 +478,16 @@ fn turning(
 }
 
 /// `provider_logo` turning while its chat works.
-pub(super) fn turning_logo(cli: &str, name: &str, size: f32, p: &Pal, cx: &App) -> AnyElement {
+pub(super) fn turning_logo(cli: &str, name: &str, size: f32, p: &Pal) -> AnyElement {
     provider_logos()
         .get(cli)
-        .and_then(|logo| turning(Some(logo), size, 32., p.tx, cx))
+        .and_then(|logo| turning(Some(logo), size, p.tx))
         .unwrap_or_else(|| provider_logo(cli, name, size, p))
 }
 
 /// `project_icon` turning while its project works.
-fn turning_project_icon(id: &str, size: f32, color: Hsla, cx: &App) -> AnyElement {
-    turning(chosen_icon(id), size, size, color, cx).unwrap_or_else(|| project_icon(id, size, color))
+fn turning_project_icon(id: &str, size: f32, color: Hsla) -> AnyElement {
+    turning(chosen_icon(id), size, color).unwrap_or_else(|| project_icon(id, size, color))
 }
 
 /// The letter with the CLI's mark on its corner (`AccountAvatar`).
@@ -1457,7 +1421,7 @@ impl Shell {
                             // turns; open, its chats' logos do.
                             .child(div().group_hover(group.clone(), |s| s.opacity(0.)).child(
                                 if !open && (running || background) {
-                                    turning_project_icon(&w.icon, 16., p.mu, cx)
+                                    turning_project_icon(&w.icon, 16., p.mu)
                                 } else if chosen_icon(&w.icon).is_none() && open {
                                     glyph(Glyph::FolderOpen, 16., p.mu, p.side).into_any_element()
                                 } else {

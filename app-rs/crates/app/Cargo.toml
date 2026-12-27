@@ -27,6 +27,7 @@ beekumi-cloud = { path = "../cloud" }
 beekumi-computer = { path = "../computer" }
 beekumi-core = { path = "../core" }
 beekumi-docs = { path = "../docs" }
+beekumi-icons = { path = "../icons" }
 beekumi-chat = { path = "../chat" }
 beekumi-files = { path = "../files" }
 beekumi-git = { path = "../git" }

@@ -651,6 +651,7 @@ dependencies = [
  "beekumi-git",
  "beekumi-home",
  "beekumi-i18n",
+ "beekumi-icons",
  "beekumi-mods",
  "beekumi-plugins",
  "beekumi-process",
@@ -841,6 +842,14 @@ dependencies = [
  "icu_segmenter",
  "serde_json",
  "sys-locale",
+]
+
+[[package]]
+name = "beekumi-icons"
+version = "0.1.0"
+dependencies = [
+ "image",
+ "resvg 0.46.0",
 ]
 
 [[package]]
