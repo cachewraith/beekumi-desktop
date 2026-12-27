@@ -12,7 +12,7 @@ pub mod start;
 
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, LazyLock, Mutex, RwLock};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 
 use alacritty_terminal::event::{Event as TermEvent, EventListener, WindowSize};
@@ -337,6 +337,10 @@ pub struct TermCore {
     title: Arc<Mutex<Option<String>>>,
     /// Why the pane stopped: its exit, or an error starting it.
     ended: Mutex<Option<String>>,
+    /// Whether something was entered in it (`Gate::entered`): an end after that is the user's own.
+    entered: OnceLock<Arc<AtomicBool>>,
+    /// It ended because the user left it (`exit`, Ctrl+D): nothing is left to say (#301).
+    left: AtomicBool,
     bytes: AtomicU64,
     probe: Mutex<Probe>,
     /// OSC 52: text the program copied, for the view to put on the clipboard.
@@ -387,6 +391,8 @@ impl TermCore {
             cell: Mutex::new((8, 17)),
             title,
             ended: Mutex::new(None),
+            entered: OnceLock::new(),
+            left: AtomicBool::new(false),
             bytes: AtomicU64::new(0),
             probe: Mutex::default(),
             copied,
@@ -498,6 +504,26 @@ impl TermCore {
         self.wake();
     }
 
+    /// The program ended by itself, with no signal and no error. Its code says nothing: a
+    /// shell's `exit` gives that of the last command. One that stops before anything was
+    /// entered didn't get going, and what it says must stay readable (#301).
+    pub fn exited(&self, message: String) {
+        let entered = self.entered.get();
+        let left = entered.is_some_and(|e| e.load(Ordering::Relaxed));
+        self.left.store(left, Ordering::Release);
+        self.end(message);
+    }
+
+    /// The user left it (`exit`, Ctrl+D).
+    pub fn left(&self) -> bool {
+        self.left.load(Ordering::Acquire)
+    }
+
+    /// What is typed in it goes through `gate`.
+    pub fn behind(&self, gate: &Gate) {
+        let _ = self.entered.set(gate.entered());
+    }
+
     /// Reattached to a shell that ran before: what stands at its prompt isn't known. Its screen
     /// is what it is, also an empty one.
     pub fn reattached(&self) {
@@ -588,6 +614,7 @@ impl TerminalView {
             .unwrap()
             .take()
             .expect("one view per pane core");
+        core.behind(&gate);
         let pump_core = core.clone();
         // Output is drawn on the next frame: GPUI folds every notify before a frame into
         // that frame, so a stream never draws more often than the display does, and the
@@ -730,6 +757,11 @@ impl TerminalView {
 
     pub fn ended(&self) -> Option<String> {
         self.core.ended()
+    }
+
+    /// The user left what ran in it (`TermCore::left`).
+    pub fn left(&self) -> bool {
+        self.core.left()
     }
 
     /// Its width in columns as last laid out (0 before its first layout).

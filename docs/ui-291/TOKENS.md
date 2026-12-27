@@ -9,7 +9,7 @@ so every built-in theme can be tried in it.
 | Token | Value | For |
 |---|---|---|
 | `s1`–`s7` | 2, 4, 8, 12, 16, 24, 32 px | gaps and padding; nothing in between |
-| `row`, `row2` | 28, 44 px × density | one-line and two-line rows |
+| `row`, `row2` | 28, 52 px × density | one-line and two-line rows |
 | `ctl`, `ctl-l` | 28, 32 px × density | buttons and fields |
 | `bar`, `stat`, `rail` | 40, 24, 44 px | tab bar, status line, icon rail (30px buttons, 14px icons) |
 | icons | 16, 14, 12 px | what stands before a name and buttons; small buttons; chevrons and details |
