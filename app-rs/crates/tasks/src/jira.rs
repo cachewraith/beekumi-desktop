@@ -98,6 +98,7 @@ impl Jira {
             who: name(&f["assignee"], "displayName"),
             // The connection knows its user's name.
             own: false,
+            asked: None,
             // A search counts them only together with every comment's text.
             comments: None,
             labels: labels

@@ -773,6 +773,7 @@ impl ChangesPanel {
     /// Refresh: every tab asks again.
     fn bump(&mut self, cx: &mut Context<Self>) {
         self.nonce += 1;
+        self.tasks.forget_error();
         self.refresh(cx);
         self.touch();
         cx.notify();

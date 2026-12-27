@@ -155,6 +155,11 @@ impl Tasks {
         self.list_scroll.set_offset(Point::default());
     }
 
+    /// Refresh or another choice: why a chat didn't start is over with.
+    pub(super) fn forget_error(&mut self) {
+        self.start_error = None;
+    }
+
     /// How far the page is in (0–1), and whether it is still moving.
     fn slide(&self) -> (f32, bool) {
         let base = if self.open { 200 } else { crate::tokens::MID };
@@ -326,6 +331,7 @@ impl ChangesPanel {
 
     /// A choice in the bar changed.
     fn choose(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut Tasks)) {
+        self.tasks.forget_error();
         f(&mut self.tasks);
         self.ensure_loads(cx);
         cx.notify();
@@ -380,14 +386,14 @@ impl ChangesPanel {
     fn open_issue(&mut self, row: Row, window: &mut Window, cx: &mut Context<Self>) {
         if !self.tasks.open {
             self.tasks.slid = Some(Instant::now());
+            // From a neighbour the keyboard stays on Next or Before.
+            window.focus(&self.tasks.page_focus, cx);
         }
         self.tasks.page_scroll.set_offset(Point::default());
-        window.focus(&self.tasks.page_focus, cx);
         self.choose(cx, |t| {
             t.open = true;
             t.page = Some(row);
             t.issue = Slot::default();
-            t.start_error = None;
         });
     }
 
@@ -400,7 +406,6 @@ impl ChangesPanel {
         self.choose(cx, |t| {
             t.open = false;
             t.slid = Some(Instant::now());
-            t.start_error = None;
         });
     }
 

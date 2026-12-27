@@ -70,15 +70,6 @@ fn none_text(filter: Filter, mine: bool, typed: &str, github_only: bool) -> (Str
     (title.into(), line.into())
 }
 
-/// The heading over the issues without a chat.
-fn rest_text(filter: Filter) -> &'static str {
-    match filter {
-        Filter::Open => t!("Not started"),
-        Filter::Doing => t!("In progress"),
-        Filter::Done => t!("Done"),
-    }
-}
-
 /// The row the arrow key goes to from `at` of `n`.
 fn step(at: usize, n: usize, key: &str) -> Option<usize> {
     match key {
@@ -142,10 +133,21 @@ impl ChangesPanel {
         let bar = self.tasks_bar(p, cx);
         let rows = self.task_rows(p, window, cx);
         let connect = self.tasks.connections.value.is_some() && self.tasks.connected().is_empty();
+        // Over what scrolls: Start chat may have been pressed far down the list.
+        let error = (self.tasks.start_error.clone().filter(|_| !self.tasks.open)).map(|e| {
+            div()
+                .id("tk-row-err")
+                .role(Role::Alert)
+                .flex_none()
+                .px(z(20.))
+                .pb(z(8.))
+                .child(ui::hint(e, true, p))
+        });
         div()
             .flex()
             .flex_col()
             .child(bar)
+            .children(error)
             .child(
                 div()
                     .id("tk-issues")
@@ -327,14 +329,6 @@ impl ChangesPanel {
         let shown = self.tasks.shown(cx);
         let sources = self.tasks.shown_sources();
         let mut out: Vec<AnyElement> = vec![];
-        if let Some(e) = self.tasks.start_error.clone().filter(|_| !self.tasks.open) {
-            let said = div()
-                .id("tk-start-err")
-                .role(Role::Alert)
-                .px(z(12.))
-                .py(z(6.));
-            out.push(said.child(ui::hint(e, true, p)).into_any_element());
-        }
         let empty = shown.in_chat.is_empty() && shown.rest.is_empty();
         for (source, e) in &shown.errors {
             out.push(self.trouble(*source, e, empty, p, cx));
@@ -390,7 +384,7 @@ impl ChangesPanel {
                 out.push(heading(t!("In a chat")));
             }
             if with > 0 && i == with {
-                out.push(heading(rest_text(self.tasks.filter)));
+                out.push(heading(t!("No chat yet")));
             }
             out.push(self.task_row(r, i, &stops, several, p, window, cx));
         }

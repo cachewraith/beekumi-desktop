@@ -9,7 +9,7 @@ use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use beekumi_tasks::{branch, chats_of, checklist, ChatState, Comment, Row, Stage, Task as Issue};
+use beekumi_tasks::{branch, chats_of, checklist, ChatState, Comment, Row, Task as Issue};
 
 use super::super::ui::{self, z, Btn, Pal};
 use super::super::{now_ms, ChangesPanel};
@@ -29,6 +29,7 @@ impl ChangesPanel {
             _ => row.clone(),
         };
         now.updated = now.updated.or(row.updated);
+        now.asked = row.asked.clone();
         if now.url.is_empty() {
             now.url = row.url.clone();
         }
@@ -105,8 +106,10 @@ impl ChangesPanel {
         let before = at.and_then(|i| i.checked_sub(1)).map(|i| all[i].clone());
         let next = at.and_then(|i| all.get(i + 1)).cloned();
         let go = |id: &'static str, icon: &str, label: &'static str, to: Option<Row>| {
-            ui::icon_btn(id, icon, label, to.is_some(), p).when_some(to, |d, to| {
-                d.tab_ring(p.acct).on_click(
+            // Also at the end of the list, where it is dim: it may have the keyboard.
+            let d = ui::icon_btn(id, icon, label, to.is_some(), p).tab_ring(p.acct);
+            d.when_some(to, |d, to| {
+                d.on_click(
                     cx.listener(move |this, _, window, cx| this.open_issue(to.clone(), window, cx)),
                 )
             })
@@ -208,7 +211,7 @@ impl ChangesPanel {
     }
 
     /// The bar that stays: Start a chat, and On a new branch in a git folder; for an issue with
-    /// a chat what that does, and Open chat. A done issue without one needs neither.
+    /// a chat what that does, and Open chat.
     fn start_bar(
         &mut self,
         row: &Row,
@@ -256,7 +259,7 @@ impl ChangesPanel {
                     ),
             );
         }
-        if !here || row.status.stage == Stage::Done {
+        if !here {
             return None;
         }
         let pane = self.pane.as_ref()?.id.clone();

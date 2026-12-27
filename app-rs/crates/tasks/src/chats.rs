@@ -40,10 +40,17 @@ fn place(source: TaskSource, url: &str) -> Option<String> {
     }
 }
 
+/// The repository may have been renamed or moved since: GitHub then gives the new address for the
+/// name the folder's remote has, and a chat from before kept the old one.
 fn same(r: &Row, link: &TaskLink) -> bool {
-    r.source == link.source
-        && r.key.eq_ignore_ascii_case(&link.key)
-        && place(r.source, &r.url).is_some_and(|p| Some(p) == place(link.source, &link.url))
+    if r.source != link.source || !r.key.eq_ignore_ascii_case(&link.key) {
+        return false;
+    }
+    let Some(theirs) = place(link.source, &link.url) else {
+        return false;
+    };
+    let asked = r.asked.as_ref().map(|a| a.to_ascii_lowercase());
+    place(r.source, &r.url).is_some_and(|p| p == theirs || asked == Some(theirs))
 }
 
 /// The issue's chats: the one that needs you first, then one at work.
@@ -117,6 +124,7 @@ mod tests {
             },
             who: String::new(),
             own: false,
+            asked: None,
             labels: vec![],
             comments: None,
             updated: None,
@@ -159,6 +167,35 @@ mod tests {
         assert!(!has(&jira(JiraCloud, a), &lin("acme", "x")));
         // Without an address nothing says it is the same one.
         assert!(!has(&row(Github, "#12", ""), &gh("acme/app", 12)));
+    }
+
+    #[test]
+    fn a_renamed_repository_keeps_its_chats() {
+        let gh = |repo: &str, n: u32, asked: Option<&str>| Row {
+            asked: asked.map(String::from),
+            ..row(
+                TaskSource::Github,
+                &format!("#{n}"),
+                &format!("https://github.com/{repo}/issues/{n}"),
+            )
+        };
+        let has = |r: &Row, of: &Row| !chats_of(r, &[chat("a", ChatState::Idle, of)]).is_empty();
+        // The remote still says old/app; GitHub answers new/app.
+        let now = gh("new/app", 12, Some("Old/App"));
+        assert!(has(&now, &gh("old/app", 12, None)));
+        assert!(has(&now, &gh("new/app", 12, None)));
+        assert!(!has(&now, &gh("old/app", 13, None)));
+        // Another repository, also one this folder's remote was on before.
+        assert!(!has(&now, &gh("old/other", 12, None)));
+        let here = gh("acme/app", 12, Some("acme/app"));
+        assert!(!has(&here, &gh("acme/other", 12, None)));
+        assert!(!has(&gh("acme/other", 12, Some("acme/other")), &here));
+        // The old name alone, without the repository's page, is not enough.
+        let bare = Row {
+            url: String::new(),
+            ..now
+        };
+        assert!(!has(&bare, &gh("old/app", 12, None)));
     }
 
     #[test]

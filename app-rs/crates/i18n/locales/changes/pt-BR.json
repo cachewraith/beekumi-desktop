@@ -330,5 +330,6 @@
   },
   "In a git worktree, on {branch}": "Em um git worktree, em {branch}",
   "{done} of {all} done": "{done} de {all} concluídos",
-  "This repository has issues turned off on GitHub.": "As issues deste repositório estão desativadas no GitHub."
+  "This repository has issues turned off on GitHub.": "As issues deste repositório estão desativadas no GitHub.",
+  "No chat yet": "Ainda sem chat"
 }

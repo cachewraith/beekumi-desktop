@@ -63,6 +63,9 @@ pub struct Row {
     pub updated: Option<i64>,
     /// Its page; '' when the tracker gave none we'd open.
     pub url: String,
+    /// GitHub's `owner/name` it was asked under, where the folder's remote still has the old name
+    /// of the repository in `url`.
+    pub asked: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -288,6 +291,7 @@ mod tests {
             },
             who: who.into(),
             own: false,
+            asked: None,
             comments: None,
             labels: labels.iter().map(|s| s.to_string()).collect(),
             updated: None,

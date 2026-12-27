@@ -84,7 +84,7 @@ fn status(closed: bool) -> Status {
     }
 }
 
-fn row(i: IssueRow, closed: bool) -> Row {
+fn row(i: IssueRow, closed: bool, repo: &str) -> Row {
     Row {
         source: TaskSource::Github,
         key: format!("#{}", i.number),
@@ -96,6 +96,7 @@ fn row(i: IssueRow, closed: bool) -> Row {
         comments: i.comments,
         updated: when(&i.updated_at),
         url: i.url,
+        asked: Some(repo.to_string()),
     }
 }
 
@@ -112,7 +113,9 @@ impl<R: GitRunner + Send> Tracker for Github<R> {
         if let Some(why) = note(found.gh) {
             return Err(Fail::Said(why.into()));
         }
-        let rows = found.issues.into_iter().map(|i| row(i, closed)).collect();
+        let rows = (found.issues.into_iter())
+            .map(|i| row(i, closed, &found.repo))
+            .collect();
         Ok(matching(rows, &q.text))
     }
 
@@ -138,6 +141,7 @@ impl<R: GitRunner + Send> Tracker for Github<R> {
                 status: status(i.closed),
                 who: i.author,
                 own: false,
+                asked: None,
                 labels: i.labels,
                 comments: None,
                 updated: None,
@@ -216,6 +220,7 @@ mod tests {
         assert_eq!(rows[0].updated, Some(1_767_323_045_000));
         assert!(gh.0.lock().unwrap().last().unwrap().ends_with("who=ann"));
         assert_eq!((rows[0].comments, rows[0].own), (Some(2), true));
+        assert_eq!(rows[0].asked.as_deref(), Some("acme/app"));
         assert!(g.list(&q(Filter::Doing, false)).unwrap().is_empty());
         let t = g.task("#7").unwrap();
         assert_eq!((t.body.as_str(), t.row.key.as_str()), ("B", "#7"));

@@ -196,6 +196,9 @@ pub struct IssueRow {
 #[serde(rename_all = "camelCase")]
 pub struct IssueList {
     pub gh: GhState,
+    /// `owner/name` as the folder's remote has it: GitHub answers a renamed repository under its
+    /// old name too.
+    pub repo: String,
     pub issues: Vec<IssueRow>,
 }
 
@@ -532,6 +535,7 @@ pub fn issue_list(
         Err(state) => {
             return Ok(IssueList {
                 gh: state,
+                repo: String::new(),
                 issues: vec![],
             })
         }
@@ -554,6 +558,7 @@ pub fn issue_list(
     match gh.run(&args, cwd, true) {
         Ok(out) => Ok(IssueList {
             gh: GhState::Ready,
+            repo: repo.clone(),
             issues: parse_issue_list(&out)?,
         }),
         Err(e) => Err(gh_error(&e)),

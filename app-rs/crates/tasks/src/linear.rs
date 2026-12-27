@@ -124,6 +124,7 @@ fn row(v: &Value) -> Option<Row> {
         },
         who: name(&v["assignee"], "displayName"),
         own: v["assignee"]["isMe"] == true,
+        asked: None,
         labels: nodes(&v["labels"])
             .iter()
             .map(|l| name(l, "name"))
