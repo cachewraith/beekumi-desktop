@@ -626,8 +626,15 @@ impl Sender<'_> {
             .change(|s| {
                 s.outbox.retain(|x| x.id != o.id);
                 if let Some(text) = left_out {
-                    let buttons = vec![];
-                    s.put(&o.place, What::Text { text, buttons });
+                    let (entities, buttons) = (vec![], vec![]);
+                    s.put(
+                        &o.place,
+                        What::Text {
+                            text,
+                            entities,
+                            buttons,
+                        },
+                    );
                 }
             })
             .map(|()| true)
@@ -636,7 +643,11 @@ impl Sender<'_> {
 
     fn one(&self, o: &Out) -> Result<(), Fail> {
         match &o.what {
-            What::Text { text, buttons } => self.wire.send_text(&o.place, text, buttons),
+            What::Text {
+                text,
+                entities,
+                buttons,
+            } => self.wire.send_text(&o.place, text, entities, buttons),
             What::File { path } => {
                 let gone = || Fail::Undeliverable("the file is gone or too large".into());
                 let size = std::fs::metadata(path).map_err(|_| gone())?.len();

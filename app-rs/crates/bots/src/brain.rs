@@ -11,8 +11,9 @@ use std::path::Path;
 
 use crate::book::{Ask, Book, Letter, Saved, Step, Talk, What};
 use crate::commands::{help, pick, read, Command, Said};
+use crate::format::{formatted, plain, Part};
 use crate::news::{describe, news, Turn};
-use crate::text::{chunks, line, quoted, random_id};
+use crate::text::{line, quoted, random_id};
 use crate::{files, Button, Desk, Look, Platform, Press, Refused, Want};
 
 /// One answer in at most this many messages; the rest stays in Beekumi.
@@ -87,20 +88,29 @@ impl<'a> Brain<'a> {
         Ok(self.book.change(f)?)
     }
 
+    /// Beekumi's own words, or a question's: as they are, so a command to approve shows each of
+    /// its signs.
     fn say_in(&self, s: &mut Saved, place: &str, text: &str, buttons: Vec<Button>) {
-        let mut parts = chunks(text, self.platform.text_max(), PARTS_MAX);
-        let last = parts.pop();
-        for text in parts {
+        let parts = plain(text, self.platform.text_max(), PARTS_MAX);
+        self.put_in(s, place, parts, buttons);
+    }
+
+    fn put_in(&self, s: &mut Saved, place: &str, parts: Vec<Part>, mut buttons: Vec<Button>) {
+        let last = parts.len();
+        for (i, Part { text, entities }) in parts.into_iter().enumerate() {
+            // Under the last one.
+            let buttons = match i + 1 == last {
+                true => std::mem::take(&mut buttons),
+                false => vec![],
+            };
             s.put(
                 place,
                 What::Text {
                     text,
-                    buttons: vec![],
+                    entities,
+                    buttons,
                 },
             );
-        }
-        if let Some(text) = last {
-            s.put(place, What::Text { text, buttons });
         }
     }
 
@@ -772,6 +782,8 @@ impl<'a> Brain<'a> {
         {
             return Ok(());
         }
+        // Read before the book is held: a long answer takes a moment.
+        let told: Vec<Vec<Part>> = (n.turns.iter()).map(|t| self.turn_text(talk, t)).collect();
         self.change(|s| {
             if let Some(t) = s.talks.get_mut(place) {
                 t.pane = look.pane.clone();
@@ -786,8 +798,11 @@ impl<'a> Brain<'a> {
                     t.ask = None;
                 }
             }
-            for turn in &n.turns {
-                self.tell_turn(s, place, talk, look, turn);
+            for (turn, parts) in n.turns.iter().zip(told) {
+                self.put_in(s, place, parts, vec![]);
+                for path in files::images_in(&look.folder, &turn.answer) {
+                    s.put(place, What::File { path });
+                }
             }
             if let Some((ask, text, buttons)) = new_ask {
                 self.say_in(s, place, &text, buttons);
@@ -798,32 +813,30 @@ impl<'a> Brain<'a> {
         })
     }
 
-    fn tell_turn(&self, s: &mut Saved, place: &str, talk: &Talk, look: &Look, turn: &Turn) {
+    /// What a turn's end says. Only the agent's answer is Markdown, which Slack reads itself.
+    fn turn_text(&self, talk: &Talk, turn: &Turn) -> Vec<Part> {
         // Asked in the window: say what this answers.
         let there = (turn.asked.iter()).find(|(id, _)| !talk.mine.contains(id));
-        let mut text = match there {
+        let before = match there {
             Some((_, q)) if turn.asked.iter().all(|(id, _)| !talk.mine.contains(id)) => {
                 format!("Asked in Beekumi: \u{201c}{}\u{201d}\n\n", line(q, 160))
             }
             _ => String::new(),
         };
-        text += &turn.answer;
-        let end = match (&turn.error, turn.stopped, turn.cut) {
+        let mut end = match (&turn.error, turn.stopped, turn.cut) {
             (Some(e), ..) => format!("The turn failed: {}", line(e, 600)),
             (None, true, _) => "Stopped.".into(),
             (None, _, true) => "The turn ended early: it was stopped, or the agent was closed. Send a message to go on.".into(),
             _ if turn.answer.is_empty() => "Done.".into(),
             _ => String::new(),
         };
-        if !end.is_empty() {
-            if !turn.answer.is_empty() {
-                text += "\n\n";
-            }
-            text += &end;
+        if !end.is_empty() && !turn.answer.is_empty() {
+            end.insert_str(0, "\n\n");
         }
-        self.say_in(s, place, &text, vec![]);
-        for path in files::images_in(&look.folder, &turn.answer) {
-            s.put(place, What::File { path });
+        let (max, answer) = (self.platform.text_max(), &turn.answer);
+        match self.platform {
+            Platform::Telegram => formatted(&before, answer, &end, max, PARTS_MAX),
+            Platform::Slack => plain(&format!("{before}{answer}{end}"), max, PARTS_MAX),
         }
     }
 }

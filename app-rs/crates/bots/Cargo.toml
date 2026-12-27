@@ -12,6 +12,8 @@ beekumi-core = { path = "../core" }
 beekumi-secrets = { path = "../secrets" }
 # Names of files and buttons nobody can guess; the relay's version.
 getrandom = "=0.3.4"
+# An agent's Markdown for Telegram, with the version the window reads it with.
+markdown = "=1.0.0"
 serde.workspace = true
 serde_json.workspace = true
 tungstenite = { version = "=0.30.0", default-features = false, features = ["handshake", "rustls-tls-webpki-roots"] }

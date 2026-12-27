@@ -17,7 +17,7 @@ use beekumi_core::store::write_file_atomic;
 use serde::{Deserialize, Serialize};
 
 use crate::text::line;
-use crate::{Button, Place, Press, Who};
+use crate::{Button, Entity, Place, Press, Who};
 
 /// Messages remembered as heard, so one given twice is dropped.
 const SEEN_MAX: usize = 2000;
@@ -167,6 +167,8 @@ pub(crate) struct Letter {
 pub(crate) enum What {
     Text {
         text: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        entities: Vec<Entity>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         buttons: Vec<Button>,
     },
@@ -657,6 +659,7 @@ pub(crate) mod tests {
                 "7",
                 What::Text {
                     text: "answer".into(),
+                    entities: vec![],
                     buttons: vec![],
                 },
             );

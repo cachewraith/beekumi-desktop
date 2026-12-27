@@ -28,7 +28,7 @@ pub fn line(text: &str, max: usize) -> String {
 }
 
 /// Where the first `max` UTF-16 units of `s` end (Telegram counts in those).
-fn cut(s: &str, max: usize) -> usize {
+pub(crate) fn cut(s: &str, max: usize) -> usize {
     let mut units = 0;
     for (i, c) in s.char_indices() {
         units += c.len_utf16();
@@ -39,6 +39,9 @@ fn cut(s: &str, max: usize) -> usize {
     s.len()
 }
 
+/// Stands for what an answer has too much of.
+pub(crate) const REST: &str = "The rest of this answer is in Beekumi.";
+
 /// `text` in messages of at most `max` UTF-16 units, cut at a line's end where there is one, else
 /// at a space. At most `most` of them; the last then says there is more.
 pub fn chunks(text: &str, max: usize, most: usize) -> Vec<String> {
@@ -46,7 +49,7 @@ pub fn chunks(text: &str, max: usize, most: usize) -> Vec<String> {
     let mut out = Vec::new();
     while !rest.is_empty() {
         if out.len() == most {
-            out.push("The rest of this answer is in Beekumi.".into());
+            out.push(REST.into());
             break;
         }
         let end = cut(rest, max);

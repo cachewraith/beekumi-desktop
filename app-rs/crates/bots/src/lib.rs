@@ -25,6 +25,7 @@ mod bots;
 mod brain;
 mod commands;
 mod files;
+mod format;
 mod net;
 mod news;
 mod slack;
@@ -36,6 +37,7 @@ pub use book::{
     Approvals, Arrived, Attached, Attempt, AttemptKind, Book, Group, Heard, Person, Setup,
 };
 pub use bots::{Bots, Tokens, View};
+pub use format::{Entity, Kind as EntityKind};
 pub use net::{ureq_http, Body, Fail, Http, NoAnswer, Request, Response};
 pub use slack::{new_app_url, Slack};
 pub use stop::Stop;
@@ -150,7 +152,14 @@ pub trait Messenger: Send + Sync {
     /// again after a pause. A message `heard` did not write down (`Err`) is not confirmed to the
     /// service, which gives it again.
     fn listen(&self, book: &Book, stop: &Stop, heard: &dyn Heard) -> Result<(), Fail>;
-    fn send_text(&self, place: &str, text: &str, buttons: &[Button]) -> Result<(), Fail>;
+    /// `looks`: how parts of `text` look, for a service that takes them apart from it.
+    fn send_text(
+        &self,
+        place: &str,
+        text: &str,
+        looks: &[Entity],
+        buttons: &[Button],
+    ) -> Result<(), Fail>;
     fn send_file(&self, place: &str, name: &str, bytes: &[u8]) -> Result<(), Fail>;
     /// A button was heard: its message becomes `text`, without buttons.
     fn pressed(&self, place: &str, press: &Press, text: &str) -> Result<(), Fail>;

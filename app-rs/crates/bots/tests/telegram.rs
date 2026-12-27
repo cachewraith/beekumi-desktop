@@ -23,6 +23,10 @@ struct Server {
     next: i64,
     /// (chat, text) of each message that arrived.
     sent: Vec<(String, String)>,
+    /// The `entities` of each, null without any.
+    looks: Vec<Value>,
+    /// Refuses a message that has any.
+    picky: bool,
     /// Buttons' data of the last message that had any.
     buttons: Vec<String>,
     files: Vec<(String, Vec<u8>)>,
@@ -88,7 +92,14 @@ fn fake() -> Fake {
             }
             "sendMessage" => {
                 let mut s = st.lock().unwrap();
+                if s.picky && !v["entities"].is_null() {
+                    let no = json!({ "ok": false, "error_code": 400,
+                        "description": "Bad Request: can't parse entities" });
+                    return Some((400, no.to_string().into_bytes()));
+                }
+                assert!(v["parse_mode"].is_null());
                 s.sent.push((chat(&v), v["text"].as_str().unwrap().into()));
+                s.looks.push(v["entities"].clone());
                 if let Some(rows) = v["reply_markup"]["inline_keyboard"].as_array() {
                     s.buttons = (rows.iter())
                         .map(|r| r[0]["callback_data"].as_str().unwrap().to_string())
@@ -252,6 +263,49 @@ fn a_message_starts_a_turn_and_its_answer_arrives() {
     assert!(b.view(Platform::Telegram).is_none() && !b.any());
     assert!(!dir.path().join("bots/telegram.json").exists());
     assert!(!dir.path().join("secrets/telegram-bot").exists());
+}
+
+#[test]
+fn an_answer_arrives_formatted_and_plain_when_telegram_refuses_that() {
+    let dir = tempfile::tempdir().unwrap();
+    let (f, w) = (fake(), window("/"));
+    let b = connected(dir.path(), &f, &w);
+    w.w.lock().unwrap().answers = false;
+    f.says(7, "how is it built?");
+    until("the agent", || (prompts(&w).len() == 1).then_some(()));
+    let answer = "## Parts\n\n- **`app-rs`:** the \u{1f41d} window\n- [site](https://a.example)";
+    w.w.lock().unwrap().only().end(answer);
+    let shown = "Parts\n\n\u{2022} app-rs: the \u{1f41d} window\n\u{2022} site (https://a.example)";
+    until("the answer", || (f.heard(shown) == 1).then_some(()));
+    assert_eq!(
+        f.s.lock().unwrap().looks[0],
+        json!([
+            { "type": "bold", "offset": 0, "length": 5 },
+            { "type": "code", "offset": 9, "length": 6 },
+            { "type": "bold", "offset": 15, "length": 1 },
+            { "type": "text_link", "offset": 33, "length": 4, "url": "https://a.example" },
+        ])
+    );
+    f.s.lock().unwrap().picky = true;
+    f.says(7, "again");
+    until("the agent again", || (prompts(&w).len() == 2).then_some(()));
+    w.w.lock().unwrap().only().end(answer);
+    until("the words", || (f.heard(shown) == 2).then_some(()));
+    // What is to be approved is shown sign by sign.
+    b.set_up(Platform::Telegram, |s| s.approvals = Approvals::All)
+        .unwrap();
+    f.says(7, "clean up");
+    until("the agent once more", || {
+        (prompts(&w).len() == 3).then_some(())
+    });
+    w.w.lock().unwrap().only().ask("rm -rf **/`x`");
+    until("the question", || {
+        (f.heard("rm -rf **/`x`") == 1).then_some(())
+    });
+    settle();
+    let s = f.s.lock().unwrap();
+    assert_eq!(s.sent.len(), 3);
+    assert!(s.looks[1].is_null() && s.looks[2].is_null());
 }
 
 #[test]

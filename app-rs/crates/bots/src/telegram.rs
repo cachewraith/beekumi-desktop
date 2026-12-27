@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 use crate::book::{Arrived, Attached, Book, Heard};
 use crate::net::{time_for, Body, Fail, Http, NoAnswer, Request};
 use crate::text::{line, scrub};
-use crate::{Button, Messenger, Place, Platform, Press, Stop, Who, FILE_MAX};
+use crate::{Button, Entity, Messenger, Place, Platform, Press, Stop, Who, FILE_MAX};
 
 pub const API: &str = "https://api.telegram.org";
 /// How long the server holds a `getUpdates` that has nothing.
@@ -263,7 +263,13 @@ impl Messenger for Telegram {
         Ok(())
     }
 
-    fn send_text(&self, place: &str, text: &str, buttons: &[Button]) -> Result<(), Fail> {
+    fn send_text(
+        &self,
+        place: &str,
+        text: &str,
+        looks: &[Entity],
+        buttons: &[Button],
+    ) -> Result<(), Fail> {
         let mut m = json!({
             "chat_id": place,
             "text": text,
@@ -272,6 +278,15 @@ impl Messenger for Telegram {
         });
         if !buttons.is_empty() {
             m["reply_markup"] = Telegram::keyboard(buttons);
+        }
+        if !looks.is_empty() {
+            let mut m = m.clone();
+            m["entities"] = json!(looks);
+            match self.ask("sendMessage", m) {
+                // It doesn't like how it looks: the words arrive all the same.
+                Err(Fail::Said(_)) => {}
+                r => return r.map(|_| ()),
+            }
         }
         self.ask("sendMessage", m).map(|_| ())
     }
@@ -416,7 +431,7 @@ mod tests {
                 })
             });
             Telegram::new(Secret::parse("123:SECRET").unwrap(), API, http)
-                .send_text("7", "hi", &[])
+                .send_text("7", "hi", &[], &[])
                 .unwrap_err()
         };
         let e = |code: u16, d: &str| {
