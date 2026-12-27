@@ -445,7 +445,10 @@ fn turning(icon: Option<Source>, size: f32, color: Hsla) -> Option<AnyElement> {
             )
         }
     };
-    Some(el.child(beat::tick()).into_any_element())
+    Some(
+        el.child(beat::tick(cable::Look::Working))
+            .into_any_element(),
+    )
 }
 
 /// `provider_logo` turning while its chat works.
@@ -913,7 +916,9 @@ impl Shell {
         let focus = (self.sidebar.chat_focus.iter())
             .find(|(_, (wrap, _))| wrap.contains_focused(window, cx))
             .map(|(id, (_, row))| (id.clone(), row.is_focused(window)));
-        self.sidebar.focus_card = focus.as_ref().is_some_and(|(_, card)| *card);
+        // As `focus_visible` draws the ring.
+        self.sidebar.focus_card =
+            window.last_input_was_keyboard() && focus.as_ref().is_some_and(|(_, card)| *card);
         self.sidebar.focus_row = focus.map(|(id, _)| id);
         self.sidebar.phase = beat::phase();
         self.sidebar.chats_drawn.clear();

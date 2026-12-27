@@ -8,7 +8,7 @@
 //! everything here is plain boxes: a border is the card's own border drawn in strips, each cut
 //! to its place and in its strength.
 
-use super::beat::on_screen;
+use super::beat::due;
 use super::*;
 use crate::chat_places::{RowState, RowTone};
 use crate::motion::mix;
@@ -130,12 +130,14 @@ fn greys(p: &Pal) -> (Hsla, Hsla) {
 // ---- Colours that change -------------------------------------------------------------------
 
 thread_local! {
-    /// Per key: the colour it left, the one it goes to, and since when.
-    static SHOWN: RefCell<HashMap<SharedString, (Hsla, Hsla, Instant)>> = RefCell::default();
+    /// Per window and key: the colour it left, the one it goes to, and since when. A chat may
+    /// be open in one window and only listed in another.
+    static SHOWN: RefCell<HashMap<(WindowId, SharedString), (Hsla, Hsla, Instant)>> =
+        RefCell::default();
 }
 
 /// `key`'s colour on its way to `to` (`ms`, from wherever it got to), and whether it still moves.
-fn eased(key: SharedString, to: Hsla, ms: u64) -> (Hsla, bool) {
+fn eased(window: WindowId, key: SharedString, to: Hsla, ms: u64) -> (Hsla, bool) {
     SHOWN.with_borrow_mut(|shown| {
         let now = Instant::now();
         let at = |(a, b, since): (Hsla, Hsla, Instant)| {
@@ -149,7 +151,7 @@ fn eased(key: SharedString, to: Hsla, ms: u64) -> (Hsla, bool) {
             };
             (color, t < 1. && a != b)
         };
-        let e = shown.entry(key).or_insert((to, to, now));
+        let e = shown.entry((window, key)).or_insert((to, to, now));
         if e.1 != to {
             *e = (at(*e).0, to, now);
         }
@@ -573,9 +575,10 @@ fn paint_cable(
     let (quiet, _) = greys(p);
     let trunk = (last.top, last.turn);
     upright(x, WIRE * s.k, trunk, quiet, s, window);
+    let here = window.window_handle().window_id();
     let mut moving = false;
     let mut ease = |key: String, to: Hsla| {
-        let (now, more) = eased(key.into(), to, 160);
+        let (now, more) = eased(here, key.into(), to, 160);
         moving |= more;
         now
     };
@@ -603,8 +606,9 @@ fn paint_cable(
         way.bend(WIRE, hots[i], s, window, cx);
     }
     // Only for a card that can be seen: another's would stand still halfway, as nothing ticks.
+    let seen = window.content_mask().bounds;
     let lit: Vec<Option<f32>> = (wires.iter().zip(rows))
-        .map(|(w, row)| light.filter(|_| w.look.moves() && on_screen(*row, window)))
+        .map(|(w, row)| light.filter(|_| due(w.look, *row, seen)))
         .collect();
     for (way, t) in ways.iter().zip(&lit) {
         if let Some((a, b, strength)) = t.and_then(cable_light) {
@@ -656,13 +660,16 @@ fn paint_surface(b: Bounds<Pixels>, c: &Surface, p: &Pal, window: &mut Window) {
     let s = Scale::of(window);
     let radius = f32::from(crate::tokens::r3().to_pixels(window.rem_size()));
     let radius = radius.min(CARD_Y * s.k);
+    let here = window.window_handle().window_id();
     let (outline, m1) = eased(
+        here,
         format!("open-{}", c.key).into(),
         p.tx.opacity(if c.open { 0.16 } else { 0. }),
         120,
     );
     // At rest the last colour goes out: only how clear it is matters then.
     let (color, m2) = eased(
+        here,
         format!("face-{}", c.key).into(),
         c.look.color(p).unwrap_or(p.tx.opacity(0.)),
         300,

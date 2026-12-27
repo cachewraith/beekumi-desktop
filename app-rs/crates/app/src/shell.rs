@@ -109,6 +109,7 @@ mod toasts;
 mod tool_panel;
 mod top_bar;
 mod tray;
+mod turns;
 mod update_bar;
 mod web;
 mod windows;
@@ -328,7 +329,7 @@ impl Shell {
         cx.observe_window_activation(window, |this, window, cx| {
             let was = std::mem::replace(&mut this.window_active, window.is_window_active());
             this.app.active(&this.id, this.window_active);
-            if this.open_windows() > 1 {
+            if this.see_done(cx) || this.open_windows() > 1 {
                 // The Files of a folder follow the window in front.
                 cx.notify();
             }
@@ -424,6 +425,7 @@ impl Shell {
                     }
                     if *this.states.read() != states {
                         this.state_changes(&states, cx);
+                        this.terminals_went(&states);
                         this.states.set(states);
                         this.refresh_project_view(cx);
                         cx.notify();
@@ -889,7 +891,8 @@ impl Shell {
                 }
             },
         );
-        self.heard(&key, vec![heard]);
+        let turns = self.follow_turns(view, key.clone(), cx);
+        self.heard(&key, vec![heard, turns]);
     }
 
     /// A focused pane in the open project, as React's store starts (`focusedPaneId`): its
@@ -2222,14 +2225,8 @@ impl Shell {
     /// A pane's status as Electron's `PaneStatus` names it (`deriveStatus`): a terminal shown
     /// but not in the host yet is starting; one whose account has not signed in needs login.
     fn pane_status(&self, pane_id: &str) -> Option<&'static str> {
-        use beekumi_chat::ChatStatus;
         if let Some(s) = self.chat_states.get(pane_id) {
-            return Some(match s {
-                ChatStatus::Running => "running",
-                ChatStatus::Background => "background",
-                ChatStatus::Approval => "approval",
-                ChatStatus::Idle => "idle",
-            });
+            return Some(turns::chat_word(s));
         }
         let ended = self
             .terminals
@@ -5565,10 +5562,11 @@ impl Render for Shell {
             .borrow_mut()
             .retain(|id, _| on_screen.contains(id));
         let seen = match self.side_view() {
-            "settings" => vec![],
-            _ => on_screen.clone(),
+            "grid" => on_screen.clone(),
+            _ => vec![],
         };
         self.watched(&self.id, seen);
+        self.see_done(cx);
         self.settle_panes(&shown, window, cx);
         self.sync_preview_visibility(&on_screen, cx);
         self.sync_docs(&on_screen, cx);

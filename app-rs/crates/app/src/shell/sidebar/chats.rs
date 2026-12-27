@@ -13,8 +13,8 @@ use super::*;
 use crate::chat_places::{
     card_line2, card_state_word, chat_place, due_snoozes, group_chats, hover_buttons,
     is_hidden_flagged, is_wake_change, is_working_status, iso_ms, order_chats, row_state,
-    snooze_choices, snoozed_until, wake_label, working_since, ChatPlace, RowIcon, RowState,
-    RowTone, Since, CARD_PR_W, CARD_STATE_WORD_W, DEFAULT_SNOOZE_PRESETS,
+    snooze_choices, snoozed_until, wake_label, ChatPlace, RowIcon, RowState, RowTone, CARD_PR_W,
+    CARD_STATE_WORD_W, DEFAULT_SNOOZE_PRESETS,
 };
 use beekumi_core::config::Workspace;
 
@@ -36,10 +36,6 @@ pub(in crate::shell) struct Places {
     open_groups: HashSet<String>,
     /// Each chat's status last frame, to see new activity.
     last: HashMap<String, Option<&'static str>>,
-    /// When each terminal's agent was seen going to work (`working_since`), and the chats that
-    /// finished while another was open: they say Done until they are opened.
-    since: HashMap<String, std::time::Instant>,
-    done: HashSet<String>,
     /// When each chat row was first drawn (a new one slides in, `side-row-in`), and when
     /// the sidebar first drew (rows there at start don't).
     born: HashMap<String, std::time::Instant>,
@@ -345,38 +341,19 @@ impl Shell {
             .flat_map(|w| w.panes.iter().cloned())
             .collect();
         let mut woken: Vec<String> = vec![];
-        let front = (self.side_view() == "grid")
-            .then(|| self.focused.clone())
-            .flatten();
         for p in &panes {
             let st = self.pane_status(&p.id);
             let before = self.sidebar.places.last.insert(p.id.clone(), st);
-            let places = &mut self.sidebar.places;
-            match working_since(before.flatten(), st) {
-                Since::Now => {
-                    places.since.insert(p.id.clone(), std::time::Instant::now());
-                }
-                Since::Unknown => {
-                    places.since.remove(&p.id);
-                }
-                Since::Same => {}
-            }
-            if front.as_deref() == Some(p.id.as_str()) || !matches!(st, Some("idle")) {
-                places.done.remove(&p.id);
-            } else if !p.shell && matches!(before, Some(Some("running" | "background"))) {
-                places.done.insert(p.id.clone());
-            }
             if let Some(before) = before {
                 if is_wake_change(before, st) && is_hidden_flagged(p) {
                     woken.push(p.id.clone());
                 }
             }
         }
-        let there = |id: &String| panes.iter().any(|p| &p.id == id);
-        let places = &mut self.sidebar.places;
-        places.last.retain(|id, _| there(id));
-        places.since.retain(|id, _| there(id));
-        places.done.retain(there);
+        self.sidebar
+            .places
+            .last
+            .retain(|id, _| panes.iter().any(|p| &p.id == id));
         let due = due_snoozes(panes.iter(), now);
         if !woken.is_empty() || !due.is_empty() {
             self.update(cx, move |c| {
@@ -420,13 +397,7 @@ impl Shell {
             Some(chat) if self.chat_states.contains_key(&pane.id) => {
                 now - chat.read(cx).thread().turn_started_at?
             }
-            _ => self
-                .sidebar
-                .places
-                .since
-                .get(&pane.id)?
-                .elapsed()
-                .as_millis() as i64,
+            _ => self.at_work_since(&pane.id)?.elapsed().as_millis() as i64,
         };
         Some(ms.max(0))
     }
@@ -702,7 +673,7 @@ impl Shell {
             && (self.chats.get(&pane.id)).is_some_and(|c| c.read(cx).crashed());
         let status = match status {
             _ if crashed => Some("exited"),
-            Some("idle") if self.sidebar.places.done.contains(&pane.id) => Some("done"),
+            Some("idle") if !pane.shell && self.is_done(&pane.id) => Some("done"),
             status => status,
         };
         // An open menu isn't covered by the tooltip of the row under it.
@@ -756,7 +727,10 @@ impl Shell {
             .menu
             .as_ref()
             .is_some_and(|m| m.pane == pane.id);
-        let hovered = crate::motion::hovered(format!("side-row-{focus_key}"));
+        // Its own in each window: another may list the chat too.
+        let here = cx.entity_id().as_u64();
+        let hover_key = SharedString::from(format!("side-row-{here}-{focus_key}"));
+        let hovered = crate::motion::hovered(hover_key.clone());
         let lit = hovered || focus_in || menu_open;
         let inks = cable::inks(look, on, lit, place != ChatPlace::Main, &p);
         let all = if place == ChatPlace::Main { 3 } else { 2 };
@@ -774,7 +748,7 @@ impl Shell {
             branch.as_deref(),
         );
         let id = pane.id.clone();
-        let done_key = SharedString::from(format!("sch-done-{focus_key}"));
+        let done_key = SharedString::from(format!("sch-done-{here}-{focus_key}"));
         let done = crate::motion::track(&done_key, status == Some("done"));
         // What moves asks for the next frame itself; with motion off the time still counts.
         let worked = (look.moves() && list_px >= CARD_STATE_WORD_W)
@@ -905,7 +879,7 @@ impl Shell {
                 acts_shown: lit,
             };
             cards::card_row(row, card, &p)
-                .when(look.moves(), |d| d.child(beat::tick()))
+                .child(beat::tick(look))
                 .when(tips, |d| {
                     d.tooltip(move |window, cx| {
                         let tip = crate::tooltip::tip(tip.clone());
@@ -916,12 +890,7 @@ impl Shell {
                 })
                 .map(|d| {
                     // No fill: only to know that the pointer is on it.
-                    crate::motion::row_fill(
-                        d,
-                        format!("side-row-{focus_key}"),
-                        None,
-                        p.tx.opacity(0.),
-                    )
+                    crate::motion::row_fill(d, hover_key, None, p.tx.opacity(0.))
                 })
         };
 

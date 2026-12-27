@@ -85,13 +85,13 @@ pub(super) fn pose() -> Option<usize> {
     Some(at.min(FRAMES - 1))
 }
 
-/// Asks for the next frame, only while the thing it sits on is on screen (a closed list, a
+/// Asks for the next frame, only while what it sits on is at work and on screen (a closed list, a
 /// scrolled-away row or another page draw nothing). A window already animating draws the
 /// moving things on its own frames.
-pub(super) fn tick() -> impl IntoElement {
+pub(super) fn tick(look: cable::Look) -> impl IntoElement {
     canvas(
         move |bounds, window, cx| {
-            if !on_screen(bounds, window) {
+            if !due(look, bounds, window.content_mask().bounds) {
                 return;
             }
             let holder = window.current_view();
@@ -126,8 +126,10 @@ pub(super) fn tick() -> impl IntoElement {
     .size_full()
 }
 
-pub(super) fn on_screen(bounds: Bounds<Pixels>, window: &Window) -> bool {
-    window.content_mask().bounds.intersects(&bounds)
+/// Whether what does `look` at `bounds` moves: at work, and in the part of the window that can be
+/// `seen`. Nothing else keeps the clock going, or has the light drawn.
+pub(super) fn due(look: cable::Look, bounds: Bounds<Pixels>, seen: Bounds<Pixels>) -> bool {
+    look.moves() && seen.intersects(&bounds)
 }
 
 /// Whether a frame may take its chats from the last one: only the clock asked for it, and they
@@ -181,6 +183,24 @@ mod tests {
         // A redraw in between changes nothing, and the loop closes.
         assert_eq!(at(700), at(700 + LIGHT_MS));
         assert!(at(LIGHT_MS - 1) > 0.99);
+    }
+
+    #[test]
+    fn nothing_ticks_without_a_working_card_on_screen() {
+        use cable::Look::*;
+        let at = |y: f32| Bounds::new(point(px(60.), px(y)), size(px(250.), px(54.)));
+        let seen = Bounds::new(point(px(44.), px(80.)), size(px(280.), px(600.)));
+        let ticks = |cards: &[(cable::Look, f32)]| cards.iter().any(|(l, y)| due(*l, at(*y), seen));
+        assert!(!ticks(&[]));
+        assert!(!ticks(&[
+            (Rest, 100.),
+            (Background, 156.),
+            (NeedsYou, 212.),
+            (Failed, 268.)
+        ]));
+        assert!(!ticks(&[(Working, 700.), (Working, 10.)]), "scrolled away");
+        assert!(ticks(&[(Rest, 100.), (Working, 156.)]));
+        assert!(ticks(&[(Working, 660.)]), "its top shows");
     }
 
     #[test]
