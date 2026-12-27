@@ -1,4 +1,10 @@
-# What's new in the next version: CLI chats that open at once, chats that read each other, and your own project icons
+# What's new in 2.21.0: CLI chats that open at once, chats that read each other, and your own project icons
+
+*v2.21.0 · 2026-12-27*
+
+On a Mac with Wraithgrid 2.12 or older: that version can't update itself. Quit it, delete Wraithgrid from Applications, then download this version below and open it. From then on it updates itself.
+
+Files named Wraithgrid below are the same downloads, there so that copies installed under the old name can update.
 
 | New | What it does |
 |---|---|
