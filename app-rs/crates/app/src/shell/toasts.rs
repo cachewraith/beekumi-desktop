@@ -36,9 +36,9 @@ pub(super) struct Toasts {
     seq: u64,
 }
 
-/// The fold of a note's row.
-fn fold(id: u64) -> SharedString {
-    format!("toast-fold-{id}").into()
+/// The fold of a note's row: ids count from 1 in every window.
+fn fold(shell: EntityId, id: u64) -> SharedString {
+    crate::motion::in_view(shell, format!("toast-fold-{id}"))
 }
 
 impl Shell {
@@ -146,6 +146,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        let me = cx.entity_id();
         let any = self.toasts.list.iter().any(|n| !n.gone);
         // The last one goes with its card, one of several folds its row.
         let Some(pop) = crate::motion::kept_open("toasts-open", any, window) else {
@@ -153,7 +154,7 @@ impl Shell {
             return None;
         };
         if any {
-            (self.toasts.list).retain(|n| crate::motion::folding(fold(n.id), !n.gone));
+            (self.toasts.list).retain(|n| crate::motion::folding(fold(me, n.id), !n.gone));
         }
         let p = pal(cx);
         let hair = p.tx.opacity(0.08);
@@ -204,7 +205,9 @@ impl Shell {
                 -4.,
                 crate::motion::ui_ease(),
             );
-            crate::motion::reveal(fold(id), !gone || !any, || crate::motion::inert(gone, row))
+            crate::motion::reveal(fold(me, id), !gone || !any, || {
+                crate::motion::inert(gone, row)
+            })
         });
         let card = div()
             .id("toasts")

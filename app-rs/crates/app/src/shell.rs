@@ -5490,7 +5490,7 @@ impl Render for Shell {
         let strip = self.frame_strip(window, cx);
         let top_row = self.top_row(window, cx);
         let update_bar = self.live_bars(window, cx);
-        self.step_panel();
+        self.step_panel(window);
         let grid = self.grid(window, cx);
         // A page (Settings, Usage, Running…) rises in as it opens (`refresh-rise`, 180ms
         // ui-ease, 4px); the panes don't move.

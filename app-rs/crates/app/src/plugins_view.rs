@@ -450,17 +450,16 @@ impl PluginsView {
                     .on_click(flip),
             );
         let problem = self.errors.get(&id).cloned().or(it.problem.clone());
+        let fold = crate::motion::in_view(cx.entity_id(), format!("plugin-det-{id}"));
         row(first, p)
             .child(head)
             .children(
                 problem
                     .map(|e| ui::err_line(format!("plugin-err-{id}"), e, cx).text_size(z(TEXT_UI))),
             )
-            .children(crate::motion::reveal(
-                format!("plugin-det-{id}"),
-                open,
-                || self.details(it, newer.is_some(), w, p, window, cx),
-            ))
+            .children(crate::motion::reveal(fold, open, || {
+                self.details(it, newer.is_some(), w, p, window, cx)
+            }))
             .into_any_element()
     }
 

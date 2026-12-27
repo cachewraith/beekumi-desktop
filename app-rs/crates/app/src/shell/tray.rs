@@ -27,6 +27,7 @@ impl Shell {
         self.flush_chats(cx);
         // Screens and dialogs belong to the window that goes.
         self.modal = None;
+        self.dialogs = Default::default();
         self.drop_settings(cx);
         self.accounts_view = None;
         self.usage_view = None;

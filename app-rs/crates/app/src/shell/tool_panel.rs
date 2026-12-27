@@ -110,6 +110,17 @@ fn beside(main: f32, need: f32, wanted: f32, least: f32) -> Option<f32> {
     (room >= least).then(|| wanted.clamp(least, room))
 }
 
+/// This frame's part of the slide, None at rest. Without a panel `drawn` there is nothing to
+/// slide, and nothing that would ask for the frame that ends it.
+fn slide_step(slide: &mut Option<Level>, drawn: bool) -> Option<f32> {
+    let now = slide.filter(|_| drawn).map(|l| l.now(PANEL));
+    let step = now.and_then(|(level, moving)| moving.then_some(level));
+    if step.is_none() {
+        *slide = None;
+    }
+    step
+}
+
 fn tab_named(name: &str) -> Option<Tab> {
     TABS.iter().find(|t| t.1 == name).map(|t| t.0)
 }
@@ -162,10 +173,14 @@ impl Shell {
         )
     }
 
+    /// Whether this screen has the panel at all: panes, not a page or an empty project.
+    fn panel_fits_here(&self) -> bool {
+        self.side_view() == "grid" && !self.config().active().panes.is_empty()
+    }
+
     /// Where the panel is drawn now; None while it is closed or folded away.
     pub(super) fn panel_place(&self, window: &Window) -> Option<PanelPlace> {
-        let grid = self.side_view() == "grid" && !self.config().active().panes.is_empty();
-        if (self.changes.is_none() && self.tool.plugin.is_none()) || !grid {
+        if (self.changes.is_none() && self.tool.plugin.is_none()) || !self.panel_fits_here() {
             return None;
         }
         if let Some(width) = self.panel_beside(window) {
@@ -228,12 +243,10 @@ impl Shell {
     }
 
     /// Once a frame, before the panes and the panel are laid out.
-    pub(super) fn step_panel(&mut self) {
-        let now = self.tool.slide.as_ref().map(|l| l.now(PANEL));
-        self.tool.step = now.and_then(|(level, moving)| moving.then_some(level));
-        if self.tool.step.is_none() {
-            self.tool.slide = None;
-        }
+    pub(super) fn step_panel(&mut self, window: &Window) {
+        let going = self.tool.going.is_some() && self.panel_fits_here();
+        let drawn = going || self.panel_place(window).is_some();
+        self.tool.step = slide_step(&mut self.tool.slide, drawn);
     }
 
     /// The panel on `cwd`, opened at the project's tab when it wasn't open there.
@@ -637,7 +650,7 @@ impl Shell {
         let (place, panel, plugin) = match (open, &self.tool.going) {
             (Some(place), _) => (place, self.changes.clone(), self.tool.plugin.clone()),
             // Closed, but not another page's: the panes it slides away from are still there.
-            (None, Some(g)) if self.tool.moving() && self.side_view() == "grid" => {
+            (None, Some(g)) if self.tool.moving() && self.panel_fits_here() => {
                 (g.place, g.panel.clone(), g.plugin.clone())
             }
             _ => return None,
@@ -800,7 +813,7 @@ impl Shell {
 mod tests {
     use core::prelude::v1::test;
 
-    use super::{beside, columns, tab_named, TABS};
+    use super::{beside, columns, slide_step, tab_named, Level, PANEL, TABS};
     use beekumi_core::config::LayoutNode;
     use beekumi_core::layout::{group, split};
     use beekumi_core::types::SplitDir::{Col, Row};
@@ -829,5 +842,19 @@ mod tests {
             assert_eq!(tab_named(word), Some(tab));
         }
         assert_eq!(tab_named("Gone"), None);
+    }
+
+    #[test]
+    fn nothing_slides_without_a_panel() {
+        // At rest there is no part of it left to draw.
+        let mut slide = Some(Level::still(true));
+        assert_eq!(slide_step(&mut slide, true), None);
+        assert!(slide.is_none());
+        // Opened with Settings in front, or in an empty project.
+        let mut level = Level::still(false);
+        level.turn(true, PANEL);
+        let mut slide = Some(level);
+        assert_eq!(slide_step(&mut slide, false), None);
+        assert!(slide.is_none());
     }
 }

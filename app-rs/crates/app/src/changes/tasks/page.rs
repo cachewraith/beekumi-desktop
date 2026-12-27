@@ -128,6 +128,7 @@ impl ChangesPanel {
             .child(
                 div()
                     .id("tk-back")
+                    .child(crate::motion::press(r2()))
                     .a11y_button(t!("Back to the list"))
                     .tab_ring(p.acct)
                     .h(z(crate::tokens::CTL))

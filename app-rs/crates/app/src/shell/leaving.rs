@@ -82,6 +82,10 @@ impl Shell {
             return;
         };
         cx.notify();
+        // Only its looks stay: a sign-in still running ends now.
+        if let Modal::Login(login) = &modal {
+            login.update(cx, |l, _| l.cancel());
+        }
         let view = modal.view();
         let shown = self.dialogs.shown.take();
         let Some((_, mut level)) = shown.filter(|(id, _)| *id == view.entity_id()) else {

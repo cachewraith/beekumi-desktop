@@ -1287,7 +1287,10 @@ impl ChatView {
                 self.schedule_save(cx);
                 self.start_or_report(cx);
             }
-            "model" => self.picker = Some(Picker::Model),
+            "model" => {
+                self.model_tab = None;
+                self.picker = Some(Picker::Model);
+            }
             "effort" => {
                 if self.efforts().is_empty() {
                     self.error = Some(t!("This model has no effort setting.").into());

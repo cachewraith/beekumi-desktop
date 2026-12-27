@@ -1492,7 +1492,7 @@ impl Render for CliSessionsSection {
                     }),
             )
             .children(crate::motion::reveal(
-                format!("cli-list-{}", self.ws_id),
+                crate::motion::in_view(cx.entity_id(), "cli-list"),
                 open && !rows.is_empty(),
                 || div().flex().flex_col().children(list),
             ))

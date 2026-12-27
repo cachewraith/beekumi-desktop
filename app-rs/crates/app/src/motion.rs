@@ -69,8 +69,13 @@ fn recompute() {
         _ => ThemeMotion::On,
     };
     let pref = PREFS[PREF_MOTION.load(Ordering::Relaxed) as usize % PREFS.len()];
-    let system = SYSTEM_REDUCED.load(Ordering::Relaxed);
+    let system = system_reduced();
     MOTION_X.store(factor(pref, theme, system).to_bits(), Ordering::Relaxed);
+}
+
+/// Whether the system asks for reduced motion.
+pub fn system_reduced() -> bool {
+    SYSTEM_REDUCED.load(Ordering::Relaxed)
 }
 
 fn set_system_reduced(on: bool) {
@@ -151,6 +156,12 @@ struct Flip {
 
 thread_local! {
     static FLIPS: RefCell<HashMap<SharedString, Flip>> = RefCell::new(HashMap::new());
+}
+
+/// `key` for one view alone: what [`track`], [`reveal`] and [`folding`] remember is the whole app's,
+/// and two windows can show the same screen, one open and one closed.
+pub fn in_view(view: EntityId, key: impl std::fmt::Display) -> SharedString {
+    format!("{key}@{view}").into()
 }
 
 /// Records `key`'s state; how many times it changed so far (0: never, nothing to animate).
@@ -963,6 +974,22 @@ pub fn orbit(id: &str, size: f32, width: f32, color: Hsla, ms: u64) -> AnyElemen
 #[cfg(test)]
 mod tests {
     use super::{ease_out, ui_ease};
+
+    /// Two windows with the same screen, a fold open in one and closed in the other.
+    #[test]
+    fn one_view_s_fold_leaves_another_s_alone() {
+        use super::{folding, in_view, track};
+        let (a, b) = (in_view(1.into(), "form"), in_view(2.into(), "form"));
+        for _ in 0..3 {
+            assert!(folding(a.clone(), true));
+            assert!(!folding(b.clone(), false));
+        }
+        assert_eq!((track(&a, true), track(&b, false)), (0, 0));
+        // One key for both turns at every frame, and never stops.
+        let one: gpui_kit::SharedString = "form".into();
+        track(&one, true);
+        assert_eq!((track(&one, false), track(&one, true)), (1, 2));
+    }
 
     #[test]
     fn the_orbit_is_lit_like_the_conic_gradient() {

@@ -1186,7 +1186,13 @@ impl SettingsView {
     fn pref_row(&mut self, item: &Item, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let off = item.needs_notify && !self.config.settings.notify_panes;
         let title = tr(item.title);
-        let desc = item.desc.map(|d| SharedString::from(tr(d)));
+        let desc = match item.row {
+            // Nothing moves then, whatever is picked here.
+            Row::Pick("uiMotion", _) if crate::motion::system_reduced() => {
+                Some(t!("Your system asks for reduced motion, so nothing moves.").into())
+            }
+            _ => item.desc.map(|d| SharedString::from(tr(d))),
+        };
         match item.row {
             Row::Switch(key) => {
                 let on = self.pref(key).as_bool().unwrap_or(false);

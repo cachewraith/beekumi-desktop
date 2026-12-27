@@ -564,7 +564,7 @@ impl ChangesPanel {
             .gap(z(10.))
             .rounded(r3())
             .cursor_pointer()
-            .active(|s| s.opacity(0.75))
+            .child(crate::motion::press(r3()))
             .child(div().self_start().mt(z(1.)).child(ring_icon))
             .child(
                 div()

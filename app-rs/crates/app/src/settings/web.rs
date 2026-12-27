@@ -261,7 +261,11 @@ impl SettingsView {
                 .items_start()
                 .gap(z(10.))
                 .child(enable)
-                .children(crate::motion::reveal("web-approvals", on, || approvals))
+                .children(crate::motion::reveal(
+                    crate::motion::in_view(cx.entity_id(), "web-approvals"),
+                    on,
+                    || approvals,
+                ))
                 .when(!paired.is_empty(), |d| {
                     d.child(
                         div()

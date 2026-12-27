@@ -419,7 +419,8 @@ impl IntegrationsRow {
                 vec![]
             };
         let open = there.is_none() && self.form == Some(source);
-        let form = crate::motion::reveal(id("form"), open, || self.form_view(kind, cx));
+        let fold = crate::motion::in_view(cx.entity_id(), id("form"));
+        let form = crate::motion::reveal(fold, open, || self.form_view(kind, cx));
         let note = self.note.as_ref().filter(|n| n.source == source);
         div()
             .id(id("row"))
