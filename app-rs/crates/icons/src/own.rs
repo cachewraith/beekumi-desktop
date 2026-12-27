@@ -1,33 +1,29 @@
 //! Icons a person adds from a file (#295): Beekumi's own copy under `<user data>/icons`, named by
 //! the content, so config.json holds only an id (`own:<hash>`) and never a path. The files come
-//! from outside: their size and pixels are checked before anything is decoded, and an SVG loads
-//! nothing from the disk or the network.
+//! from outside: their size and pixels are checked before anything is decoded, and only PNGs
+//! made here are kept (`svg.rs` draws an SVG once).
 
 use std::fs;
 use std::io::{Cursor, Read as _};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, OnceLock};
 
-use image::imageops::{resize, FilterType};
 use image::{DynamicImage, ImageDecoder as _, ImageFormat, ImageReader, Limits, RgbaImage};
-use resvg::usvg;
 use sha2::{Digest as _, Sha256};
 
-use crate::draw::{fitted, premultiplied};
-use crate::Art;
+use crate::draw::{fitted, resized};
+use crate::{svg, Art};
 
 pub const ID_PREFIX: &str = "own:";
 /// The hex letters of an id: 128 bits of the file's SHA-256.
 const HASH_LEN: usize = 32;
-/// The largest file taken, and the largest SVG (which is read whole at every start).
+/// The largest file taken, and the largest SVG.
 pub const FILE_MAX: u64 = 5 * 1024 * 1024;
 pub const SVG_MAX: u64 = 1024 * 1024;
 /// The widest and highest a picture may be, and all the pictures inside an SVG together
 /// this squared.
 pub const SIDE_MAX: u32 = 4096;
 /// A picture is kept no larger than this: more than an icon ever takes on screen.
-const KEPT_SIDE: u32 = 512;
+pub(crate) const KEPT_SIDE: u32 = 512;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum ImportError {
@@ -39,6 +35,8 @@ pub enum ImportError {
     PictureTooBig,
     /// Not an SVG, PNG, JPEG, WebP or ICO that draws something.
     NotAnIcon,
+    /// An SVG that would take too much memory or time to draw.
+    TooComplex,
     /// The copy could not be written.
     NotKept,
 }
@@ -76,7 +74,7 @@ fn read_bounded(file: &Path) -> Result<Vec<u8>, ImportError> {
 }
 
 /// The picture's width and height from its header, without decoding it.
-fn dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+pub(crate) fn dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
     ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
         .ok()?
@@ -113,13 +111,7 @@ fn kept_png(picture: RgbaImage) -> Option<Vec<u8>> {
     let longer = picture.width().max(picture.height());
     let picture = if longer > KEPT_SIDE {
         let (w, h) = fitted(picture.width(), picture.height(), KEPT_SIDE);
-        let small = resize(&premultiplied(&picture), w, h, FilterType::CatmullRom);
-        RgbaImage::from_fn(w, h, |x, y| {
-            let [r, g, b, a] = small.get_pixel(x, y).0;
-            let byte = |v: f32| (v.clamp(0., 1.) * 255.).round() as u8;
-            let straight = |v: f32| byte(if a > 0. { v / a } else { 0. });
-            image::Rgba([straight(r), straight(g), straight(b), byte(a)])
-        })
+        resized(&picture, w, h)
     } else {
         picture
     };
@@ -128,117 +120,47 @@ fn kept_png(picture: RgbaImage) -> Option<Vec<u8>> {
     Some(out.into_inner())
 }
 
-/// The computer's fonts, for the rare icon with letters in it; read once.
-fn fonts() -> Arc<usvg::fontdb::Database> {
-    static FONTS: OnceLock<Arc<usvg::fontdb::Database>> = OnceLock::new();
-    FONTS
-        .get_or_init(|| {
-            let mut db = usvg::fontdb::Database::new();
-            db.load_system_fonts();
-            Arc::new(db)
+/// The PNG inside an ICO's largest picture, when that is one: the ico decoder takes only RGBA
+/// PNGs, and RGB and palette ones are common.
+fn ico_png(bytes: &[u8]) -> Option<&[u8]> {
+    let word = |at: usize| {
+        let b = bytes.get(at..at + 4)?;
+        Some(u32::from_le_bytes(b.try_into().ok()?) as usize)
+    };
+    let count = u16::from_le_bytes(bytes.get(4..6)?.try_into().ok()?) as usize;
+    let (_, best) = (0..count.min(256))
+        .filter_map(|i| {
+            let entry = 6 + i * 16;
+            // A width or height of 0 means 256.
+            let side = |at: usize| Some((*bytes.get(at)? as u64 + 255) % 256 + 1);
+            let (from, len) = (word(entry + 12)?, word(entry + 8)?);
+            let data = bytes.get(from..from.checked_add(len)?)?;
+            let area = if data.starts_with(b"\x89PNG") {
+                dimensions(data).map(|(w, h)| w as u64 * h as u64)?
+            } else {
+                side(entry)? * side(entry + 1)?
+            };
+            Some((area, data))
         })
-        .clone()
+        .max_by_key(|(area, _)| *area)?;
+    best.starts_with(b"\x89PNG").then_some(best)
 }
 
-/// An SVG from outside. It reads no file and no address; a picture inside it must be a PNG,
-/// JPEG or WebP whose pixels, with those before it, stay under the limit.
-fn outside_svg(bytes: &[u8]) -> Result<usvg::Tree, ImportError> {
-    if bytes.len() as u64 > SVG_MAX {
-        return Err(ImportError::FileTooBig);
-    }
-    // usvg would unpack a gzipped one, to any size.
-    if bytes.starts_with(&[0x1f, 0x8b]) {
-        return Err(ImportError::NotAnIcon);
-    }
-    let pixels = Arc::new(AtomicU64::new(0));
-    let too_big = Arc::new(AtomicU64::new(0));
-    let mut opt = usvg::Options::default();
-    opt.image_href_resolver.resolve_string = Box::new(|_, _| None);
-    let (seen, refused) = (pixels, too_big.clone());
-    opt.image_href_resolver.resolve_data = Box::new(move |_, data, _| {
-        let kind = image::guess_format(&data).ok()?;
-        let (w, h) = dimensions(&data)?;
-        let area = w as u64 * h as u64;
-        let before = seen.fetch_add(area, Ordering::Relaxed);
-        if before.saturating_add(area) > (SIDE_MAX as u64).pow(2) {
-            refused.store(1, Ordering::Relaxed);
-            return None;
-        }
-        match kind {
-            ImageFormat::Png => Some(usvg::ImageKind::PNG(data)),
-            ImageFormat::Jpeg => Some(usvg::ImageKind::JPEG(data)),
-            ImageFormat::WebP => Some(usvg::ImageKind::WEBP(data)),
-            _ => None,
-        }
-    });
-    if bytes.windows(5).any(|w| w == b"<text") {
-        opt.fontdb = fonts();
-    }
-    let tree = usvg::Tree::from_data(bytes, &opt).map_err(|_| ImportError::NotAnIcon)?;
-    let size = tree.size();
-    let k = 1024. / size.width().max(size.height());
-    if too_big.load(Ordering::Relaxed) != 0 || !patterns_fit(tree.root(), k, 0) {
-        return Err(ImportError::PictureTooBig);
-    }
-    Ok(tree)
-}
-
-/// resvg draws a pattern's tile at the size it has on screen, however large that is: each one
-/// under `group`, drawn at `scale`, must stay under [`SIDE_MAX`].
-fn patterns_fit(group: &usvg::Group, scale: f32, depth: u8) -> bool {
-    if depth > 32 {
-        return false;
-    }
-    let inside = |g: &usvg::Group| patterns_fit(g, scale, depth + 1);
-    if group.clip_path().is_some_and(|c| !inside(c.root()))
-        || group.mask().is_some_and(|m| !inside(m.root()))
-    {
-        return false;
-    }
-    group.children().iter().all(|node| match node {
-        usvg::Node::Group(g) => inside(g),
-        usvg::Node::Path(path) => {
-            let paints = [
-                path.fill().map(|f| f.paint()),
-                path.stroke().map(|s| s.paint()),
-            ];
-            paints.into_iter().flatten().all(|paint| {
-                let usvg::Paint::Pattern(pattern) = paint else {
-                    return true;
-                };
-                let (x, y) = path
-                    .abs_transform()
-                    .pre_concat(pattern.transform())
-                    .get_scale();
-                let (x, y) = (x * scale, y * scale);
-                let fits = |v: f32| v <= SIDE_MAX as f32;
-                fits(pattern.rect().width() * x)
-                    && fits(pattern.rect().height() * y)
-                    && patterns_fit(pattern.root(), x.max(y), depth + 1)
-            })
-        }
-        usvg::Node::Text(text) => patterns_fit(text.flattened(), scale, depth + 1),
-        usvg::Node::Image(_) => true,
-    })
-}
-
-/// The bytes as an icon, and what to keep of them with its ending.
-fn checked(bytes: Vec<u8>) -> Result<(Art, Vec<u8>, &'static str), ImportError> {
-    let (art, keep, ending) = match image::guess_format(&bytes) {
-        Ok(ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP | ImageFormat::Ico) => {
-            let picture = decode(&bytes)?;
-            let png = kept_png(picture.clone()).ok_or(ImportError::NotAnIcon)?;
-            (Art::raster(picture), png, "png")
-        }
+/// What is kept of the bytes, as PNGs: the picture and, for an SVG drawn in `currentColor`,
+/// the same with that ink white.
+fn checked(bytes: &[u8]) -> Result<(Vec<u8>, Option<Vec<u8>>), ImportError> {
+    let (picture, inked) = match image::guess_format(bytes) {
+        Ok(ImageFormat::Ico) => (decode(ico_png(bytes).unwrap_or(bytes))?, None),
+        Ok(ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP) => (decode(bytes)?, None),
         Ok(_) => return Err(ImportError::NotAnIcon),
-        Err(_) => (Art::tree(outside_svg(&bytes)?), bytes, "svg"),
+        Err(_) => svg::render(bytes)?,
     };
     // One that shows nothing would be an empty place in the sidebar.
-    let shown = art.draw(32, 32, crate::Pose::STILL);
-    if !shown.is_some_and(|f| f.buffer().pixels().any(|p| p.0[3] > 0)) {
+    if picture.pixels().all(|p| p.0[3] == 0) {
         return Err(ImportError::NotAnIcon);
     }
-    Ok((art, keep, ending))
+    let png = |p| kept_png(p).ok_or(ImportError::NotAnIcon);
+    Ok((png(picture)?, inked.map(png).transpose()?))
 }
 
 /// Copies `file` into `dir` once it has been read as an icon; its id. The same file again is
@@ -250,13 +172,19 @@ pub fn import(dir: &Path, file: &Path) -> Result<String, ImportError> {
         .take(HASH_LEN / 2)
         .map(|b| format!("{b:02x}"))
         .collect();
-    let (_, keep, ending) = checked(bytes)?;
+    let (picture, inked) = checked(&bytes)?;
     let not_kept = |_| ImportError::NotKept;
     fs::create_dir_all(dir).map_err(not_kept)?;
-    let target = dir.join(format!("{hash}.{ending}"));
-    let part = dir.join(format!("{hash}.part"));
-    fs::write(&part, keep).map_err(not_kept)?;
-    fs::rename(&part, &target).map_err(not_kept)?;
+    let write = |name: String, data: Vec<u8>| {
+        let part = dir.join(format!("{name}.part"));
+        fs::write(&part, data).map_err(not_kept)?;
+        fs::rename(&part, dir.join(name)).map_err(not_kept)
+    };
+    // The picture last: with it the icon is there.
+    if let Some(inked) = inked {
+        write(format!("{hash}.ink.png"), inked)?;
+    }
+    write(format!("{hash}.png"), picture)?;
     Ok(format!("{ID_PREFIX}{hash}"))
 }
 
@@ -268,7 +196,7 @@ pub fn list(dir: &Path) -> Vec<String> {
         .flatten()
         .filter_map(|entry| {
             let path = entry.path();
-            if !matches!(path.extension()?.to_str()?, "png" | "svg") {
+            if path.extension()? != "png" {
                 return None;
             }
             let id = format!("{ID_PREFIX}{}", path.file_stem()?.to_str()?);
@@ -277,22 +205,42 @@ pub fn list(dir: &Path) -> Vec<String> {
         })
         .collect();
     found.sort();
-    found.dedup_by(|a, b| a.1 == b.1);
     found.into_iter().map(|(_, id)| id).collect()
 }
 
-/// The icon kept under `id`; None for a bad id, or a copy that is gone or damaged.
-pub fn load(dir: &Path, id: &str) -> Option<Art> {
+/// A kept PNG, read and held to the size it was written with.
+fn read_kept(file: &Path) -> Option<RgbaImage> {
+    let bytes = read_bounded(file).ok()?;
+    let (w, h) = dimensions(&bytes)?;
+    if w.max(h) > KEPT_SIDE {
+        return None;
+    }
+    decode(&bytes).ok()
+}
+
+/// The icon kept under `id`, `ink` (red, green, blue) where it was drawn in `currentColor`;
+/// None for a bad id, or a copy that is gone or damaged.
+pub fn load(dir: &Path, id: &str, ink: [u8; 3]) -> Option<Art> {
     let stem = stem(dir, id)?;
-    ["svg", "png"].iter().find_map(|ending| {
-        let bytes = read_bounded(&stem.with_extension(ending)).ok()?;
-        checked(bytes).ok().map(|(art, ..)| art)
-    })
+    let mut picture = read_kept(&stem.with_extension("png"))?;
+    if let Some(white) = read_kept(&stem.with_extension("ink.png")) {
+        if white.dimensions() == picture.dimensions() {
+            // Drawn with black and with white ink: any other lies between the two.
+            for (p, w) in picture.pixels_mut().zip(white.pixels()) {
+                for c in 0..3 {
+                    let (black, white) = (p.0[c] as i32, w.0[c] as i32);
+                    let mixed = black + (white - black) * ink[c] as i32 / 255;
+                    p.0[c] = mixed.clamp(0, 255) as u8;
+                }
+            }
+        }
+    }
+    Some(Art::raster(picture))
 }
 
 pub fn remove(dir: &Path, id: &str) {
     if let Some(stem) = stem(dir, id) {
-        for ending in ["svg", "png"] {
+        for ending in ["png", "ink.png"] {
             let _ = fs::remove_file(stem.with_extension(ending));
         }
     }
@@ -333,7 +281,7 @@ mod tests {
             &format!("own:{}", "a".repeat(33)),
         ] {
             assert!(!valid_id(bad), "{bad}");
-            assert!(load(Path::new("/nowhere"), bad).is_none());
+            assert!(load(Path::new("/nowhere"), bad, [0; 3]).is_none());
         }
     }
 
@@ -351,14 +299,17 @@ mod tests {
         fs::remove_file(svg).unwrap();
         fs::remove_file(big).unwrap();
         assert_eq!(list(&kept).len(), 2);
-        assert!(load(&kept, &a).is_some());
+        assert!(load(&kept, &a, [0; 3]).is_some());
         let copy = fs::read(stem(&kept, &b).unwrap().with_extension("png")).unwrap();
         assert_eq!(dimensions(&copy), Some((512, 256)));
-        let drawn = load(&kept, &b).unwrap().draw(16, 16, Pose::STILL).unwrap();
+        let drawn = load(&kept, &b, [0; 3])
+            .unwrap()
+            .draw(16, 16, Pose::STILL)
+            .unwrap();
         assert_eq!(drawn.buffer().get_pixel(8, 0).0[3], 0);
         assert_eq!(drawn.buffer().get_pixel(8, 8).0, [0, 255, 0, 200]);
         remove(&kept, &a);
-        assert!(load(&kept, &a).is_none());
+        assert!(load(&kept, &a, [0; 3]).is_none());
         assert_eq!(list(&kept), [b]);
     }
 
@@ -412,7 +363,7 @@ mod tests {
         let empty = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 4"/>"#;
         assert_eq!(refused("empty", empty.as_bytes()), ImportError::NotAnIcon);
         let tile = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 4"><pattern id="p" width="100000" height="100000" patternUnits="userSpaceOnUse"><rect width="4" height="4"/></pattern><rect width="4" height="4" fill="url(#p)"/></svg>"#;
-        assert_eq!(refused("tile", tile.as_bytes()), ImportError::PictureTooBig);
+        assert_eq!(refused("tile", tile.as_bytes()), ImportError::TooComplex);
         assert!(list(&kept).is_empty());
     }
 
@@ -430,7 +381,147 @@ mod tests {
                 r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 4"><image href="{href}" width="4" height="4"/></svg>"#
             );
             // All it had was the link, so nothing shows.
-            assert!(checked(svg.into_bytes()).is_err(), "{href}");
+            assert!(checked(svg.as_bytes()).is_err(), "{href}");
         }
+    }
+
+    fn svg(body: &str) -> Vec<u8> {
+        format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">{body}</svg>"#)
+            .into_bytes()
+    }
+
+    /// Refused, and without the minutes or gigabytes it asks for.
+    fn too_complex(name: &str, file: &[u8]) {
+        let from = std::time::Instant::now();
+        assert_eq!(
+            checked(file).unwrap_err(),
+            ImportError::TooComplex,
+            "{name}"
+        );
+        let took = from.elapsed();
+        assert!(took.as_secs() < 5, "{name}: {took:?}");
+    }
+
+    #[test]
+    fn patterns_clips_and_uses_that_multiply_are_refused() {
+        // 18 patterns, each tiled with two of the next.
+        let pattern = |i: u32, fill: String| {
+            format!(
+                r#"<pattern id="p{i}" width="64" height="64" patternUnits="userSpaceOnUse"><rect width="64" height="64" fill="{fill}"/><rect width="64" height="64" fill="{fill}"/></pattern>"#
+            )
+        };
+        let mut body: String = (0..18)
+            .map(|i| pattern(i, format!("url(#p{})", i + 1)))
+            .collect();
+        body += &pattern(18, "red".into());
+        body += r#"<rect width="64" height="64" fill="url(#p0)"/>"#;
+        too_complex("patterns", &svg(&body));
+        // Naming the next once multiplies nothing, but is still too deep to draw.
+        let mut chain: String = (0..18)
+            .map(|i| {
+                format!(
+                    r#"<pattern id="p{i}" width="64" height="64" patternUnits="userSpaceOnUse"><rect width="64" height="64" fill="url(#p{})"/></pattern>"#,
+                    i + 1
+                )
+            })
+            .collect();
+        chain += &pattern(18, "red".into());
+        chain += r#"<rect width="64" height="64" fill="url(#p0)"/>"#;
+        too_complex("deep patterns", &svg(&chain));
+        let mut uses: String = (0..20)
+            .map(|i| {
+                format!(
+                    r##"<g id="u{i}"><use href="#u{n}"/><use href="#u{n}"/></g>"##,
+                    n = i + 1
+                )
+            })
+            .collect();
+        uses += r#"<rect id="u20" width="1" height="1"/>"#;
+        too_complex("use", &svg(&uses));
+        too_complex("itself", &svg(r##"<g id="a"><use href="#a"/></g>"##));
+        let nest = "<g>".repeat(5000) + &"</g>".repeat(5000);
+        too_complex("nesting", &svg(&nest));
+        let dashes = r#"<path d="M0 0H64" stroke="red" stroke-dasharray="0.0001"/>"#;
+        too_complex("dashes", &svg(dashes));
+        let outline = format!(
+            r#"<path d="M0 0{}" fill="red"/>"#,
+            "L63 64L1 0".repeat(40_000)
+        );
+        too_complex("outline", &svg(&outline));
+        let layer = r#"<rect width="64" height="64" opacity="0.5"/>"#.repeat(2000);
+        too_complex("layers", &svg(&layer));
+    }
+
+    #[test]
+    fn filters_are_refused() {
+        let body = r##"<pattern id="p" width="100000" height="100000" patternUnits="userSpaceOnUse"><rect width="4" height="4"/></pattern><rect id="r" width="64" height="64" fill="url(#p)"/><filter id="f"><feImage href="#r"/></filter><rect width="64" height="64" filter="url(#f)"/>"##;
+        too_complex("feImage", &svg(body));
+        let function = r#"<rect width="64" height="64" style="filter:blur(4px)"/>"#;
+        too_complex("blur()", &svg(function));
+    }
+
+    #[test]
+    fn entities_that_grow_are_refused_and_small_ones_work() {
+        let file = |dtd: &str, body: &str| {
+            format!(
+                r#"<?xml version="1.0"?><!DOCTYPE svg [{dtd}]><svg xmlns="&ns;" viewBox="0 0 4 4">{body}</svg>"#
+            )
+            .into_bytes()
+        };
+        let ns = r#"<!ENTITY ns "http://www.w3.org/2000/svg">"#;
+        let small = file(ns, r#"<rect width="4" height="4"/>"#);
+        assert!(checked(&small).is_ok());
+        let big = format!(r#"{ns}<!ENTITY a "{}">"#, "x".repeat(50_000));
+        too_complex("repeated", &file(&big, &"<desc>&a;</desc>".repeat(4000)));
+        let mut laughs = format!(r#"{ns}<!ENTITY l0 "ha">"#);
+        for i in 1..10 {
+            let ten = format!("&l{};", i - 1).repeat(10);
+            laughs += &format!(r#"<!ENTITY l{i} "{ten}">"#);
+        }
+        too_complex("laughs", &file(&laughs, "<desc>&l9;</desc>"));
+        let spelled = format!(r#"{ns}<!ENTITY a "&#38;ns;">"#);
+        too_complex("spelled", &file(&spelled, "<desc>&a;</desc>"));
+    }
+
+    #[test]
+    fn current_color_follows_the_ink() {
+        let tmp = tempfile::tempdir().unwrap();
+        let kept = dir(tmp.path());
+        let half = svg(
+            r#"<rect width="32" height="64" fill="currentColor"/><rect x="32" width="32" height="64" fill="red"/>"#,
+        );
+        let id = import(&kept, &file(tmp.path(), "ink.svg", &half)).unwrap();
+        assert_eq!(list(&kept), std::slice::from_ref(&id));
+        for ink in [[0, 0, 0], [255, 255, 255], [10, 200, 90]] {
+            let out = load(&kept, &id, ink)
+                .unwrap()
+                .draw(8, 8, Pose::STILL)
+                .unwrap();
+            // Blue, green, red.
+            let left = out.buffer().get_pixel(1, 4).0;
+            assert_eq!(left, [ink[2], ink[1], ink[0], 255]);
+            assert_eq!(out.buffer().get_pixel(6, 4).0, [0, 0, 255, 255]);
+        }
+        remove(&kept, &id);
+        assert!(fs::read_dir(kept).unwrap().next().is_none());
+    }
+
+    #[test]
+    fn an_ico_holding_an_rgb_png_is_taken() {
+        let mut inner = Cursor::new(vec![]);
+        DynamicImage::ImageRgb8(image::RgbImage::from_pixel(32, 32, image::Rgb([9, 8, 7])))
+            .write_to(&mut inner, ImageFormat::Png)
+            .unwrap();
+        let inner = inner.into_inner();
+        // Header, then one entry: 32×32, 24 bits, its bytes right after.
+        let mut ico = vec![0, 0, 1, 0, 1, 0, 32, 32, 0, 0, 1, 0, 24, 0];
+        ico.extend((inner.len() as u32).to_le_bytes());
+        ico.extend(22u32.to_le_bytes());
+        ico.extend(&inner);
+        let (png, _) = checked(&ico).unwrap();
+        assert_eq!(dimensions(&png), Some((32, 32)));
+        // An entry that points past the end.
+        ico.truncate(40);
+        assert!(checked(&ico).is_err());
     }
 }

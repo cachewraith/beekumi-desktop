@@ -31,6 +31,9 @@ fn said(e: ImportError) -> SharedString {
         ImportError::NotAnIcon => {
             t!("That can't be shown as an icon. Use SVG, PNG, JPG, WebP or ICO.").into()
         }
+        ImportError::TooComplex => {
+            t!("That SVG is too complex to use as an icon. Save it as a PNG and add that.").into()
+        }
         ImportError::NotKept => t!("A copy of that file couldn't be saved.").into(),
     }
 }
@@ -121,7 +124,7 @@ impl Shell {
     ) {
         match done {
             Ok(id) => {
-                forget_own();
+                forget_own(&id);
                 self.sidebar.picker.take_if(|pk| pk.ws == ws);
                 self.update(cx, |c| {
                     if let Some(w) = c.workspaces.iter_mut().find(|w| w.id == ws) {
@@ -141,7 +144,7 @@ impl Shell {
     /// Deletes the copy; a project that used it shows the plain folder again.
     pub(super) fn remove_own_icon(&mut self, id: String, cx: &mut Context<Self>) {
         beekumi_icons::remove(&beekumi_icons::dir(&current_user_data_dir()), &id);
-        forget_own();
+        forget_own(&id);
         if let Some(pk) = self.sidebar.picker.as_mut() {
             pk.own = kept();
             pk.cursor = 0;

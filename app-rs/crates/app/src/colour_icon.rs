@@ -4,8 +4,7 @@
 //! are `icons.rs`.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
-use std::rc::Rc;
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use beekumi_core::paths::current_user_data_dir;
@@ -57,50 +56,64 @@ struct Key {
 /// Pixels kept, in bytes: room for every frame of some sixty turning icons.
 const KEPT: usize = 24 << 20;
 
-/// Own icons read from disk, in bytes, for the next size or frame of one.
-const KEPT_OWN: usize = 8 << 20;
+/// Own icons read and scaled, in bytes: what their frames are drawn from.
+const KEPT_OWN: usize = 4 << 20;
+
+/// An own icon at one size in one ink.
+type Tile = (Arc<str>, u32, u32);
 
 thread_local! {
     static DRAWN: RefCell<Cache<Key, Option<Arc<RenderImage>>>> = RefCell::new(Cache::new(KEPT));
-    static ARTS: RefCell<Cache<Arc<str>, Option<Rc<Art>>>> = RefCell::new(Cache::new(KEPT_OWN));
-    /// Whether an own icon can be shown: asked at every frame, so read from disk once.
-    static OWN: RefCell<HashMap<Arc<str>, bool>> = RefCell::default();
+    static TILES: RefCell<Cache<Tile, Arc<Art>>> = RefCell::new(Cache::new(KEPT_OWN));
+    /// Being read in the background, and found to have no copy that can be shown.
+    static LOADING: RefCell<HashSet<Tile>> = RefCell::default();
+    static MISSING: RefCell<HashSet<Arc<str>>> = RefCell::default();
 }
 
-fn own_art(id: &Arc<str>) -> Option<Rc<Art>> {
-    ARTS.with(|arts| {
-        let mut arts = arts.borrow_mut();
-        if let Some(kept) = arts.get(id) {
-            return kept;
-        }
-        let dir = beekumi_icons::dir(&current_user_data_dir());
-        let art = beekumi_icons::load(&dir, id).map(Rc::new);
-        let cost = art.as_ref().map_or(64, |a| a.bytes());
-        arts.insert(id.clone(), art.clone(), cost);
-        art
-    })
+/// Whether the own icon `id` was looked for and isn't there.
+pub(crate) fn own_missing(id: &str) -> bool {
+    MISSING.with(|m| m.borrow().contains(id))
 }
 
-/// Whether the own icon `id` is there to be drawn: not when the id is bad or its copy gone.
-pub(crate) fn has_own(id: &str) -> bool {
-    if !beekumi_icons::valid_id(id) {
-        return false;
+/// The own icon `id` was added or removed: what is known of it, and of it only, goes.
+pub(crate) fn forget_own(id: &str) {
+    MISSING.with(|m| m.borrow_mut().remove(id));
+    TILES.with(|t| t.borrow_mut().remove_if(|k| &*k.0 == id));
+}
+
+/// The tile to draw from; None while it is read and scaled off the window's thread, and for a
+/// missing one.
+fn tile(tile: Tile, cx: &mut App) -> Option<Arc<Art>> {
+    if let Some(art) = TILES.with(|t| t.borrow_mut().get(&tile)) {
+        return Some(art);
     }
-    OWN.with(|own| {
-        if let Some(known) = own.borrow().get(id) {
-            return *known;
-        }
-        let id: Arc<str> = id.into();
-        let there = own_art(&id).is_some();
-        own.borrow_mut().insert(id, there);
-        there
+    if own_missing(&tile.0) || !LOADING.with(|l| l.borrow_mut().insert(tile.clone())) {
+        return None;
+    }
+    let dir = beekumi_icons::dir(&current_user_data_dir());
+    let (id, side, ink) = tile.clone();
+    let read = cx.background_spawn(async move {
+        let [_, r, g, b] = ink.to_be_bytes();
+        beekumi_icons::load(&dir, &id, [r, g, b]).map(|art| art.scaled(side))
+    });
+    cx.spawn(async move |cx| {
+        let art = read.await;
+        cx.update(|cx| {
+            LOADING.with(|l| l.borrow_mut().remove(&tile));
+            match art {
+                Some(art) => {
+                    let cost = art.bytes();
+                    TILES.with(|t| t.borrow_mut().insert(tile, Arc::new(art), cost));
+                }
+                None => MISSING.with(|m| {
+                    m.borrow_mut().insert(tile.0);
+                }),
+            }
+            cx.refresh_windows();
+        });
     })
-}
-
-/// An own icon was added or removed: look at the disk again.
-pub(crate) fn forget_own() {
-    OWN.with(|own| own.borrow_mut().clear());
-    ARTS.with(|arts| *arts.borrow_mut() = Cache::new(KEPT_OWN));
+    .detach();
+    None
 }
 
 /// The square painted for an icon of `side` pixels: a turning one needs room for its
@@ -122,38 +135,31 @@ fn svg(d: Drawing, ink: u32) -> String {
     )
 }
 
-fn render(source: &Source, key: &Key) -> Option<Arc<RenderImage>> {
+fn render(art: &Art, key: &Key) -> Option<Arc<RenderImage>> {
     let pose = key.frame.map_or(Pose::STILL, |f| {
         let (scale, turn) = crate::chat_view::working::pop_at(f as f32 / FRAMES as f32);
         Pose { scale, turn }
     });
-    let art = match source {
-        Source::Bundled(d) => Rc::new(Art::svg(svg(*d, key.ink).as_bytes())?),
-        Source::Own(id) => own_art(id)?,
-    };
     let frame = art.draw(key.side, canvas_side(key.side, key.frame.is_some()), pose)?;
     Some(Arc::new(RenderImage::new(vec![frame])))
 }
 
-/// The picture for `key`, drawn only when it isn't kept.
-fn drawn(source: &Source, key: Key, window: &mut Window) -> Option<Arc<RenderImage>> {
-    DRAWN.with(|cache| {
-        let mut cache = cache.borrow_mut();
-        if let Some(kept) = cache.get(&key) {
-            return kept;
-        }
-        let image = render(source, &key);
-        let n = canvas_side(key.side, key.frame.is_some()) as usize;
-        for old in cache
-            .insert(key, image.clone(), n * n * 4)
-            .into_iter()
-            .flatten()
-        {
-            // Freed from the screen's memory once the frame that may still show it is gone.
-            window.on_next_frame(move |window, cx| cx.drop_image(old, Some(window)));
-        }
-        image
-    })
+/// The picture for `key`, drawn only when it isn't kept. None also while an own icon loads.
+fn drawn(source: &Source, key: Key, window: &mut Window, cx: &mut App) -> Option<Arc<RenderImage>> {
+    if let Some(kept) = DRAWN.with(|c| c.borrow_mut().get(&key)) {
+        return kept;
+    }
+    let image = match source {
+        Source::Bundled(d) => Art::svg(svg(*d, key.ink).as_bytes()).and_then(|a| render(&a, &key)),
+        Source::Own(id) => render(&*tile((id.clone(), key.side, key.ink), cx)?, &key),
+    };
+    let n = canvas_side(key.side, key.frame.is_some()) as usize;
+    let gone = DRAWN.with(|c| c.borrow_mut().insert(key, image.clone(), n * n * 4));
+    for old in gone.into_iter().flatten() {
+        // Freed from the screen's memory once the frame that may still show it is gone.
+        window.on_next_frame(move |window, cx| cx.drop_image(old, Some(window)));
+    }
+    image
 }
 
 /// An icon in its own colours, `size` CSS px; `ink` for the parts without one. A turning
@@ -166,29 +172,42 @@ pub(crate) fn colour_icon(
     grayscale: bool,
 ) -> AnyElement {
     let source = source.into();
-    let (name, ink) = match &source {
-        Source::Bundled(d) if d.body.contains("currentColor") => {
-            let c = Rgba::from(ink);
-            let b = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u32;
-            let ink = b(c.r) << 16 | b(c.g) << 8 | b(c.b);
-            (Named::Bundled(d.body.as_ptr() as usize, d.body.len()), ink)
-        }
-        Source::Bundled(d) => (Named::Bundled(d.body.as_ptr() as usize, d.body.len()), 0),
-        Source::Own(id) => (Named::Own(id.clone()), 0),
+    let packed = || {
+        let c = Rgba::from(ink);
+        let b = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u32;
+        b(c.r) << 16 | b(c.g) << 8 | b(c.b)
+    };
+    let (name, in_ink) = match &source {
+        Source::Bundled(d) => (
+            Named::Bundled(d.body.as_ptr() as usize, d.body.len()),
+            if d.body.contains("currentColor") {
+                packed()
+            } else {
+                0
+            },
+        ),
+        // Whether its file uses the ink is only known once read.
+        Source::Own(id) => (Named::Own(id.clone()), packed()),
     };
     canvas(
         |_, _, _| {},
-        move |bounds, _, window, _| {
+        move |bounds, _, window, cx| {
             let scale = window.scale_factor();
             let zoom = f32::from(window.rem_size()) / 16.;
             let side = (size * zoom * scale).round().max(1.) as u32;
             let key = Key {
                 drawing: name,
                 side,
-                ink,
+                ink: in_ink,
                 frame: frame.map(|f| (f % FRAMES) as u8),
             };
-            let Some(image) = drawn(&source, key, window) else {
+            let Some(image) = drawn(&source, key, window, cx) else {
+                // An own icon that is loading or gone: the plain folder.
+                if matches!(source, Source::Own(_)) {
+                    let folder = crate::icons::asset("Folder");
+                    let unit = TransformationMatrix::unit();
+                    let _ = window.paint_svg(bounds, folder, None, unit, ink, cx);
+                }
                 return;
             };
             let n = canvas_side(side, frame.is_some()) as f32;

@@ -20,6 +20,18 @@ impl<K: Eq + Hash + Clone, V: Clone> Cache<K, V> {
         }
     }
 
+    /// Drops the entries whose key `gone` says so, and gives back their values.
+    pub fn remove_if(&mut self, gone: impl Fn(&K) -> bool) -> Vec<V> {
+        let keys: Vec<K> = self.map.keys().filter(|k| gone(k)).cloned().collect();
+        keys.iter()
+            .filter_map(|k| self.map.remove(k))
+            .map(|(v, cost, _)| {
+                self.used -= cost;
+                v
+            })
+            .collect()
+    }
+
     pub fn get(&mut self, key: &K) -> Option<V> {
         self.clock += 1;
         let (value, _, at) = self.map.get_mut(key)?;
@@ -75,8 +87,11 @@ mod tests {
         assert_eq!(c.insert(4, "d", 30), ["b", "c"]);
         assert_eq!(c.get(&2), None);
         assert_eq!(c.get(&1), Some("a"));
+        let mut gone = c.remove_if(|k| *k != 4);
+        gone.sort();
+        assert_eq!(gone, ["a"]);
         // One bigger than the whole budget stays alone.
-        assert_eq!(c.insert(5, "e", 500).len(), 2);
+        assert_eq!(c.insert(5, "e", 500), ["d"]);
         assert_eq!(c.get(&5), Some("e"));
     }
 }

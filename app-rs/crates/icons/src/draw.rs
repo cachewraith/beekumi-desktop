@@ -47,6 +47,17 @@ impl Art {
         Art(Kind::Raster(picture))
     }
 
+    /// The same icon with a picture already at `side` pixels, so drawing it only moves them.
+    pub fn scaled(self, side: u32) -> Art {
+        match self.0 {
+            Kind::Raster(picture) => {
+                let (w, h) = fitted(picture.width(), picture.height(), side.clamp(1, SIDE_MAX));
+                Art(Kind::Raster(resized(&picture, w, h)))
+            }
+            other => Art(other),
+        }
+    }
+
     /// The bytes it holds in memory, roughly.
     pub fn bytes(&self) -> usize {
         match &self.0 {
@@ -89,8 +100,18 @@ fn draw_tree(tree: &usvg::Tree, side: u32, pose: Pose, map: &mut tiny_skia::Pixm
     resvg::render(tree, at, &mut map.as_mut());
 }
 
-/// The picture is resized to the pixels it takes first (colours premultiplied, so a
-/// see-through pixel's colour is never mixed in); turning it only moves those.
+/// Colours premultiplied while resizing, so a see-through pixel's colour is never mixed in.
+pub(crate) fn resized(picture: &RgbaImage, w: u32, h: u32) -> RgbaImage {
+    let small = resize(&premultiplied(picture), w, h, FilterType::CatmullRom);
+    RgbaImage::from_fn(w, h, |x, y| {
+        let [r, g, b, a] = small.get_pixel(x, y).0;
+        let byte = |v: f32| (v.clamp(0., 1.) * 255.).round() as u8;
+        let straight = |v: f32| byte(if a > 0. { v / a } else { 0. });
+        Rgba([straight(r), straight(g), straight(b), byte(a)])
+    })
+}
+
+/// The picture is resized to the pixels it takes first; turning it only moves those.
 fn draw_picture(
     picture: &RgbaImage,
     side: u32,
@@ -98,13 +119,18 @@ fn draw_picture(
     map: &mut tiny_skia::Pixmap,
 ) -> Option<()> {
     let (w, h) = fitted(picture.width(), picture.height(), side);
-    let small = resize(&premultiplied(picture), w, h, FilterType::CatmullRom);
+    let ready;
+    let small = if picture.dimensions() == (w, h) {
+        picture
+    } else {
+        ready = resized(picture, w, h);
+        &ready
+    };
     let mut tile = tiny_skia::Pixmap::new(w, h)?;
     for (out, p) in tile.pixels_mut().iter_mut().zip(small.pixels()) {
-        let byte = |v: f32| (v.clamp(0., 1.) * 255.).round() as u8;
-        let a = byte(p.0[3]);
-        let c = |v: f32| byte(v).min(a);
-        *out = tiny_skia::PremultipliedColorU8::from_rgba(c(p.0[0]), c(p.0[1]), c(p.0[2]), a)?;
+        let [r, g, b, a] = p.0;
+        let c = |v: u8| ((v as u16 * a as u16 + 127) / 255) as u8;
+        *out = tiny_skia::PremultipliedColorU8::from_rgba(c(r), c(g), c(b), a)?;
     }
     let paint = tiny_skia::PixmapPaint {
         quality: tiny_skia::FilterQuality::Bicubic,
@@ -134,7 +160,7 @@ pub(crate) fn fitted(w: u32, h: u32, side: u32) -> (u32, u32) {
     (of(w), of(h))
 }
 
-pub(crate) fn premultiplied(picture: &RgbaImage) -> Rgba32FImage {
+fn premultiplied(picture: &RgbaImage) -> Rgba32FImage {
     Rgba32FImage::from_fn(picture.width(), picture.height(), |x, y| {
         let [r, g, b, a] = picture.get_pixel(x, y).0.map(|v| v as f32 / 255.);
         Rgba([r * a, g * a, b * a, a])

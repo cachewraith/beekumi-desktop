@@ -353,5 +353,6 @@
   "A copy of that file couldn't be saved.": "មិនអាចរក្សាទុកច្បាប់ចម្លងនៃឯកសារនោះបានទេ។",
   "Add from computer…": "បន្ថែមពីកុំព្យូទ័រ…",
   "Remove from your icons": "ដកចេញពីរូបតំណាងរបស់អ្នក",
-  "Choose an icon": "ជ្រើសរូបតំណាង"
+  "Choose an icon": "ជ្រើសរូបតំណាង",
+  "That SVG is too complex to use as an icon. Save it as a PNG and add that.": "SVG នោះស្មុគស្មាញពេកសម្រាប់ធ្វើជារូបតំណាង។ សូមរក្សាទុកវាជា PNG រួចបន្ថែមវា។"
 }

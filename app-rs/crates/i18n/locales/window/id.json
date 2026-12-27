@@ -353,5 +353,6 @@
   "A copy of that file couldn't be saved.": "Salinan file itu tidak bisa disimpan.",
   "Add from computer…": "Tambah dari komputer…",
   "Remove from your icons": "Hapus dari ikon Anda",
-  "Choose an icon": "Pilih ikon"
+  "Choose an icon": "Pilih ikon",
+  "That SVG is too complex to use as an icon. Save it as a PNG and add that.": "SVG itu terlalu rumit untuk dijadikan ikon. Simpan sebagai PNG lalu tambahkan."
 }

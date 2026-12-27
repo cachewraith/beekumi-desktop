@@ -359,5 +359,6 @@
   "A copy of that file couldn't be saved.": "Não foi possível salvar uma cópia desse arquivo.",
   "Add from computer…": "Adicionar do computador…",
   "Remove from your icons": "Remover dos seus ícones",
-  "Choose an icon": "Escolher um ícone"
+  "Choose an icon": "Escolher um ícone",
+  "That SVG is too complex to use as an icon. Save it as a PNG and add that.": "Esse SVG é complexo demais para ser usado como ícone. Salve como PNG e adicione."
 }

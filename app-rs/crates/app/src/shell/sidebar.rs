@@ -29,7 +29,7 @@ use super::menu::MenuItem;
 use super::top_bar::UtilAct;
 use super::{pane_label, Shell};
 use crate::a11y::A11y as _;
-use crate::colour_icon::{colour_icon, has_own, Drawing, Source, FRAMES};
+use crate::colour_icon::{colour_icon, own_missing, Drawing, Source, FRAMES};
 use crate::team_section::team_pane_ids;
 
 mod cards;
@@ -357,7 +357,7 @@ fn chosen_icon(id: &str) -> Option<&'static SvgIcon> {
 fn icon_source(id: &str) -> Option<Source> {
     match chosen_icon(id) {
         Some(icon) => Some(icon.drawing().into()),
-        None => has_own(id).then(|| Source::Own(id.into())),
+        None => (beekumi_icons::valid_id(id) && !own_missing(id)).then(|| Source::Own(id.into())),
     }
 }
 

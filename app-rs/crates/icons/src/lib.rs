@@ -6,6 +6,7 @@
 mod cache;
 mod draw;
 mod own;
+mod svg;
 
 pub use cache::Cache;
 pub use draw::{Art, Pose};

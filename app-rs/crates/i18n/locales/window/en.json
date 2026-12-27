@@ -341,5 +341,6 @@
   "A copy of that file couldn't be saved.": "Icon picker: error",
   "Add from computer…": "Icon picker: button that opens the file dialog; keep it short",
   "Remove from your icons": "Icon picker: tooltip of the cross on an added icon",
-  "Choose an icon": "Icon picker: the file dialog's button or title"
+  "Choose an icon": "Icon picker: the file dialog's button or title",
+  "That SVG is too complex to use as an icon. Save it as a PNG and add that.": "Icon picker: error"
 }
