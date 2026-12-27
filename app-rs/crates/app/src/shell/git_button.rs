@@ -684,6 +684,7 @@ impl Shell {
                 this.forget_worktree(&dir, cx);
             }
             this.modal = None;
+            this.keyboard_to_pane();
             cx.notify();
         })
         .detach();

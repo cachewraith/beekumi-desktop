@@ -12,6 +12,7 @@
 //! waits for ([`Starting`]).
 
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -115,6 +116,7 @@ const HELD_MAX: usize = 1024 * 1024;
 pub struct Gate {
     state: Mutex<State>,
     idle: Condvar,
+    entered: Arc<AtomicBool>,
     write: PaneWriter,
     resize: PaneResizer,
 }
@@ -181,15 +183,30 @@ impl Gate {
         Arc::new(Gate {
             state: Mutex::default(),
             idle: Condvar::new(),
+            entered: Arc::default(),
             write,
             resize,
         })
     }
 
+    /// Whether anything was entered (Enter, Ctrl+D) once the program read keys. What waited for
+    /// that doesn't count: a shell whose own profile ends it may never have read it (#301).
+    pub fn entered(&self) -> Arc<AtomicBool> {
+        self.entered.clone()
+    }
+
+    /// What the user types goes to the program, which reads keys.
+    fn pass(&self, data: &str) {
+        if data.contains(['\r', '\x04']) {
+            self.entered.store(true, Ordering::Relaxed);
+        }
+        (self.write)(data);
+    }
+
     pub fn write(&self, data: &str) {
         let mut s = self.state.lock().unwrap();
         match s.stage {
-            Stage::Open => (self.write)(data),
+            Stage::Open => self.pass(data),
             // Ctrl+C at a program that is stuck before it reads keys: the tty makes it the
             // interrupt it is meant as, which drops the line typed so far too.
             Stage::Running if data == "\x03" => {
@@ -206,7 +223,7 @@ impl Gate {
     pub fn paste(&self, text: &str, bracketed: bool) {
         let mut s = self.state.lock().unwrap();
         match s.stage {
-            Stage::Open => (self.write)(&pasted(text, bracketed)),
+            Stage::Open => self.pass(&pasted(text, bracketed)),
             Stage::Off => {}
             _ => s.hold(Held::Pasted(text.into()), text.len()),
         }

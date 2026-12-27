@@ -3889,9 +3889,13 @@ impl Shell {
     fn subscribe_terminal(&self, view: &Entity<TerminalView>, id: &str, cx: &mut Context<Self>) {
         // Its output is its own to draw; the window shows its title and that it ended.
         let mut shown = (view.read(cx).title(), view.read(cx).ended());
-        let redraw = cx.observe(view, move |_, view, cx| {
+        let pane = id.to_string();
+        let redraw = cx.observe(view, move |this, view, cx| {
             let now = (view.read(cx).title(), view.read(cx).ended());
             if now != shown {
+                if shown.1.is_none() && view.read(cx).left() {
+                    this.close_left_shell(pane.clone(), cx);
+                }
                 shown = now;
                 cx.notify();
             }
