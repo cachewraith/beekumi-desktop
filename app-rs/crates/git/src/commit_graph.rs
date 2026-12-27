@@ -303,7 +303,11 @@ mod tests {
         // b1's parent b0 already waits in lane 1: that lane comes back to column 0.
         assert_eq!(edges(&rows[2].bottom), ["0>0", "1>0"]);
         assert_eq!(edges(&rows[3].top), ["0>0"]);
-        assert_eq!(rows[1].width, 2);
+        // Each row is as wide as its own lanes: the text comes back once the branch has joined.
+        assert_eq!(
+            rows.iter().map(|r| r.width).collect::<Vec<_>>(),
+            [2, 2, 2, 1]
+        );
         // Lanes keep a color: the feature lane differs from main.
         assert_ne!(rows[1].color, rows[0].color);
     }

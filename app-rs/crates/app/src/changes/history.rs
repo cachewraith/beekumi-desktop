@@ -37,7 +37,6 @@ pub struct History {
     error: Option<String>,
     commits: Vec<GitCommit>,
     graph: Vec<GraphRow>,
-    width: usize,
     more: bool,
     more_loading: bool,
     /// The open commit, and its files (None while loading).
@@ -55,7 +54,6 @@ impl History {
             error: None,
             commits: vec![],
             graph: vec![],
-            width: 1,
             more: false,
             more_loading: false,
             open: None,
@@ -81,7 +79,6 @@ impl History {
 
     fn set_commits(&mut self, commits: Vec<GitCommit>) {
         self.graph = layout_graph(&commits.iter().map(GraphCommit::from).collect::<Vec<_>>());
-        self.width = self.graph.iter().map(|r| r.width).max().unwrap_or(1).max(1);
         self.commits = commits;
     }
 
@@ -360,7 +357,7 @@ impl ChangesPanel {
             .and_then(|sha| self.hist.commits.iter().position(|c| &c.sha == sha))
             .and_then(|i| self.hist.graph.get(i))
             .cloned();
-        let width = self.hist.width;
+        let width = row.as_ref().map_or(1, |r| r.width);
         let colors = lane_colors(p);
         div()
             .w_full()
@@ -391,7 +388,8 @@ impl ChangesPanel {
         };
         let on = self.hist.open.as_ref() == Some(&c.sha);
         let merge = c.parents.len() > 1;
-        let width = self.hist.width;
+        // This row's own lanes, not the busiest row's: the text starts beside its dot.
+        let width = row.width;
         let colors = lane_colors(p);
         let bg = p.bg;
         let hover = p.hover;
