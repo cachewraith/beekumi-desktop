@@ -301,11 +301,11 @@ impl Shell {
                 self.show_drawer(chat, window, cx);
                 self.focus_pty(pty.clone(), window, cx);
                 match live {
-                    Some(view) => view.update(cx, |v, _| v.type_input(&input)),
+                    Some(view) => view.update(cx, |v, cx| v.type_input(&input, cx)),
                     None => self.type_when_ready(pty, input, cx),
                 }
             }
-            (Some(_), None, Some(view)) => view.update(cx, |v, _| v.type_input(&input)),
+            (Some(_), None, Some(view)) => view.update(cx, |v, cx| v.type_input(&input, cx)),
             _ => {
                 let cwd = self.folder_for_saved(pane);
                 let ws = pane

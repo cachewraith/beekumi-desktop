@@ -342,5 +342,8 @@
   "Add from computer…": "Icon picker: button that opens the file dialog; keep it short",
   "Remove from your icons": "Icon picker: tooltip of the cross on an added icon",
   "Choose an icon": "Icon picker: the file dialog's button or title",
-  "That SVG is too complex to use as an icon. Save it as a PNG and add that.": "Icon picker: error"
+  "That SVG is too complex to use as an icon. Save it as a PNG and add that.": "Icon picker: error",
+  "Starting {name} on {machine}…": "Over an empty terminal pane while its CLI starts on another machine; {machine} is its name",
+  "Starting {name}…": "Over an empty terminal pane while its CLI starts; {name} is Claude, Codex…",
+  "Starting the terminal…": "Over an empty terminal pane while a plain shell starts"
 }

@@ -2,6 +2,7 @@
 //! them. They are panes like any other, so they split, move and come back with the project.
 
 use std::path::Path;
+use std::rc::Rc;
 
 use beekumi_core::config::Pane;
 use beekumi_core::paths::{home_dir, resolve_user_path};
@@ -144,7 +145,7 @@ impl Shell {
         }
         let shown = self.config().active().panes.iter().find(|p| is_it(p));
         let Some(pane) = shown.cloned() else { return };
-        let panel = self.diff_tab(&pane, window, cx);
+        let (panel, _) = self.diff_tab(&pane, window, cx);
         if let Some(path) = path {
             panel.update(cx, |p, cx| p.go_to_file(path, cx));
         }
@@ -186,7 +187,7 @@ impl Shell {
         pane: &Pane,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Entity<ChangesPanel> {
+    ) -> (Entity<ChangesPanel>, bool) {
         let view = self.diff_tabs.get(&pane.id).unwrap_or_else(|| {
             let cwd = resolve_user_path(&pane.cwd, &home_dir());
             let view = cx.new(|cx| ChangesPanel::new_tab(cwd, window, cx));
@@ -200,8 +201,19 @@ impl Shell {
         let info = self.pane_info(chat.unwrap_or(pane), ws);
         let prefs = Prefs::from(&self.config().settings.prefs);
         let shell = cx.entity().downgrade();
-        view.update(cx, |p, cx| p.follow(Some(info), prefs, shell, cx));
-        view
+        let changed = view.update(cx, |p, cx| p.follow(Some(info), prefs, shell, cx));
+        (view, changed)
+    }
+
+    /// Whether a file or diff tab may be drawn from its last frame while it announces nothing
+    /// (#296). Beside its own state (which it announces) it reads the settings, the minute (how
+    /// long ago something was) and what every terminal does; the theme redraws every view.
+    pub(super) fn doc_as_drawn(&mut self, id: &str) -> bool {
+        let now = (self.conf.clone(), crate::changes::now_ms() / 60_000);
+        let same = (self.docs_drawn.get(id))
+            .is_some_and(|(conf, minute)| Rc::ptr_eq(conf, &now.0) && *minute == now.1);
+        self.docs_drawn.insert(id.to_string(), now);
+        same && self.terms_as_drawn
     }
 
     /// The pane the tool panel follows while a file or a diff has the focus: the one it
@@ -254,6 +266,7 @@ impl Shell {
             v.update(cx, |v, _| v.let_go());
         }
         self.diff_tabs.remove(id);
+        self.docs_drawn.remove(id);
     }
 
     /// The keyboard goes to a file's or a diff's own view.

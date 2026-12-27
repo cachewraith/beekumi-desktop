@@ -89,7 +89,7 @@ pub fn pop_at(t: f32) -> (f32, f32) {
 }
 
 /// The working logo, popping and turning; a CLI without a mark: its initial, still.
-pub(super) fn working_logo(cli: &str, name: &str, id: SharedString, cx: &App) -> AnyElement {
+pub(crate) fn working_logo(cli: &str, name: &str, id: SharedString, cx: &App) -> AnyElement {
     let color = cx.theme().foreground;
     let Some((body, w, h)) = provider_logos().get(cli) else {
         return crate::shell::provider_mark(cli, name, 15., cx);

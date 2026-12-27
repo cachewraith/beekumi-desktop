@@ -463,11 +463,12 @@ fn pop_tick(wait: std::time::Duration) -> impl IntoElement {
                 return;
             }
             POP_TICK.set(true);
-            let handle = window.window_handle();
+            // Only what holds the icon: a `refresh` would draw every pane again too (#296).
+            let holder = window.current_view();
             cx.spawn(async move |cx| {
                 cx.background_executor().timer(wait).await;
                 POP_TICK.set(false);
-                let _ = handle.update(cx, |_, window, _| window.refresh());
+                cx.update(|cx| cx.notify(holder));
             })
             .detach();
         },
