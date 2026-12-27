@@ -1323,7 +1323,7 @@ impl ChatView {
 
 impl ChatView {
     /// Work the agent left running after its turn (`BackgroundTasks`, `.chat-bg`): a dashed
-    /// green card with the slow ring; it reports back when done.
+    /// card in the working colour, with the slow ring; it reports back when done.
     pub(super) fn background_tasks(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let tasks = &self.thread.background;
         if tasks.is_empty() {
@@ -1336,9 +1336,10 @@ impl ChatView {
         } else {
             t!("{tasks} running in background", tasks = tasks.len())
         };
-        // `color-mix(in srgb, var(--ok) 45%, var(--line))`, `--line` being the hairline.
+        // `color-mix(in srgb, var(--working) 45%, var(--line))`, `--line` being the hairline.
+        let working = crate::theme::working(cx);
         let edge = {
-            let (a, b) = (Rgba::from(p.ok), Rgba::from(p.hair));
+            let (a, b) = (Rgba::from(working), Rgba::from(p.hair));
             let (wa, wb) = (0.45 * a.a, 0.55 * b.a);
             let alpha = wa + wb;
             let c = |x: f32, y: f32| (x * wa + y * wb) / alpha.max(1e-6);
@@ -1361,7 +1362,7 @@ impl ChatView {
             .border_1()
             .border_dashed()
             .border_color(edge)
-            .bg(p.ok.opacity(0.05))
+            .bg(working.opacity(0.05))
             .flex()
             .flex_col()
             .text_size(cpx(13.))
@@ -1375,7 +1376,7 @@ impl ChatView {
                     .child(crate::page::spinner_bg(
                         SharedString::from(format!("bg-spin-{}", self.pane_id)),
                         11.,
-                        p.ok,
+                        working,
                     ))
                     .child(title)
                     .child(

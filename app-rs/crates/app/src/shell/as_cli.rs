@@ -127,6 +127,7 @@ impl Shell {
         // The new view says its own state.
         self.chat_states.remove(pane_id);
         self.states.remove(pane_id);
+        self.turns.write().forget(pane_id);
         let id = pane_id.to_string();
         let auto = (self.pane_by_id(pane_id))
             .map(|(_, p)| auto_title(p.shell, &p.cwd))

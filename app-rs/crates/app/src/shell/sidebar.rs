@@ -32,6 +32,8 @@ use crate::a11y::A11y as _;
 use crate::colour_icon::{colour_icon, own_missing, Drawing, Source, FRAMES};
 use crate::team_section::team_pane_ids;
 
+mod beat;
+mod cable;
 mod cards;
 mod chats;
 mod own_icons;
@@ -108,6 +110,11 @@ pub(super) struct SidebarState {
     /// The chat rows drawn last frame, and the one holding the keyboard (its buttons show).
     chats_drawn: Vec<String>,
     focus_row: Option<String>,
+    /// It is on the row itself, not one of its buttons.
+    focus_card: bool,
+    /// The clock of what moves while an agent works, and where its loops are this frame.
+    beat: Option<beat::Beat>,
+    phase: beat::Phase,
     /// The whole sidebar (`aside.side`), for F6.
     area: Option<FocusHandle>,
 }
@@ -192,6 +199,8 @@ pub(super) struct Pal {
     pub hover: Hsla,
     pub raise: Hsla,
     pub ok: Hsla,
+    /// `--working`: an agent at work (#302). Done is `ok`.
+    pub working: Hsla,
     pub warn: Hsla,
     pub err: Hsla,
     pub acc: Hsla,
@@ -226,6 +235,7 @@ pub(super) fn pal(cx: &App) -> Pal {
         hover: t.secondary,
         raise: t.muted,
         ok: t.success,
+        working: crate::theme::working(cx),
         warn: t.warning,
         err: t.danger,
         acc: t.ring,
@@ -415,74 +425,13 @@ pub(super) fn provider_logo(cli: &str, name: &str, size: f32, p: &Pal) -> AnyEle
     }
 }
 
-/// [`provider_logo`] in grey, for a chat at rest: colour is for one at work.
-fn quiet_logo(cli: &str, name: &str, size: f32, p: &Pal) -> AnyElement {
-    match provider_logos().get(cli) {
-        Some(logo) => div()
-            .flex_none()
-            .opacity(0.75)
-            .child(colour_icon(logo.drawing(), size, p.tx, None, true))
-            .into_any_element(),
-        None => initial(name, size, p).into_any_element(),
-    }
-}
-
 // ---- Working icons ----------------------------------------------------------------------
-
-/// The frame of `ui-icon-pop` (1600ms, `chat_view/working.rs`) showing now. Every working
-/// icon in the sidebar reads this one clock, so they turn together and no row keeps a timer
-/// of its own. None with motion off or reduced.
-fn pop_now() -> Option<(usize, std::time::Duration)> {
-    static EPOCH: OnceLock<std::time::Instant> = OnceLock::new();
-    let period = crate::motion::ms(1600)?.as_secs_f64();
-    let step = period / FRAMES as f64;
-    let at = EPOCH
-        .get_or_init(std::time::Instant::now)
-        .elapsed()
-        .as_secs_f64();
-    let frame = ((at % period) / step) as usize;
-    let wait = step - at % step;
-    Some((
-        frame.min(FRAMES - 1),
-        std::time::Duration::from_secs_f64(wait.max(0.001)),
-    ))
-}
-
-thread_local! {
-    /// A redraw for the next frame is on its way.
-    static POP_TICK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-/// Asks for the window to redraw at the next frame of the pop, only while the icon it sits
-/// on is on screen (a closed list, a scrolled-away row or another page draw nothing). One
-/// redraw serves every icon; a window already animating draws them on its own frames.
-fn pop_tick(wait: std::time::Duration) -> impl IntoElement {
-    canvas(
-        move |bounds, window, cx| {
-            if !window.content_mask().bounds.intersects(&bounds) || POP_TICK.get() {
-                return;
-            }
-            POP_TICK.set(true);
-            // Only what holds the icon: a `refresh` would draw every pane again too (#296).
-            let holder = window.current_view();
-            cx.spawn(async move |cx| {
-                cx.background_executor().timer(wait).await;
-                POP_TICK.set(false);
-                cx.update(|cx| cx.notify(holder));
-            })
-            .detach();
-        },
-        |_, _, _, _| {},
-    )
-    .absolute()
-    .size_full()
-}
 
 /// A working icon (`.side-chat.busy .provider-logo`, `.proj.working .pj-icon`,
 /// `.rail-ws.working .pj-icon`, ui.css): it pops and turns about its centre. `icon` None is
 /// the outlined folder. Still with motion off or reduced.
 fn turning(icon: Option<Source>, size: f32, color: Hsla) -> Option<AnyElement> {
-    let (frame, wait) = pop_now()?;
+    let frame = beat::pose()?;
     let el = div().relative().flex_none().size(z(size));
     let el = match icon {
         Some(icon) => el.child(colour_icon(icon, size, color, Some(frame), false)),
@@ -496,7 +445,10 @@ fn turning(icon: Option<Source>, size: f32, color: Hsla) -> Option<AnyElement> {
             )
         }
     };
-    Some(el.child(pop_tick(wait)).into_any_element())
+    Some(
+        el.child(beat::tick(cable::Look::Working))
+            .into_any_element(),
+    )
 }
 
 /// `provider_logo` turning while its chat works.
@@ -961,12 +913,14 @@ impl Shell {
     ) -> AnyElement {
         self.side_sync(cx);
         // Focus anywhere in a chat row (the row or one of its buttons) shows its buttons.
-        self.sidebar.focus_row = self
-            .sidebar
-            .chat_focus
-            .iter()
+        let focus = (self.sidebar.chat_focus.iter())
             .find(|(_, (wrap, _))| wrap.contains_focused(window, cx))
-            .map(|(id, _)| id.clone());
+            .map(|(id, (_, row))| (id.clone(), row.is_focused(window)));
+        // As `focus_visible` draws the ring.
+        self.sidebar.focus_card =
+            window.last_input_was_keyboard() && focus.as_ref().is_some_and(|(_, card)| *card);
+        self.sidebar.focus_row = focus.map(|(id, _)| id);
+        self.sidebar.phase = beat::phase();
         self.sidebar.chats_drawn.clear();
         let area = self
             .sidebar
@@ -1463,7 +1417,7 @@ impl Shell {
                             // every name starts at one line. A closed working project's icon
                             // turns; open, its chats' logos do.
                             .child(div().group_hover(group.clone(), |s| s.opacity(0.)).child(
-                                if !open && (running || background) {
+                                if !open && running {
                                     turning_project_icon(&w.icon, 16., p.mu)
                                 } else if icon_source(&w.icon).is_none() && open {
                                     glyph(Glyph::FolderOpen, 16., p.mu, p.side).into_any_element()
@@ -1548,12 +1502,14 @@ impl Shell {
                                 // A closed project says it's working; approvals show on the chat (#75).
                                 if !open && (running || background) {
                                     // `.ws-row > .sch-st::first-letter`: "Working".
-                                    d.child(working_word(
-                                        tag,
-                                        t!("Working"),
-                                        format!("ws-working-{}", w.id),
-                                        &p,
-                                    ))
+                                    let t = self.sidebar.phase.word;
+                                    let ink = crate::theme::readable_on(p.working, p.side);
+                                    // Work left running in the background stands still, as on its card.
+                                    let (word, t) = match running {
+                                        true => (t!("Working"), t),
+                                        false => (t!("Background"), None),
+                                    };
+                                    d.child(working_word(tag, word, t, ink, &p))
                                 } else if counts && !open && count > 1 {
                                     // One chat goes without saying, and open they are seen.
                                     d.child(tag.text_color(p.fa).child(count.to_string()))
@@ -2743,10 +2699,13 @@ fn lifted<E: Styled>(d: E, p: &Pal) -> E {
         .spread_radius(cpx(-18.))])
 }
 
-/// A Working / Background word: a light sweeps across it (#75, `sch-sweep`) rather than it
-/// carrying a dot.
-fn working_word(el: Div, word: &'static str, id: String, p: &Pal) -> AnyElement {
-    crate::motion::sweep(el, SharedString::from(id), word, p.ok, p.fa, p.mu)
+/// "Working" with the light passing over it at `t`; still with motion off, in the same colour.
+fn working_word(el: Div, word: &'static str, t: Option<f32>, ink: Hsla, p: &Pal) -> Div {
+    let el = el.text_color(ink);
+    match t {
+        Some(t) => el.child(crate::motion::swept(word, t, ink, p.tx)),
+        None => el.child(word),
+    }
 }
 
 /// A shortcut hint (`kbd` in parts.css): no box, 12px in the UI font, faint.

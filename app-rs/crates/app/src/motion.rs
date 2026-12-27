@@ -971,6 +971,14 @@ pub fn orbit(id: &str, size: f32, width: f32, color: Hsla, ms: u64) -> AnyElemen
     )
 }
 
+// ---- The sidebar's clock (#302) ------------------------------------------------------------
+
+/// [`sweep`]'s word as it is at `t` (0–1 of a pass), for what is drawn by a clock of its own
+/// (`shell/sidebar/beat.rs`).
+pub fn swept(word: impl Into<SharedString>, t: f32, base: Hsla, lit: Hsla) -> StyledText {
+    lit_word(&word.into(), t, 0.375, base, lit)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{ease_out, ui_ease};
