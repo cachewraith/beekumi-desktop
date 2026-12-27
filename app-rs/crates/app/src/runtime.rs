@@ -264,13 +264,13 @@ fn deliver(core: &TermCore, event: HostEvent) {
             signal,
             error,
             ..
-        } => core.end(match (error, signal) {
-            (Some(error), _) => error,
+        } => match (error, signal) {
+            (Some(error), _) => core.end(error),
             (None, Some(signal)) if signal != 0 => {
-                t!("Stopped by signal {signal}.", signal = signal)
+                core.end(t!("Stopped by signal {signal}.", signal = signal))
             }
-            (None, _) => t!("Exited with code {exit_code}.", exit_code = exit_code),
-        }),
+            (None, _) => core.exited(t!("Exited with code {exit_code}.", exit_code = exit_code)),
+        },
         HostEvent::Gui { .. } | HostEvent::Ask { .. } => {}
     }
 }
@@ -442,6 +442,46 @@ mod tests {
         release_instance(&dir);
         assert!(matches!(start(), Instance::First));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// How a shell ended: what it says, and whether the user left it, so its place closes (#301).
+    fn ends(typed: &str, code: i64, signal: Option<i64>, error: Option<&str>) -> (String, bool) {
+        let core = TermCore::new(Arc::new(|_: &str| {}), false);
+        core.typed(typed);
+        deliver(
+            &core,
+            HostEvent::Exit {
+                pane_id: "p-drawer".into(),
+                exit_code: code,
+                signal,
+                error: error.map(Into::into),
+            },
+        );
+        (core.ended().unwrap(), core.left())
+    }
+
+    #[test]
+    fn a_shell_the_user_left_closes_and_one_that_broke_stays() {
+        // Linux and macOS report signal 0, Windows none; `exit` has the last command's code.
+        assert_eq!(
+            ends("exit\r", 0, Some(0), None),
+            ("Exited with code 0.".into(), true)
+        );
+        assert!(ends("exit\r", 0, None, None).1);
+        assert!(ends("exit\r", 130, Some(0), None).1);
+        assert!(ends("exit\r", 0xC000_013A, None, None).1, "after a Ctrl+C");
+        assert!(ends("\x04", 0, Some(0), None).1, "Ctrl+D");
+        // Killed, lost, or never got going: why stays on screen.
+        assert_eq!(
+            ends("exit\r", 0, Some(9), None),
+            ("Stopped by signal 9.".into(), false)
+        );
+        assert_eq!(
+            ends("ls\r", 1, None, Some("The host is gone.")),
+            ("The host is gone.".into(), false)
+        );
+        assert!(!ends("", 1, Some(0), None).1);
+        assert!(!ends("exi", 1, None, None).1, "typed, not entered");
     }
 
     #[test]

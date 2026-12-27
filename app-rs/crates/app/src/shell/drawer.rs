@@ -10,7 +10,7 @@ use beekumi_i18n::t;
 use std::time::{Duration, Instant};
 
 use beekumi_core::config::{
-    drawer_pane_id, Pane, PaneDrawer, DRAWER_HEIGHT_MIN, DRAWER_HEIGHT_SAVED_MAX,
+    drawer_owner, drawer_pane_id, Pane, PaneDrawer, DRAWER_HEIGHT_MIN, DRAWER_HEIGHT_SAVED_MAX,
 };
 use beekumi_core::types::PaneView;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -233,6 +233,33 @@ impl Shell {
         cx.notify();
     }
 
+    /// The user left a plain shell (`exit`, Ctrl+D): its place closes as if they had closed it, a
+    /// chat's drawer or the shell's own tab (#301). The keyboard moves only if it was in there.
+    /// An agent's terminal keeps its bar with Restart.
+    pub(super) fn shell_left(&mut self, pty: &str, window: &mut Window, cx: &mut Context<Self>) {
+        // Restarted or closed meanwhile: not this one.
+        let Some(view) = (self.terminals.get(pty)).filter(|v| v.read(cx).left()) else {
+            return;
+        };
+        let keys = view.focus_handle(cx).contains_focused(window, cx);
+        let owner = drawer_owner(pty).to_string();
+        if owner != pty {
+            self.end_drawer_view(&owner);
+            self.set_drawer_open(&owner, false, cx);
+            if keys {
+                self.focus_pane_view(&owner, window, cx);
+            }
+        } else if self.pane_by_id(pty).is_some_and(|(_, p)| p.shell) {
+            self.closing.take_if(|id| *id == pty);
+            self.close_pane(owner, cx);
+            // Its folder may be asked about: that dialog has the keyboard then.
+            if keys && self.modal.is_none() {
+                self.close_modal(window, cx);
+            }
+        }
+        cx.notify();
+    }
+
     /// Sends Ctrl+C to what runs in a pty (a drawer or a terminal pane); Force stop is
     /// offered if it is still running `FORCE_AFTER` later.
     pub(super) fn stop_process(&mut self, pty: &str, cx: &mut Context<Self>) {
@@ -337,7 +364,8 @@ impl Shell {
             .or_insert_with(|| cx.focus_handle())
             .clone();
         let grip_on = dragging.is_some() || grip_focus.is_focused(window);
-        let ended = view.read(cx).ended().is_some();
+        let why = view.read(cx).ended();
+        let ended = why.is_some();
         let remote = self.machine_of_pane(&pty).is_some();
         let job = self.drawer_jobs.contains_key(&pty);
         // Where it can be told, Stop shows only while a job runs in it.
@@ -398,10 +426,9 @@ impl Shell {
                     .text_ellipsis()
                     .text_size(z(12.))
                     .text_color(p.fa)
-                    .child(if ended {
-                        t!("Terminal · the shell ended").to_string()
-                    } else {
-                        t!("Terminal").to_string()
+                    .child(match why {
+                        Some(why) => format!("{} · {why}", t!("Terminal · the shell ended")),
+                        None => t!("Terminal").to_string(),
                     }),
             )
             .when(can_stop && !force, |d| {

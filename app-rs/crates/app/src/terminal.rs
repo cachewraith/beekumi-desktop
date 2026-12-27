@@ -337,6 +337,10 @@ pub struct TermCore {
     title: Arc<Mutex<Option<String>>>,
     /// Why the pane stopped: its exit, or an error starting it.
     ended: Mutex<Option<String>>,
+    /// Something was entered (Enter, Ctrl+D): an end after it is the user's own.
+    entered: AtomicBool,
+    /// It ended because the user left it (`exit`, Ctrl+D): nothing is left to say (#301).
+    left: AtomicBool,
     bytes: AtomicU64,
     probe: Mutex<Probe>,
     /// OSC 52: text the program copied, for the view to put on the clipboard.
@@ -387,6 +391,8 @@ impl TermCore {
             cell: Mutex::new((8, 17)),
             title,
             ended: Mutex::new(None),
+            entered: AtomicBool::new(false),
+            left: AtomicBool::new(false),
             bytes: AtomicU64::new(0),
             probe: Mutex::default(),
             copied,
@@ -496,6 +502,30 @@ impl TermCore {
     pub fn end(&self, message: String) {
         *self.ended.lock().unwrap() = Some(message);
         self.wake();
+    }
+
+    /// The program ended by itself, with no signal and no error. Its code says nothing: a
+    /// shell's `exit` gives that of the last command. One that stops before anything was
+    /// entered didn't get going, and what it says must stay readable (#301).
+    pub fn exited(&self, message: String) {
+        let left = self.entered.load(Ordering::Relaxed);
+        self.left.store(left, Ordering::Release);
+        self.end(message);
+    }
+
+    /// The user left it (`exit`, Ctrl+D).
+    pub fn left(&self) -> bool {
+        self.left.load(Ordering::Acquire)
+    }
+
+    /// `data` was typed: what that says about its prompt.
+    pub(crate) fn typed(&self, data: &str) {
+        let was = self.line_open.load(Ordering::Relaxed);
+        self.line_open
+            .store(line_left_open(was, data), Ordering::Relaxed);
+        if data.contains(['\r', '\x04']) {
+            self.entered.store(true, Ordering::Relaxed);
+        }
     }
 
     /// Reattached to a shell that ran before: what stands at its prompt isn't known. Its screen
@@ -732,6 +762,11 @@ impl TerminalView {
         self.core.ended()
     }
 
+    /// The user left what ran in it (`TermCore::left`).
+    pub fn left(&self) -> bool {
+        self.core.left()
+    }
+
     /// Its width in columns as last laid out (0 before its first layout).
     pub fn cols(&self) -> usize {
         self.size.0
@@ -755,11 +790,7 @@ impl TerminalView {
             term.selection = None;
             cx.notify();
         }
-        let open = &self.core.line_open;
-        open.store(
-            line_left_open(open.load(Ordering::Relaxed), data),
-            Ordering::Relaxed,
-        );
+        self.core.typed(data);
         by(&self.gate);
         if *TIMING {
             let mut probe = self.core.probe.lock().unwrap();
