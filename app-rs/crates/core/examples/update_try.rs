@@ -3,6 +3,8 @@
 use beekumi_core::{update, update_mac};
 use std::path::Path;
 
+// The relaunch command waits for this process to end, so nobody can wait for it here.
+#[allow(clippy::zombie_processes)]
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let ua = format!("Beekumi/{}", args[1]);
@@ -11,14 +13,21 @@ fn main() {
         other => panic!("no update offered: {other:?}"),
     };
     println!("offered: {}", release.version);
-    let kind = if cfg!(windows) { update::PackageKind::Nsis } else { update::PackageKind::Mac };
+    let kind = if cfg!(windows) {
+        update::PackageKind::Nsis
+    } else {
+        update::PackageKind::Mac
+    };
     let dir = std::env::temp_dir().join("beekumi-update");
     let file = update::fetch_update(&release, kind, &dir, &ua, &mut |_| {}, &|| false)
         .expect("download and checksum");
     println!("downloaded: {}", file.display());
     if kind == update::PackageKind::Nsis {
         let (cmd, args) = update::install_command(kind, &file).unwrap();
-        println!("installer: {}", std::process::Command::new(cmd).args(args).status().unwrap());
+        println!(
+            "installer: {}",
+            std::process::Command::new(cmd).args(args).status().unwrap()
+        );
     } else {
         let bundle = Path::new(&args[2]);
         update_mac::install(&file, bundle, &update_mac::run).expect("install");

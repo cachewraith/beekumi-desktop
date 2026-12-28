@@ -1,8 +1,8 @@
 # TODO
 
 ## Now
-- Update download that goes on after a drop (fix/update-download-resume-20261228, not released): unit tests + a real download through a proxy that cut and froze it four times. Copies up to 2.22.0 still have the old one: there, Retry starts over
-- 2.22.0 published 2026-12-28 (v2.22.0 latest). Updating from 2.21.0 was tried only after publishing: the AppImage by its own buttons (headless); deb, rpm and pacman in containers with the app's install commands; Windows and Mac on CI machines with the updater's code (branch `ci/update-check-2.22.0`, `update-check.yml`: update, restart and a fresh install pass on Windows, Intel and Apple-chip Macs). Fresh installs of the deb, rpm and pacman pass too. Not yet: a real Windows PC and Mac by hand; sending the refreshed Homebrew/winget/AUR files to their stores (H8)
+- Update download that goes on after a drop (on main 2026-12-28, not released): unit tests + a real download through a proxy that cut and froze it four times. Copies up to 2.22.0 still have the old one: there, Retry starts over
+- 2.22.0 published 2026-12-28 (v2.22.0 latest). Updating from 2.21.0 was tried only after publishing: the AppImage by its own buttons (headless); deb, rpm and pacman in containers with the app's install commands; Windows and Mac on CI machines with the updater's code (`update-check.yml`: update, restart and a fresh install pass on Windows, Intel and Apple-chip Macs). Fresh installs of the deb, rpm and pacman pass too. Not yet: a real Windows PC and Mac by hand; sending the refreshed Homebrew/winget/AUR files to their stores (H8)
 - #300–#303 (2026-12-27, released in 2.22.0): unit tests + seen headless on Linux with fake CLIs. Not verified: Windows and macOS by hand (`exit` in PowerShell and cmd, #301; the system's reduced motion, #300), how smooth it is on a real GPU, real Linear and Jira (#303), a real sign-in cancelled (#300), a shell ending while Beekumi is in the tray (#301)
 - Known after #300–#303: on Windows a shell killed with code 1 can't be told from `exit 1` and closes; a CLI terminal already working when the app first sees it shows no time; after a repository's rename and a changed remote, chats from before don't show at their issues
 - 2.21.0 published 2026-12-27 (v2.21.0). The 2.20.0 AppImage updated itself to it (headless; chat, settings and the running terminal kept). Not yet: an update from 2.20.0 by hand on a real Windows PC and Mac; the deb, rpm, pacman and Windows installers of this version weren't installed; sending the refreshed Homebrew/winget/AUR files to their stores (H8)
@@ -84,7 +84,7 @@
 - Claude mascot ("pet") not animating in panes: needs a repro from the user (which animation, when)
 
 ## Next
-- Two older tests in `core` fail now and then: `preview::tests::runs_reads_and_stops_a_server` probes the killed group before it is reaped; `agent_tools::preview::tests::it_looks_whether_something_listens` expects a freed port to stay free while other tests bind ports
+- Two older tests in `core` fail now and then: `preview::tests::runs_reads_and_stops_a_server` probes the killed group before it is reaped; `agent_tools::preview::tests::it_looks_whether_something_listens` expects a freed port to stay free while other tests bind ports. In `chat`, `answers_approvals_and_skips_noise` (tests/session.rs) expects Busy before the CLI's own Capabilities (seen once 2026-12-28, then 30 of 30 passed)
 - Left from #296: a normal chat beside a terminal that prints is still redrawn; times with the real CLIs were never measured
 - Left from #298: a Codex conversation in its own screen (CLI) can't be read by other chats
 - Settings → Bots: the Telegram form's instructions stop after "send /newbot to" (older); Esc doesn't close a chat's model list opened with the mouse (older)

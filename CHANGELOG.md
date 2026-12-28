@@ -2,6 +2,7 @@
 
 ## 2026-12-28
 
+- [ci] `update-check.yml` updates and installs published releases on real Windows and Macs, from a `ci/update-check*` branch (files: .github/workflows/update-check.yml, core/examples/update_try.rs, docs/{CONTEXT,TODO}.md)
 - [fix] An update's download goes on after a broken or stalled connection instead of failing at the first one, and says so when it can't; the checksum message is only for a wrong file (files: core/src/update.rs, i18n/locales/messages/*.json)
 
 ## 2026-12-27

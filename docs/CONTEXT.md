@@ -31,7 +31,8 @@ static C runtime).
   the app and the host (old app ids, so they upgrade old installs; `old-names.sh` adds the files under their old names);
   Windows checks imports with `cargo run -p beekumi-pe-imports`
 - CI: `retry.yml` runs jobs again that got no runner ("not acquired by Runner", macOS); `.github/workflows/gpui.yml` (app-rs + host-rs checks on every OS on push;
-  `gh workflow run gpui.yml -f release_tag=… -f update_feeds=…` builds the installers)
+  `gh workflow run gpui.yml -f release_tag=… -f update_feeds=…` builds the installers); `update-check.yml` updates and installs
+  published releases on real Windows and Macs: set `OLD`/`NEW` in it and push to a `ci/update-check*` branch
 - Release notes body: `cargo run -q --manifest-path app-rs/Cargo.toml -p beekumi-core --bin release-notes -- vX.Y.Z
   > notes.md` (the WHATS-NEW section; its heading needs a `*vX.Y.Z · YYYY-MM-DD*` line). Without its tables About shows no cards.
 - Release: bump `app-rs/crates/app/Cargo.toml` + `app-rs/Cargo.lock`, a WHATS-NEW section (tables),
