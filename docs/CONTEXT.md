@@ -38,7 +38,7 @@ static C runtime).
   `chore: release X` on main and push; `gh release create desktop-vX --draft --target main` in
   beekumi-desktop, `gh workflow run gpui.yml -f release_tag=desktop-vX -f update_feeds=true`; then
   publish `vX` on cachewraith/wraithgrid with those files, one `SHA256SUMS.txt` and the
-  release-notes body
+  release-notes body. Try the update from the last version on all three systems (TODO → Now, 2.22.0)
 - Icons: `python3 scripts/gen-icons.py` regenerates `icons_svg.rs` and `app-rs/crates/app/assets/{provider-logos,
   project-icons,file-icons}.json` from pinned npm packages (docs/PROVIDER-LOGOS.md)
 - Account server: `BEEKUMI_SERVER_URL=http://localhost:3000` (default

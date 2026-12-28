@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-28
+
+- [fix] An update's download goes on after a broken or stalled connection instead of failing at the first one, and says so when it can't; the checksum message is only for a wrong file (files: core/src/update.rs, i18n/locales/messages/*.json)
+
 ## 2026-12-27
 
 - [packaging] Homebrew, winget and AUR files point at 2.22.0 (files: packaging/{aur/PKGBUILD,homebrew/beekumi.rb,winget/*.yaml}, docs/TODO.md)
