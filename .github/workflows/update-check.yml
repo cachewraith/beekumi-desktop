@@ -1,0 +1,105 @@
+name: update-check
+
+# Installs the published releases on real Windows and Macs: the old one updates to the newest as the
+# app does it, and the newest installs on a clean machine. On a push to a `ci/update-check*` branch.
+on:
+  push:
+    branches: ['ci/update-check*']
+
+permissions:
+  contents: read
+
+env:
+  OLD: 2.21.0
+  NEW: 2.22.0
+  BASE: https://github.com/cachewraith/wraithgrid/releases/download
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build the updater's own code
+        shell: bash
+        run: cd app-rs && cargo build --locked -p beekumi-core --example update_try
+      - name: Install, update, install afresh
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          mkdir shots | Out-Null
+          function Shot($name) {
+            Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+            $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+            [System.Drawing.Graphics]::FromImage($i).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+            $i.Save("$PWD\shots\$name.png")
+          }
+          function App { Get-CimInstance Win32_Process -Filter "Name='Beekumi.exe'" | Where-Object { $_.ExecutablePath } }
+          function Entry { Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' | Where-Object { $_.DisplayName -match 'Beekumi|Wraithgrid' } }
+          function Expect($what, $ok) { if (-not $ok) { throw "FAILED: $what" }; "ok: $what" }
+          curl.exe -fsSL -o old.exe "$env:BASE/v$env:OLD/Beekumi-Setup-$env:OLD-x64.exe"
+          curl.exe -fsSL -o new.exe "$env:BASE/v$env:NEW/Beekumi-Setup-$env:NEW-x64.exe"
+          Start-Process .\old.exe '/S' -Wait
+          $e = @(Entry); $e | Select-Object DisplayName, DisplayVersion, InstallLocation, UninstallString | Format-List
+          Expect "installed $env:OLD, once" ($e.Count -eq 1 -and $e[0].DisplayVersion -eq $env:OLD)
+          $dir = Split-Path ($e[0].UninstallString -replace '"([^"]+)".*', '$1')
+          Start-Process "$dir\Beekumi.exe"; Start-Sleep 15; Shot 'old-running'
+          $was = @(App); $oldHash = (Get-FileHash "$dir\Beekumi.exe").Hash; Expect "$env:OLD runs" ($was.Count -ge 1)
+          app-rs\target\debug\examples\update_try.exe $env:OLD -
+          Expect 'the updater finished' ($LASTEXITCODE -eq 0)
+          Start-Sleep 20; Shot 'updated-running'
+          $e = @(Entry); $hash = (Get-FileHash "$dir\Beekumi.exe").Hash
+          "entry $($e.DisplayVersion), exe $oldHash -> $hash"
+          Expect "updated to $env:NEW, still one entry" ($e.Count -eq 1 -and $e[0].DisplayVersion -eq $env:NEW -and $hash -ne $oldHash)
+          $now = @(App | Where-Object { $_.ProcessId -notin $was.ProcessId })
+          Expect 'the new one started by itself' ($now.Count -ge 1)
+          @(App) | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+          Get-Process beekumi-host* -ErrorAction SilentlyContinue | Stop-Process -Force
+          Start-Process "$dir\Uninstall Beekumi.exe" '/S' -Wait; Start-Sleep 8
+          Expect 'uninstalled' (@(Entry).Count -eq 0)
+          Start-Process .\new.exe '/S' -Wait
+          Expect "$env:NEW installs afresh" (@(Entry)[0].DisplayVersion -eq $env:NEW)
+          Expect 'the update left the same program as a fresh install' ((Get-FileHash "$dir\Beekumi.exe").Hash -eq $hash)
+          Start-Process "$dir\Beekumi.exe"; Start-Sleep 12; Shot 'fresh-running'
+          Expect "$env:NEW runs after a fresh install" (@(App).Count -ge 1)
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: ${{ !cancelled() }}
+        with: { name: update-windows, path: shots, retention-days: 3 }
+
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-latest, arch: arm64 }
+          - { os: macos-15-intel, arch: x64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build the updater's own code
+        run: cd app-rs && cargo build --locked -p beekumi-core --example update_try
+      - name: Install, update, install afresh
+        run: |
+          mkdir shots; A=/Applications/Beekumi.app
+          ver() { /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' $A/Contents/Info.plist; }
+          app() { pgrep -f "^$A/Contents/MacOS/" || true; }
+          ok() { echo "ok: $1"; }; bad() { echo "FAILED: $1"; exit 1; }
+          from_dmg() {
+            curl -fsSL -o b.dmg "$BASE/v$1/Beekumi-$1-mac-${{ matrix.arch }}.dmg"
+            m=$(hdiutil attach -nobrowse -readonly b.dmg | grep -o '/Volumes/.*' | tail -1)
+            cp -R "$m/Beekumi.app" /Applications/; hdiutil detach "$m" -quiet
+            codesign --verify --deep --strict $A && [ "$(ver)" = "$1" ] || bad "install $1"; ok "$1 installs from the dmg"
+          }
+          from_dmg $OLD; open $A; sleep 15; screencapture -x shots/old-running.png
+          was=$(app); [ -n "$was" ] || bad "$OLD runs"; ok "$OLD runs"
+          app-rs/target/debug/examples/update_try $OLD $A
+          [ "$(ver)" = $NEW ] || bad "version is $(ver)"; codesign --verify --deep --strict $A || bad signature; ok "updated to $NEW, signature good"
+          kill $was; sleep 15; now=$(app); [ -n "$now" ] || { echo "not relaunched by itself (this script isn't the app's process)"; open $A; sleep 10; now=$(app); }
+          [ -n "$now" ] && [ "$now" != "$was" ] || bad "$NEW runs"; ok "$NEW runs after the update"; screencapture -x shots/updated-running.png
+          kill $now; sleep 3; pkill -f beekumi-host || true; rm -rf $A
+          from_dmg $NEW; open $A; sleep 12; [ -n "$(app)" ] || bad "fresh $NEW runs"; ok "$NEW runs after a fresh install"; screencapture -x shots/fresh-running.png
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: ${{ !cancelled() }}
+        with: { name: 'update-mac-${{ matrix.arch }}', path: shots, retention-days: 3 }
