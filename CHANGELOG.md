@@ -2,6 +2,7 @@
 
 ## 2026-12-28
 
+- [packaging] The packages carry the notices in `docs/licenses` (files: app-rs/packaging/{linux/stage,windows/package,macos/package}.sh)
 - [chat] Mermaid diagrams, charts, pyramids and folder trees are drawn in answers, plans and side chats, with Open large, PNG/SVG and exports; calmer tables, notes and task lists (#309) (files: crates/diagrams, app/src/pictures.rs, chat_view/{pictures,picture_bar,picture_large}.rs, chat/src/tables.rs, docs/GUIDE.md)
 - [changes] A folder with several repositories inside: picker, All repositories, Last turn and Rewind across them; a found repository's config starts no program (#308) (files: git/src/{found,folder,checkpoint}.rs, git/src/checkpoint/inside.rs, app/src/changes/*, chat_view/rewind.rs)
 - [gitea] Pull requests, checks, merge, review threads, issues and event jobs on connected Gitea servers, 1.20 and newer (#307) (files: git/src/forge.rs, tasks/src/{gitea,http}.rs, tasks/src/gitea/, app/src/{forge,integrations_row}.rs, app/src/changes/place.rs, docs/GUIDE.md)

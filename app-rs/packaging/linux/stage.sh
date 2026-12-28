@@ -19,6 +19,7 @@ install -Dm755 "$app" "$root/opt/Beekumi/beekumi"
 install -Dm755 "$host" "$root/opt/Beekumi/beekumi-host"
 printf '%s\n' "$type" >"$root/opt/Beekumi/package-type"
 install -Dm644 "$repo/LICENSE" "$root/opt/Beekumi/LICENSE"
+install -Dm644 -t "$root/opt/Beekumi/licenses" "$repo"/docs/licenses/*.txt # others' notices
 # A Wraithgrid that updates itself starts its old path again, and its running agents' tools call it.
 if [[ $type != appimage ]]; then
   mkdir -p "$root/opt/Wraithgrid"

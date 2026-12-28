@@ -48,6 +48,7 @@ bundle() { # <arch> <binary>: Beekumi.app for one CPU
   install -m755 "$host" "$app/Contents/Resources/beekumi-host"
   cp "$icns" "$app/Contents/Resources/icon.icns"
   cp "$repo/LICENSE" "$app/Contents/Resources/LICENSE"
+  cp -r "$repo/docs/licenses" "$app/Contents/Resources/licenses" # others' notices
   printf 'APPL????' >"$app/Contents/PkgInfo"
   cat >"$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

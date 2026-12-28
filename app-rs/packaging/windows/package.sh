@@ -49,6 +49,7 @@ mkdir -p "$stage/resources" "$out"
 cp "$app" "$stage/Beekumi.exe"
 cp "$host" "$stage/resources/beekumi-host.exe"
 cp "$repo/LICENSE" "$stage/LICENSE.txt"
+cp -r "$repo/docs/licenses" "$stage/licenses" # others' notices
 
 file="Beekumi-Setup-$version-x64.exe"
 nums=${version%%[-+]*} # 2.0.0-alpha.1 → 2.0.0 (VIProductVersion takes four numbers)
