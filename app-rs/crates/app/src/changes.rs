@@ -22,6 +22,7 @@ mod footer;
 mod groups;
 pub(crate) use footer::known_pr;
 mod history;
+mod last;
 mod merge;
 pub(crate) mod repos;
 mod review;
@@ -382,6 +383,9 @@ pub struct ChangesPanel {
     comments: comments::Comments,
     markdown: HashMap<String, Entity<TextViewState>>,
     files: files_tab::Files,
+    /// The tab the panel came up with, there at once; from the next one on they fade in.
+    came_with: Option<Tab>,
+    fades: bool,
     _poll: Task<()>,
     _subs: Vec<Subscription>,
 }
@@ -447,7 +451,8 @@ impl ChangesPanel {
             cx.background_executor().timer(rest).await;
         });
         let comments = comments::Comments::new(&cwd, cx);
-        ChangesPanel {
+        cx.on_release(|this, cx| this.leave_said(cx)).detach();
+        let mut this = ChangesPanel {
             folder: cwd.clone(),
             cwd,
             repos: Repos::default(),
@@ -485,9 +490,13 @@ impl ChangesPanel {
             comments,
             markdown: HashMap::new(),
             files: None,
+            came_with: None,
+            fades: false,
             _poll: poll,
             _subs: foot_subs.into_iter().chain(tasks_subs).collect(),
-        }
+        };
+        this.take_said(cx);
+        this
     }
 
     /// The pane's folder.
@@ -548,9 +557,10 @@ impl ChangesPanel {
                 self.repos.fold = p.fold.clone();
                 self.place();
             }
-            let moved = moved || was != (self.cwd.clone(), self.repos.all());
+            let elsewhere = was != (self.cwd.clone(), self.repos.all());
+            let moved = moved || elsewhere;
             if moved {
-                self.reset(cx);
+                self.reset_for(same_folder && !elsewhere, cx);
                 if !same_folder {
                     self.tasks.reset();
                 }
@@ -576,16 +586,23 @@ impl ChangesPanel {
         changed
     }
 
-    /// Another pane: nothing of the last one's stays (its files are committed by path, #140).
     fn reset(&mut self, cx: &mut Context<Self>) {
-        self.loaded = false;
-        self.status = GitStatus::default();
-        self.diff = None;
-        self.work.clear();
-        self.not_shown.clear();
-        self.untracked.clear();
-        for r in &mut self.repos.list {
-            r.diff = None;
+        self.reset_for(false, cx);
+    }
+
+    /// Another pane: nothing of the last one's stays (its files are committed by path, #140).
+    /// `same`: git runs where it did, for another chat; what it said stands until it answers.
+    fn reset_for(&mut self, same: bool, cx: &mut Context<Self>) {
+        if !same {
+            self.loaded = false;
+            self.status = GitStatus::default();
+            self.diff = None;
+            self.work.clear();
+            self.not_shown.clear();
+            self.untracked.clear();
+            for r in &mut self.repos.list {
+                r.diff = None;
+            }
         }
         self.left_out.clear();
         self.discard = None;
@@ -1249,6 +1266,26 @@ impl Render for ChangesPanel {
             }
         };
         let comments = shows_repo.then(|| self.comments_bar(&p, cx)).flatten();
+        self.fades |= *self.came_with.get_or_insert(self.tab) != self.tab;
+        let body = div()
+            .id("changes-body")
+            .role(Role::TabPanel)
+            .flex_1()
+            .min_h(px(0.))
+            .flex()
+            .flex_col()
+            .child(body);
+        let body = if self.fades {
+            crate::motion::animate(
+                body,
+                SharedString::from(format!("changes-body-{:?}", self.tab)),
+                120,
+                crate::motion::ui_ease(),
+                |d, t| d.opacity(t),
+            )
+        } else {
+            body.into_any_element()
+        };
         let footer = (self.pane.is_some() && (self.repo() || all) && self.wants_footer())
             .then(|| self.footer(&p, window, cx));
         div()
@@ -1294,20 +1331,7 @@ impl Render for ChangesPanel {
             })
             .children(line)
             .children(bar)
-            .child(crate::motion::animate(
-                div()
-                    .id("changes-body")
-                    .role(Role::TabPanel)
-                    .flex_1()
-                    .min_h(px(0.))
-                    .flex()
-                    .flex_col()
-                    .child(body),
-                SharedString::from(format!("changes-body-{:?}", self.tab)),
-                120,
-                crate::motion::ui_ease(),
-                |d, t| d.opacity(t),
-            ))
+            .child(body)
             .children(comments)
             .children(footer)
     }

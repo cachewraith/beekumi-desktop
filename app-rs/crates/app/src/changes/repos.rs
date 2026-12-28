@@ -198,6 +198,15 @@ impl Repos {
         true
     }
 
+    /// For another panel: the reads on their way were for this one.
+    pub(super) fn at_rest(mut self) -> Repos {
+        for r in &mut self.list {
+            (r.reading, r.again) = (false, false);
+        }
+        self.focus.clear();
+        self
+    }
+
     /// Lines added and removed in all of them.
     pub(super) fn lines(&self) -> (usize, usize) {
         let read = self.list.iter().filter_map(Repo::read);

@@ -570,6 +570,20 @@ impl Shell {
         let menu = covers.then(|| self.menu_button(window, cx)).flatten();
         let lead = if menu.is_some() { 32. } else { 0. };
         let words = width - buttons - lead >= spelled_out.max(286.) + 50.;
+        let plugins = hub(cx).is_some_and(|h| !h.read(cx).with_panel().is_empty());
+        // Of icons the chosen one has its word, where that leaves all of them in view.
+        let named = |text: &str, size: f32| {
+            crate::fonts::width(text, size, FontWeight::MEDIUM, window) + 5.
+        };
+        let word = TABS.iter().find(|t| t.0 == now).map_or("", |t| tr(t.1));
+        let count = if changed > 0 {
+            named(&changed.to_string(), TEXT_META)
+        } else {
+            0.
+        };
+        let taken = 28. * TABS.len() as f32 + named(word, TEXT_UI) + 4. + count;
+        let ends = 16. + lead + buttons + 30. + if plugins { 30. } else { 0. };
+        let named = taken + ends <= width;
         if self.tool.focus.is_empty() {
             self.tool.focus = TABS.iter().map(|_| cx.focus_handle()).collect();
         }
@@ -582,7 +596,7 @@ impl Shell {
                 None => name.to_string(),
             };
             let tip = SharedString::from(name);
-            let spelled = words || on;
+            let spelled = words || (on && named);
             div()
                 .id(SharedString::from(format!("tool-tab-{word}")))
                 .role(Role::Tab)
@@ -649,7 +663,6 @@ impl Shell {
             .items_center()
             .children(tabs.collect::<Vec<_>>());
         let blank = self.drag_area(div().id("tool-blank").flex_1().min_w(px(0.)).h_full());
-        let plugins = hub(cx).is_some_and(|h| !h.read(cx).with_panel().is_empty());
         let plugins = plugins.then(|| {
             self.bar_btn(
                 "tool-plugins".into(),
