@@ -78,7 +78,7 @@ mod files;
 mod first;
 mod fork;
 mod git_button;
-mod grid_motion;
+mod grid_boxes;
 pub(crate) mod hand_over;
 mod handoff;
 mod host_chats;
@@ -188,8 +188,8 @@ pub struct Shell {
     chats_as_drawn: bool,
     /// The settings and the minute each file and diff tab was last drawn with.
     docs_drawn: HashMap<String, (Rc<Config>, i64)>,
-    /// Split, close and zoom animate (#209, `grid_motion.rs`).
-    grid_motion: grid_motion::GridMotion,
+    /// Where each pane is this frame (`grid_boxes.rs`).
+    grid: grid_boxes::GridBoxes,
     /// The rows of tabs over the panes.
     tabs: tabs::Tabs,
     window_active: bool,
@@ -292,7 +292,7 @@ impl Shell {
             terms_as_drawn: false,
             chats_as_drawn: false,
             docs_drawn: HashMap::new(),
-            grid_motion: Default::default(),
+            grid: Default::default(),
             tabs: Default::default(),
             window_active: true,
             modal: None,
@@ -3167,9 +3167,24 @@ impl Shell {
         } else if let Some(chat) = self.chats.get(pane_id) {
             let handle = chat.read(cx).composer_focus(cx);
             window.focus(&handle, cx);
+        } else if let Some(pane) = self.tab_not_drawn(pane_id) {
+            // Made now, so the keyboard is in it from its first frame on (#310).
+            let focus = match pane.view == PaneView::Chat && !self.as_terminal.contains(pane_id) {
+                true => (self.chat(&pane, window, cx).read(cx)).composer_focus(cx),
+                false => self.terminal(&pane, cx).focus_handle(cx),
+            };
+            window.focus(&focus, cx);
         } else {
             self.focus_doc(pane_id, window, cx);
         }
+    }
+
+    /// A chat's or terminal's tab that was never in front: it has no view yet.
+    fn tab_not_drawn(&self, pane_id: &str) -> Option<Pane> {
+        let tabs = beekumi_core::layout::tab_ids(self.layout_now().as_ref());
+        let here = self.tab_rows() && tabs.iter().any(|t| t == pane_id);
+        let pane = self.pane_by_id(pane_id).filter(|_| here)?.1;
+        matches!(pane.view, PaneView::Chat | PaneView::Terminal).then(|| pane.clone())
     }
 
     /// `focusPane`: the pane is focused, and its view takes the keyboard.
@@ -4283,44 +4298,27 @@ impl Shell {
             .as_ref()
             .and_then(|z| ws.panes.iter().find(|p| &p.id == z))
             .cloned();
-        // A layout or zoom change tweens the panes' boxes (#209); terminals keep their grid
-        // size while the grid moves and resize once when it stops.
-        let size = self.grid_motion.bounds.get().map(|b| b.size);
-        let mut boxes = None;
-        let gap = self.pane_gap(window, cx);
-        let motion = size.and_then(|size| {
-            let zoom = zoomed.as_ref().map(|p| p.id.as_str());
-            let target = grid_motion::GridMotion::target(layout.as_ref(), zoom, size, px(0.), gap);
-            boxes = Some(target.clone());
-            let key = format!("{layout:?}|{zoom:?}");
-            let still = self.drag.is_some();
-            self.grid_motion.frame(&ws.id, key, target, size, still)
-        });
+        // Every pane is at its final box in this very frame (#310).
         let alone = zoomed.as_ref().map(|p| p.id.as_str());
-        self.lay_tabs(layout.as_ref(), alone, boxes.as_ref());
-        let held = self.drag.is_some()
-            || motion.is_some()
-            || self.drawer_drag.is_some()
-            || self.tool.moving();
+        let gap = self.pane_gap(window, cx);
+        let (room, taken) = (window.viewport_size(), self.panel_takes(window, cx));
+        self.grid.lay(layout.as_ref(), alone, gap, room, taken);
+        self.lay_tabs(layout.as_ref(), alone);
+        // Terminals keep their size under a dragged divider and resize once when it is let go.
+        let held = self.drag.is_some() || self.drawer_drag.is_some();
         crate::terminal::hold_resizes(held);
         let looks = (crate::terminal::looks(cx), held);
         self.terms_as_drawn = self.terms_looks.as_ref() == Some(&looks);
         self.terms_looks = Some(looks);
-        let grid = match (motion, &zoomed, layout) {
-            (Some(frame), _, _) => self.moving_grid(frame, &ws.panes, window, cx),
-            (None, Some(p), _) => self.pane(p, window, cx),
-            (None, None, None) => self.empty_project(cx),
-            (None, None, Some(layout)) => self.node(&layout, &ws.panes, vec![], window, cx),
+        let grid = match (&zoomed, layout) {
+            (Some(p), _) => self.pane(p, window, cx),
+            (None, None) => self.empty_project(cx),
+            (None, Some(layout)) => self.node(&layout, &ws.panes, vec![], window, cx),
         };
-        let bounds = self.grid_motion.bounds.clone();
         let grid = div()
             .size_full()
             .relative()
-            .child(
-                canvas(move |b, _, _| bounds.set(Some(b)), |_, _, _, _| {})
-                    .absolute()
-                    .size_full(),
-            )
+            .child(self.grid.measure(room, taken))
             .child(grid)
             .into_any_element();
         // A race still to decide in this project: its bar over the grid (`RaceBar`).
@@ -4334,63 +4332,6 @@ impl Shell {
                 .into_any_element(),
             None => grid,
         }
-    }
-
-    /// One frame of a grid tween: every pane at its box and opacity, the closed ones fading
-    /// on the sheet's colour, the growing one on top (`grid_motion.rs`).
-    fn moving_grid(
-        &mut self,
-        frame: grid_motion::Frame,
-        panes: &[Pane],
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let p = sidebar::pal(cx);
-        let place = |b: Bounds<Pixels>, o: f32| {
-            div()
-                .absolute()
-                .left(b.origin.x)
-                .top(b.origin.y)
-                .w(b.size.width)
-                .h(b.size.height)
-                .overflow_hidden()
-                .opacity(o)
-        };
-        let mut root = div().size_full().relative();
-        for (b, o) in frame.ghosts {
-            root = root.child(place(b, o).bg(p.bg));
-        }
-        for (id, b, o, full) in frame.panes {
-            if o <= 0.01 {
-                continue;
-            }
-            let el = match id.strip_prefix("slot:") {
-                Some(slot) => {
-                    let node = LayoutNode::Empty {
-                        slot_id: slot.to_string(),
-                    };
-                    self.node(&node, panes, vec![], window, cx)
-                }
-                None => match panes.iter().find(|p| p.id == id) {
-                    Some(pane) => {
-                        let el = self.pane(&pane.clone(), window, cx);
-                        // A terminal that opens is laid out at its final size, the growing box
-                        // showing more and more of it: its program starts now, at that size.
-                        match full.zip(self.terminals.get(&id)) {
-                            Some((full, terminal)) => {
-                                terminal.update(cx, |t, _| t.is_at_final_size());
-                                let el = div().w(full.width).h(full.height).child(el);
-                                el.into_any_element()
-                            }
-                            None => el,
-                        }
-                    }
-                    None => continue,
-                },
-            };
-            root = root.child(place(b, o).child(el));
-        }
-        root.child(crate::motion::keep_ticking()).into_any_element()
     }
 
     fn node(
@@ -4407,7 +4348,7 @@ impl Shell {
                 None => div().into_any_element(),
             },
             LayoutNode::Empty { slot_id } if slot_id == beekumi_core::windows::AWAY => {
-                let row = self.tab_row(&grid_motion::slot_key(slot_id), window, cx);
+                let row = self.tab_row(&grid_boxes::slot_key(slot_id), window, cx);
                 div()
                     .size_full()
                     .flex()
@@ -4421,7 +4362,7 @@ impl Shell {
                 let slot = slot_id.clone();
                 let p = sidebar::pal(cx);
                 let group = SharedString::from(format!("slot-{slot_id}"));
-                let key = grid_motion::slot_key(slot_id);
+                let key = grid_boxes::slot_key(slot_id);
                 let row = self.tab_row(&key, window, cx);
                 let body = div()
                     .relative()
@@ -5097,6 +5038,13 @@ impl Shell {
         }
     }
 
+    /// What a pane has inside its edge this frame, its tab row included.
+    pub(super) fn pane_room(&self, id: &str, cx: &App) -> Option<Size<Pixels>> {
+        let edge = px(if self.cards_on(cx) { 2. } else { 0. });
+        let room = self.grid.get(id)?.size;
+        Some(size(room.width - edge, room.height - edge))
+    }
+
     fn pane(&mut self, pane: &Pane, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = sidebar::pal(cx);
         let config = self.config().clone();
@@ -5114,9 +5062,9 @@ impl Shell {
             cli.spec().bin.to_string()
         };
         let mut ended_text: Option<String> = None;
-        // While the grid moves, a pane whose box stays put is drawn from last frame; only the
-        // ones that change size lay out again (#209).
-        let moving = self.drag.is_some() || self.grid_motion.moving();
+        // While a divider is dragged, a pane whose box stays put is drawn from last frame; only
+        // the ones that change size lay out again (#209).
+        let moving = self.drag.is_some();
         let body_of = |view: AnyView| -> AnyElement {
             if moving {
                 view.cached(StyleRefinement::default().size_full())
@@ -5175,7 +5123,17 @@ impl Shell {
             // A pane you aren't using (in a grid, not the focused one): its empty box is one row.
             let idle = self.focused.as_deref() != Some(pane.id.as_str())
                 && self.solo_pane().as_deref() != Some(pane.id.as_str());
-            view.update(cx, |v, cx| v.set_idle_pane(idle, cx));
+            let room = self.pane_room(&pane.id, cx).map(|r| {
+                let bar = tabs::BAR * self.zoom_scale();
+                let under = self.drawer_takes(pane, f32::from(r.height));
+                size(r.width, r.height - px(bar + under))
+            });
+            view.update(cx, |v, cx| {
+                v.set_idle_pane(idle, cx);
+                if let Some(room) = room {
+                    v.set_room(room);
+                }
+            });
             let as_drawn = self.chats_as_drawn && self.terms_as_drawn;
             let body = if as_drawn {
                 drawn_as(view.into(), true)
@@ -5495,7 +5453,6 @@ impl Render for Shell {
         let strip = self.frame_strip(window, cx);
         let top_row = self.top_row(window, cx);
         let update_bar = self.live_bars(window, cx);
-        self.step_panel(window);
         let grid = self.grid(window, cx);
         // A page (Settings, Usage, Running…) rises in as it opens (`refresh-rise`, 180ms
         // ui-ease, 4px); the panes don't move.
@@ -5668,8 +5625,7 @@ impl Render for Shell {
                                             .flex_1()
                                             .min_w(px(0.))
                                             .h_full()
-                                            .child(grid)
-                                            .children(self.tool.shield()),
+                                            .child(grid),
                                     )
                                     .children(changes),
                             ),

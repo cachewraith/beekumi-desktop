@@ -57,7 +57,7 @@ impl Geo {
         let (rects, watch) = (self.rects.clone(), self.watch.clone());
         canvas(
             |_, _, _| {},
-            move |bounds, _, window, _| {
+            move |bounds, _, window, cx| {
                 let mut r = rects.get();
                 let slot = match part {
                     Part::Pane => &mut r.pane,
@@ -69,7 +69,7 @@ impl Geo {
                     *slot = bounds;
                     rects.set(r);
                     if watch.get() {
-                        window.refresh();
+                        crate::page::redraw_soon(window, cx);
                     }
                 }
             },

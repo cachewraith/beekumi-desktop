@@ -134,13 +134,21 @@ fn measure(cell: Rc<Cell<f32>>) -> impl IntoElement {
 }
 
 impl ChatView {
-    /// Once a frame, before the box is built: heads for folded or open. A chat that was not
-    /// drawn the frame before (just opened, switched to, back from another page) is there at
-    /// once.
-    pub(super) fn step_box(&mut self, folded: bool, window: &mut Window, cx: &mut Context<Self>) {
+    /// Once a frame: a chat that was not drawn the frame before (just opened, switched to, back
+    /// from another page) is there at once, with nothing in it on its way (#310).
+    pub(super) fn step_fresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mut fresh = false;
-        let key = SharedString::from(format!("box-fold-{}", self.pane_id));
+        let key = SharedString::from(format!("fresh-{}", self.pane_id));
         window.use_keyed_state(key, cx, |_, _| fresh = true);
+        self.came_back = fresh;
+        if let Some((side, _)) = self.side.as_ref().filter(|_| fresh) {
+            side.update(cx, |s, _| s.came_back = true);
+        }
+    }
+
+    /// Once a frame, before the box is built: heads for folded or open.
+    pub(super) fn step_box(&mut self, folded: bool, window: &mut Window) {
+        let fresh = self.came_back;
         let (now, to) = (Instant::now(), if folded { 0. } else { 1. });
         let dur = crate::motion::ms(BOX_MS).unwrap_or_default();
         // The chips' lists go with their chips, moving or not.

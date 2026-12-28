@@ -120,6 +120,8 @@ pub enum SideEvent {
 pub struct SideChat {
     /// Its session's pane id (`<pane>-side`): element ids and motion keys.
     key: String,
+    /// It was out of sight with its chat and is back: nothing fades in.
+    pub(super) came_back: bool,
     /// The CLI and its account's name, for the working line and the question card.
     logo: (String, String),
     focus: FocusHandle,
@@ -172,6 +174,7 @@ impl SideChat {
         window.focus(&composer.focus_handle(cx), cx);
         let mut side = SideChat {
             key,
+            came_back: false,
             logo,
             focus: cx.focus_handle(),
             setup,
@@ -840,6 +843,10 @@ impl CardHost for SideChat {
     }
 }
 
+/// The panel (`.sc-panel`): this wide, and at most this share of the chat.
+pub(super) const PANEL_W: f32 = 360.;
+pub(super) const PANEL_MOST: f32 = 0.6;
+
 /// The side chat's box width (`.sc-panel` 360px, `.sc-foot` 10px sides).
 const SIDE_BOX_W: f32 = 340.;
 
@@ -854,6 +861,7 @@ const GAP: f32 = 6.;
 
 impl Render for SideChat {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let _there = crate::motion::still_when(std::mem::take(&mut self.came_back));
         cards::fit_verbs(window, cx);
         let theme = cx.theme().clone();
         let busy = self.thread.busy;
@@ -1159,8 +1167,8 @@ impl Render for SideChat {
             .aria_label(t!("Side chat"))
             .track_focus(&self.focus)
             .flex_none()
-            .w(cpx(360.))
-            .max_w(relative(0.6))
+            .w(cpx(PANEL_W))
+            .max_w(relative(PANEL_MOST))
             .h_full()
             .flex()
             .flex_col()

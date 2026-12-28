@@ -391,6 +391,19 @@ impl ChatView {
         self.first.tall = first;
     }
 
+    /// The room it is about to be drawn in: the rows of a low pane get what it grew by.
+    pub(super) fn first_room(&mut self, room: Size<Pixels>) {
+        let mut root = self.first.root.get();
+        let more = room.height - root.size.height;
+        if root.size.height > px(0.) {
+            let mut rows = self.first.rows_at.get();
+            rows.size.height += more;
+            self.first.rows_at.set(rows);
+        }
+        root.size = room;
+        self.first.root.set(root);
+    }
+
     /// The chat's size as last drawn (0 before the first frame).
     fn first_size(&self) -> Size<f32> {
         let b = self.first.root.get();
