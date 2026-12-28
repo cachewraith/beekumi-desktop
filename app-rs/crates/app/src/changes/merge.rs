@@ -85,7 +85,7 @@ fn read_work(cwd: &Path, pr: &PrView) -> Result<PrWork, String> {
 
 fn method_label(m: MergeMethod) -> &'static str {
     match m {
-        MergeMethod::Merge => t!("Merge commit"),
+        MergeMethod::Merge | MergeMethod::Chosen => t!("Merge commit"),
         MergeMethod::Squash => t!("Squash"),
         MergeMethod::Rebase => t!("Rebase"),
     }
@@ -93,7 +93,7 @@ fn method_label(m: MergeMethod) -> &'static str {
 
 fn confirm_label(m: MergeMethod) -> &'static str {
     match m {
-        MergeMethod::Merge => t!("Merge"),
+        MergeMethod::Merge | MergeMethod::Chosen => t!("Merge"),
         MergeMethod::Squash => t!("Squash and merge"),
         MergeMethod::Rebase => t!("Rebase and merge"),
     }
@@ -249,7 +249,7 @@ impl ChangesPanel {
         })
     }
 
-    /// Next to Open on GitHub: Mark ready for review, and Close or Reopen.
+    /// Next to Open on GitHub (or its server): Mark ready for review, and Close or Reopen.
     pub(super) fn state_buttons(&self, p: &Pal, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Some(f) = self.review.merge.work().map(|w| &w.facts) else {
             return vec![];
@@ -276,12 +276,7 @@ impl ChangesPanel {
         let error = m.error.clone().map(|e| ui::hint(e, true, p));
         let w = match m.work.as_ref().and_then(|l| l.value.as_ref()) {
             None => {
-                let wait = ui::hint(
-                    t!("Asking GitHub about threads and merging\u{2026}"),
-                    false,
-                    p,
-                );
-                return Some(wait);
+                return Some(ui::hint(self.asking_work(), false, p));
             }
             Some(Err(e)) => {
                 let why = t!("Its threads and merge state could not be read: {e}", e = e);

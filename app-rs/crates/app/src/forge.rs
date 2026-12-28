@@ -5,7 +5,7 @@
 use std::path::Path;
 
 use beekumi_git::{gh_cli, Forge, GhForge, GitCli, LOG_BUFFER};
-use beekumi_tasks::{forge_of, Integrations};
+use beekumi_tasks::{forge_of, new_place, Integrations, Place};
 
 /// GitHub through `gh`, found on `path` (None: the PATH the app runs with, the login shell's).
 fn github(path: Option<String>) -> GhForge<'static> {
@@ -21,4 +21,9 @@ fn github(path: Option<String>) -> GhForge<'static> {
 /// The one the repository in `cwd` is on.
 pub fn of(cwd: &Path) -> Result<Box<dyn Forge>, String> {
     forge_of(&Integrations::open(), GitCli::default(), github(None), cwd)
+}
+
+/// What it is called, for the screens' words.
+pub fn place(cwd: &Path) -> Place {
+    new_place(&Integrations::open(), &GitCli::default(), cwd)
 }

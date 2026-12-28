@@ -600,5 +600,7 @@
   "Type your server’s address, like {example}.": "Error under the address field of a Gitea server",
   "This repository’s server isn’t connected. Connect it in Settings → Integrations.": "The repository’s remote is on a Gitea server nobody connected",
   "Pull requests open for GitHub, GitLab and Gitea remotes only. If {host} is a Gitea server, connect it in Settings → Integrations.": "{host}: the server in the remote’s address",
-  "This repository isn’t on GitHub or a connected server. If its server is a Gitea, connect it in Settings → Integrations.": "Why the Tasks list has no issues of the repository"
+  "This repository isn’t on GitHub or a connected server. If its server is a Gitea, connect it in Settings → Integrations.": "Why the Tasks list has no issues of the repository",
+  "the method chosen for it": "In “Merges by itself with {words} when …”: a Gitea server doesn’t say which method was picked",
+  "It has conflicts with {base}, or the server is still checking it.": "After “Merge is off.”: a Gitea server doesn’t say which of the two it is"
 }

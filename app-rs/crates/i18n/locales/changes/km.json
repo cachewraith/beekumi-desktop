@@ -327,5 +327,7 @@
   "No chat yet": "មិនទាន់មានការជជែក",
   "This Gitea server isn’t connected, so this opens its compare page instead. Connect it in Settings → Integrations to make pull requests here.": "server Gitea នេះមិនទាន់ភ្ជាប់ទេ ដូច្នេះវាបើកទំព័រប្រៀបធៀបជំនួស។ ភ្ជាប់វាក្នុង «ការកំណត់» → «សមាហរណកម្ម» ដើម្បីបង្កើត pull request នៅទីនេះ។",
   "This repository is on a Gitea server that isn’t connected. Connect it in Settings → Integrations to see {issues} here.": "repository នេះនៅលើ server Gitea ដែលមិនទាន់ភ្ជាប់។ ភ្ជាប់វាក្នុង «ការកំណត់» → «សមាហរណកម្ម» ដើម្បីមើល {issues} នៅទីនេះ។",
-  "This repository isn’t on GitHub or a connected server. If its server is a Gitea, connect it in Settings → Integrations to see {issues} here.": "repository នេះមិននៅលើ GitHub ឬ server ដែលបានភ្ជាប់ទេ។ បើ server របស់វាជា Gitea ភ្ជាប់វាក្នុង «ការកំណត់» → «សមាហរណកម្ម» ដើម្បីមើល {issues} នៅទីនេះ។"
+  "This repository isn’t on GitHub or a connected server. If its server is a Gitea, connect it in Settings → Integrations to see {issues} here.": "repository នេះមិននៅលើ GitHub ឬ server ដែលបានភ្ជាប់ទេ។ បើ server របស់វាជា Gitea ភ្ជាប់វាក្នុង «ការកំណត់» → «សមាហរណកម្ម» ដើម្បីមើល {issues} នៅទីនេះ។",
+  "Asking {name}…": "កំពុងសួរ {name}…",
+  "Asking {name} about threads and merging…": "កំពុងសួរ {name} អំពីការពិភាក្សា និងការ merge…"
 }

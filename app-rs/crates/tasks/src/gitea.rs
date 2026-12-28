@@ -5,7 +5,8 @@
 //! cut, cleaned, and without the token should it be echoed.
 //!
 //! `remote.rs` says which connected server a folder's remote is on, `pulls.rs` is the `Forge`
-//! the screens ask.
+//! the screens ask (with `pr_work.rs` and `checks.rs`). Servers differ in what they can do: [`Version`] says it, and what one can't do
+//! isn't offered.
 
 use std::sync::OnceLock;
 
@@ -17,6 +18,8 @@ use serde_json::Value;
 use crate::http::{common, Fail, Http, Request, Response};
 use crate::line;
 
+mod checks;
+mod pr_work;
 mod pulls;
 pub(crate) mod remote;
 
@@ -48,6 +51,8 @@ impl Version {
 pub(crate) struct Server {
     /// `https://git.example.com/gitea`, without a last `/`.
     pub base: String,
+    /// The login the token belongs to; '' before it is known.
+    pub me: String,
     token: Secret,
     http: Http,
     version: OnceLock<Version>,
@@ -60,9 +65,10 @@ struct Page {
 }
 
 impl Server {
-    pub fn new(base: &str, token: Secret, http: Http) -> Server {
+    pub fn new(base: &str, me: &str, token: Secret, http: Http) -> Server {
         Server {
             base: base.into(),
+            me: me.into(),
             token,
             http,
             version: OnceLock::new(),
@@ -110,6 +116,15 @@ impl Server {
         self.json(&self.send(None, path, None)?)
     }
 
+    /// The same, None where there is nothing (404).
+    fn find(&self, path: &str) -> Result<Option<Value>, Fail> {
+        match self.get(path) {
+            Ok(v) => Ok(Some(v)),
+            Err(Fail::NotFound) => Ok(None),
+            Err(f) => Err(f),
+        }
+    }
+
     fn page(&self, path: &str, page: usize) -> Result<Page, Fail> {
         let r = self.send(None, &format!("{path}&limit={PER_PAGE}&page={page}"), None)?;
         Ok(Page {
@@ -146,6 +161,30 @@ impl Server {
 
     fn post(&self, path: &str, body: &Value) -> Result<Value, Fail> {
         self.json(&self.send(None, path, Some(body))?)
+    }
+
+    /// Another verb: a change, or taking one back.
+    fn change(&self, verb: &'static str, path: &str, body: Option<&Value>) -> Result<(), Fail> {
+        self.send(Some(verb), path, body).map(|_| ())
+    }
+
+    /// An answer that is no JSON: a log.
+    fn text(&self, path: &str) -> Result<String, Fail> {
+        Ok(self.send(None, path, None)?.body)
+    }
+
+    /// Reads what happened on an issue (`path` with a `?`), the oldest first. Its pages can be
+    /// short, and the count it gives is the page's own, so only an empty one is the end.
+    fn history(&self, path: &str, pages: usize, mut each: impl FnMut(&Value)) -> Result<(), Fail> {
+        for page in 1..=pages {
+            let p = self.page(path, page)?;
+            let rows = list(&p.rows);
+            rows.iter().for_each(&mut each);
+            if rows.is_empty() {
+                break;
+            }
+        }
+        Ok(())
     }
 
     /// Who the token belongs to.
@@ -253,6 +292,28 @@ fn enc(s: &str) -> String {
     out
 }
 
+/// A time as the server says it (in its own zone) as `2026-12-28T03:14:51Z`, so that two can be
+/// compared as text; '' for anything else, and for Gitea's "never" (the year 1 or 1970).
+fn utc(v: &Value) -> String {
+    v.as_str()
+        .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+        .filter(|t| t.timestamp() > 0)
+        .map(|t| {
+            t.with_timezone(&chrono::Utc)
+                .format("%Y-%m-%dT%H:%M:%SZ")
+                .to_string()
+        })
+        .unwrap_or_default()
+}
+
+fn name(v: &Value) -> String {
+    line(v.as_str().unwrap_or(""), NAME_MAX)
+}
+
+fn list(v: &Value) -> &[Value] {
+    v.as_array().map(Vec::as_slice).unwrap_or(&[])
+}
+
 /// `owner/name` in the characters Gitea allows: it goes into a path as it is.
 fn is_repo(s: &str) -> bool {
     beekumi_core::event_job::is_repo(s)
@@ -261,6 +322,7 @@ fn is_repo(s: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn versions_compare_across_both_schemes_and_forgejo() {
@@ -283,6 +345,21 @@ mod tests {
         let old = "token does not have at least one of required scope(s): [read:issue]";
         assert_eq!(missing_scope(old).as_deref(), Some("issue: Read"));
         assert_eq!(missing_scope("user should be an owner"), None);
+    }
+
+    #[test]
+    fn times_of_every_zone_compare_as_text() {
+        assert_eq!(
+            utc(&json!("2026-12-28T10:14:51+07:00")),
+            "2026-12-28T03:14:51Z"
+        );
+        for none in [
+            json!(null),
+            json!("0001-01-01T00:00:00Z"),
+            json!("1970-01-01T00:00:00Z"),
+        ] {
+            assert_eq!(utc(&none), "");
+        }
     }
 
     #[test]

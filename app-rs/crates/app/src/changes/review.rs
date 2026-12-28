@@ -96,6 +96,7 @@ pub struct Review {
     pub(super) fix: super::checks::Fix,
     pub(super) threads: super::threads::Threads,
     pub(super) merge: super::merge::Merge,
+    pub(super) place: super::place::Where,
 }
 
 impl Review {
@@ -112,6 +113,7 @@ impl Review {
             fix: Default::default(),
             threads: Default::default(),
             merge: Default::default(),
+            place: Default::default(),
         }
     }
 
@@ -120,6 +122,7 @@ impl Review {
         self.fix.reset();
         self.threads.reset();
         self.merge.reset();
+        self.place = Default::default();
     }
 
     /// The pull request on screen and the key it was asked under.
@@ -183,8 +186,10 @@ fn pr_slot(p: &mut ChangesPanel) -> &mut Option<Load<Result<PrLookup, String>>> 
 
 impl ChangesPanel {
     pub(super) fn ensure_review(&mut self, cx: &mut Context<Self>) {
+        self.ensure_place(cx);
         let cwd = self.cwd.clone();
-        let base = format!("{}:{}", cwd.display(), self.nonce);
+        let made = super::place::connected(cx);
+        let base = format!("{}:{}:{made}", cwd.display(), self.nonce);
         match self.tab {
             super::Tab::Pr => {
                 let key = format!("{base}:{:?}:{}", self.status.branch, self.review.pr_nonce);
@@ -235,6 +240,8 @@ impl ChangesPanel {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        // A server connected in Settings since: nothing when nothing changed.
+        self.ensure_review(cx);
         let page = |text: String| {
             div()
                 .flex_1()
@@ -243,7 +250,7 @@ impl ChangesPanel {
                 .into_any_element()
         };
         let Some(r) = self.review.pr.as_ref().and_then(|l| l.value.as_ref()) else {
-            return page(t!("Asking GitHub\u{2026}").into());
+            return page(self.asking());
         };
         let lookup = match r {
             Err(e) => return page(e.clone()),
@@ -269,7 +276,7 @@ impl ChangesPanel {
         let url = url.to_string();
         let tip = SharedString::from(url.clone());
         Some(
-            ui::btn(id, t!("Open on GitHub"), Btn::Plain, true, p)
+            ui::btn(id, self.open_label(), Btn::Plain, true, p)
                 .tooltip(move |window, cx| crate::tooltip::tip(tip.clone()).build(window, cx))
                 .on_click(move |_, _, cx| cx.open_url(&url)),
         )

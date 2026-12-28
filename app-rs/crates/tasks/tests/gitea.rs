@@ -3,6 +3,8 @@
 
 #[path = "gitea/fake.rs"]
 mod fake;
+#[path = "gitea/pulls.rs"]
+mod pulls;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -12,7 +14,7 @@ use beekumi_git::{Forge, GhForge, GhState, GitError, GitRunner};
 use beekumi_secrets::Store;
 use beekumi_tasks::{forge_of, new_place, ureq_http, Integrations};
 use fake::{Fake, TOKEN};
-use serde_json::json;
+use serde_json::{json, Value};
 use tempfile::TempDir;
 
 const GITEA: TaskSource = TaskSource::Gitea;

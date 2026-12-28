@@ -367,7 +367,7 @@ impl Integrations {
         let source = TaskSource::Gitea;
         let base = gitea_base(address)?;
         let token = Secret::parse(token)?;
-        let server = Server::new(&base, token.clone(), self.http.clone());
+        let server = Server::new(&base, "", token.clone(), self.http.clone());
         let seen = server.version().and_then(|_| {
             let who = server.login()?;
             Ok((who, server.look_around()?))
@@ -403,7 +403,7 @@ impl Integrations {
 
     pub(crate) fn server(&self, c: &Connection) -> Result<Server, Fail> {
         let token = self.token(c)?;
-        Ok(Server::new(&c.base, token, self.http.clone()))
+        Ok(Server::new(&c.base, &c.who, token, self.http.clone()))
     }
 
     /// Remembers an SSH address of a server, found on a remote of it.

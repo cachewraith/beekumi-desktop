@@ -31,7 +31,7 @@ struct State {
 pub struct Fake {
     /// `http://127.0.0.1:port/path`.
     pub base: String,
-    under: String,
+    pub under: String,
     state: Arc<Mutex<State>>,
 }
 
@@ -69,7 +69,6 @@ impl Fake {
         self.answer(what, 200, body)
     }
 
-    #[allow(dead_code)]
     pub fn text(&self, what: &str, body: &str) -> &Fake {
         let mut s = self.state.lock().unwrap();
         s.texts.insert(what.into(), body.into());
@@ -190,7 +189,13 @@ impl Fake {
                 } else {
                     json!(rows)
                 };
-                let more = format!("x-total-count: {}\r\n", rows.len());
+                // A timeline counts the page only.
+                let all = if path.ends_with("/timeline") {
+                    page.as_array().map_or(0, Vec::len)
+                } else {
+                    rows.len()
+                };
+                let more = format!("x-total-count: {all}\r\n");
                 http(*status, &more, &page.to_string())
             }
             Value::Null => http(*status, "", ""),

@@ -313,5 +313,7 @@
   "No chat yet": "Changes panel, Tasks: heading over the issues without a chat, under “In a chat”",
   "This Gitea server isn’t connected, so this opens its compare page instead. Connect it in Settings → Integrations to make pull requests here.": "Note over the question whether to open the page in the browser",
   "This repository is on a Gitea server that isn’t connected. Connect it in Settings → Integrations to see {issues} here.": "{issues}: “issues” or “the pull request”",
-  "This repository isn’t on GitHub or a connected server. If its server is a Gitea, connect it in Settings → Integrations to see {issues} here.": "{issues}: “issues” or “the pull request”"
+  "This repository isn’t on GitHub or a connected server. If its server is a Gitea, connect it in Settings → Integrations to see {issues} here.": "{issues}: “issues” or “the pull request”",
+  "Asking {name}…": "{name}: a Gitea server’s address",
+  "Asking {name} about threads and merging…": "{name}: a Gitea server’s address"
 }

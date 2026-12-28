@@ -327,5 +327,7 @@
   "No chat yet": "Belum ada chat",
   "This Gitea server isn’t connected, so this opens its compare page instead. Connect it in Settings → Integrations to make pull requests here.": "Server Gitea ini belum terhubung, jadi ini membuka halaman perbandingannya. Hubungkan di Pengaturan → Integrasi untuk membuat pull request di sini.",
   "This repository is on a Gitea server that isn’t connected. Connect it in Settings → Integrations to see {issues} here.": "Repositori ini ada di server Gitea yang belum terhubung. Hubungkan di Pengaturan → Integrasi untuk melihat {issues} di sini.",
-  "This repository isn’t on GitHub or a connected server. If its server is a Gitea, connect it in Settings → Integrations to see {issues} here.": "Repositori ini tidak ada di GitHub atau server yang terhubung. Jika servernya Gitea, hubungkan di Pengaturan → Integrasi untuk melihat {issues} di sini."
+  "This repository isn’t on GitHub or a connected server. If its server is a Gitea, connect it in Settings → Integrations to see {issues} here.": "Repositori ini tidak ada di GitHub atau server yang terhubung. Jika servernya Gitea, hubungkan di Pengaturan → Integrasi untuk melihat {issues} di sini.",
+  "Asking {name}…": "Menanyakan ke {name}…",
+  "Asking {name} about threads and merging…": "Menanyakan utas dan merge ke {name}…"
 }

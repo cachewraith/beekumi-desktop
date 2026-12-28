@@ -608,5 +608,7 @@
   "Type your server’s address, like {example}.": "Ketik alamat server Anda, seperti {example}.",
   "This repository’s server isn’t connected. Connect it in Settings → Integrations.": "Server repositori ini belum terhubung. Hubungkan di Pengaturan → Integrasi.",
   "Pull requests open for GitHub, GitLab and Gitea remotes only. If {host} is a Gitea server, connect it in Settings → Integrations.": "Pull request hanya bisa dibuka untuk remote GitHub, GitLab, dan Gitea. Jika {host} adalah server Gitea, hubungkan di Pengaturan → Integrasi.",
-  "This repository isn’t on GitHub or a connected server. If its server is a Gitea, connect it in Settings → Integrations.": "Repositori ini tidak ada di GitHub atau server yang terhubung. Jika servernya Gitea, hubungkan di Pengaturan → Integrasi."
+  "This repository isn’t on GitHub or a connected server. If its server is a Gitea, connect it in Settings → Integrations.": "Repositori ini tidak ada di GitHub atau server yang terhubung. Jika servernya Gitea, hubungkan di Pengaturan → Integrasi.",
+  "the method chosen for it": "metode yang dipilih untuknya",
+  "It has conflicts with {base}, or the server is still checking it.": "Ada konflik dengan {base}, atau server masih memeriksanya."
 }

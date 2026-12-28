@@ -36,8 +36,8 @@ pub use checkpoint::{
     Snapshot, Unavailable, CHECKPOINTS_KEPT,
 };
 pub use checks::{
-    about_pr, actions_job, failed_checks_message, fix_checks, FailedCheck, FailedLog, FixMessage,
-    LOG_BUFFER, LOG_CHARS_MAX, LOG_LINES_MAX,
+    about_pr, actions_job, failed_checks_message, fix_checks, fix_message, plain_log_end,
+    FailedCheck, FailedLog, FixMessage, Step, LOG_BUFFER, LOG_CHARS_MAX, LOG_LINES_MAX,
 };
 pub use cleanup::{cleanup_keep_reason, cleanup_worktree, now_ms};
 pub use clone::{clone_repo, repo_dir_name, valid_clone_url, Cloned, CLONE_URL_MAX};
@@ -58,7 +58,7 @@ pub use git::*;
 pub use history::{git_log, git_show, parse_log, GitCommit, GitLog, GitShow, LOG_PAGE};
 pub use merge::{
     can_merge_later, merge_block, merge_question, pr_step, pr_work, MergeAsk, MergeFacts,
-    MergeMethod, PrStep, PrWork,
+    MergeMethod, PrStep, PrWork, NOT_MERGEABLE,
 };
 pub use pr::{
     branch_and_base, create_pull_request, default_base, fill_draft, gh_cli, parse_pr_url,

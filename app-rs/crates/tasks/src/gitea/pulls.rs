@@ -1,23 +1,26 @@
 //! The `Forge` of a repository on a connected Gitea server (#307): making a pull request, and
-//! the folder's own one. Links are made from the server's
+//! the folder's own one with its reviews, comments and checks. Links are made from the server's
 //! address as the user connected it, not from what it calls itself: behind a proxy that can be
 //! another one.
 
 use std::path::Path;
 
 use beekumi_git::{
-    fill_draft, push_for_pr, FixMessage, Forge, GhState, GitRunner, Look, Polled, PrCheck,
-    PrCreated, PrDraft, PrLookup, PrRequest, PrStep, PrView, PrWork,
+    fill_draft, push_for_pr, CheckState, FixMessage, Forge, GhComment, GhState, GitRunner, Look,
+    Polled, PrCheck, PrCreated, PrDraft, PrLookup, PrRequest, PrReview, PrState, PrStep, PrView,
+    PrWork, GH_BODY_MAX, GH_COMMENT_MAX, GH_ROWS_MAX, GH_TITLE_MAX,
 };
 use beekumi_i18n::t;
 use serde_json::{json, Value};
 
-use super::Server;
+use super::{checks, list, name, pr_work, utc, Server};
 use crate::http::Fail;
+use crate::{line, text};
 
 /// Pages of open and of closed pull requests looked through for the branch's.
 const OPEN_PAGES: usize = 10;
 const CLOSED_PAGES: usize = 2;
+const STATUS_PAGES: usize = 4;
 /// What marks a draft: Gitea's own words for it, unless a server's admin chose others.
 const WIP: &str = "WIP: ";
 const WIP_MARKS: [&str; 2] = ["wip:", "[wip]"];
@@ -39,11 +42,60 @@ pub(super) fn ready_title(title: &str) -> Option<&str> {
     })
 }
 
+pub(super) fn is_draft(pr: &Value) -> bool {
+    // Servers before 1.22 say it only in the title.
+    pr["draft"]
+        .as_bool()
+        .unwrap_or_else(|| ready_title(pr["title"].as_str().unwrap_or("")).is_some())
+}
+
 /// Whether `pr` is of `branch` in this repository, not of a branch of that name in a fork.
 fn is_of(pr: &Value, branch: &str) -> bool {
     let (head, base) = (&pr["head"], &pr["base"]);
     // The label keeps the name when the branch is deleted.
     (head["ref"] == branch || head["label"] == branch) && head["repo_id"] == base["repo_id"]
+}
+
+/// What the reviews come to: a request for changes that stands, or an approval.
+pub(super) fn decision(reviews: &[Value]) -> Option<&'static str> {
+    let mut last: Vec<(&str, &str)> = vec![];
+    for r in reviews {
+        let state = r["state"].as_str().unwrap_or("");
+        if r["dismissed"] == true || !matches!(state, "APPROVED" | "REQUEST_CHANGES") {
+            continue;
+        }
+        let who = r["user"]["login"].as_str().unwrap_or("");
+        last.retain(|(w, _)| *w != who);
+        last.push((who, state));
+    }
+    if last.iter().any(|(_, s)| *s == "REQUEST_CHANGES") {
+        Some("changes-requested")
+    } else {
+        (!last.is_empty()).then_some("approved")
+    }
+}
+
+fn review(r: &Value) -> Option<PrReview> {
+    let state = match r["state"].as_str()? {
+        _ if r["dismissed"] == true => "dismissed",
+        "APPROVED" => "approved",
+        "REQUEST_CHANGES" => "changes-requested",
+        "PENDING" => "pending",
+        "COMMENT" => "commented",
+        // Someone was asked for a review: not one yet.
+        _ => return None,
+    };
+    Some(PrReview {
+        author: name(&r["user"]["login"]),
+        state: state.into(),
+        body: text(r["body"].as_str().unwrap_or(""), GH_COMMENT_MAX),
+        at: utc(&r["submitted_at"]),
+    })
+}
+
+/// The newest rows of a list that has the oldest first.
+fn newest(all: &[Value]) -> &[Value] {
+    &all[all.len().saturating_sub(GH_ROWS_MAX)..]
 }
 
 impl<'a> Gitea<'a> {
@@ -91,6 +143,112 @@ impl<'a> Gitea<'a> {
         Ok(None)
     }
 
+    /// A check's page: Actions gives it without the server (`/owner/name/actions/runs/1/jobs/2`).
+    pub(super) fn check_link(&self, url: &str) -> Option<String> {
+        if url.starts_with('/') && !url.starts_with("//") {
+            let ours = format!("/{}/", self.repo.to_ascii_lowercase());
+            // With the server's own path before it or not.
+            let at = url.to_ascii_lowercase().find(&ours)?;
+            let rest = &url[at + ours.len() - 1..];
+            let plain = !rest.contains(|c: char| c.is_whitespace() || c.is_control());
+            return plain.then(|| self.page(rest));
+        }
+        beekumi_git::safe_url(url, false).or_else(|| {
+            // A server on this computer, over http.
+            let here = url.starts_with(&self.page("/"));
+            (here && !url.contains(|c: char| c.is_whitespace() || c.is_control()))
+                .then(|| url.to_string())
+        })
+    }
+
+    /// The newest status of each check of a commit, as the server gives them.
+    pub(super) fn statuses(&self, sha: &str) -> Result<Vec<Value>, Fail> {
+        let mut out: Vec<Value> = vec![];
+        for page in 1..=STATUS_PAGES {
+            let p = self
+                .server
+                .get(&self.at(&format!("/commits/{sha}/status?limit=50&page={page}")))?;
+            let rows = list(&p["statuses"]);
+            out.extend(rows.iter().cloned());
+            let total = p["total_count"].as_u64().unwrap_or(0) as usize;
+            if rows.is_empty() || out.len() >= total {
+                break;
+            }
+        }
+        Ok(out)
+    }
+
+    pub(super) fn check(&self, s: &Value) -> PrCheck {
+        // `state` before it was called `status`.
+        let state = s["status"].as_str().or(s["state"].as_str()).unwrap_or("");
+        PrCheck {
+            name: name(&s["context"]),
+            state: match state {
+                "success" => CheckState::Pass,
+                "failure" | "error" => CheckState::Fail,
+                "skipped" => CheckState::Skipped,
+                "warning" => CheckState::Neutral,
+                _ => CheckState::Pending,
+            },
+            url: self.check_link(s["target_url"].as_str().unwrap_or("")),
+        }
+    }
+
+    /// Every review, the oldest first.
+    pub(super) fn reviews(&self, number: u64) -> Result<Vec<Value>, Fail> {
+        let mut all = vec![];
+        self.server.rows(
+            &self.at(&format!("/pulls/{number}/reviews?")),
+            OPEN_PAGES,
+            |r| {
+                all.push(r.clone());
+                true
+            },
+        )?;
+        Ok(all)
+    }
+
+    fn view(&self, pr: &Value) -> Result<PrView, Fail> {
+        let number = pr["number"].as_u64().ok_or(Fail::NotIt)?;
+        let sha = checks::sha(&pr["head"]["sha"]).ok_or(Fail::NotIt)?;
+        let checks = self.statuses(&sha)?;
+        let reviews = self.reviews(number)?;
+        let said = self
+            .server
+            .get(&self.at(&format!("/issues/{number}/comments")))?;
+        let state = if pr["merged"] == true {
+            PrState::Merged
+        } else if pr["state"] == "closed" {
+            PrState::Closed
+        } else if is_draft(pr) {
+            PrState::Draft
+        } else {
+            PrState::Open
+        };
+        Ok(PrView {
+            number,
+            title: line(pr["title"].as_str().unwrap_or(""), GH_TITLE_MAX),
+            body: text(pr["body"].as_str().unwrap_or(""), GH_BODY_MAX),
+            state,
+            url: self.pr_page(number),
+            head: name(&pr["head"]["label"]),
+            base: name(&pr["base"]["ref"]),
+            review_decision: decision(&reviews).map(String::from),
+            // "Not mergeable" is also what a server says that hasn't worked it out yet.
+            mergeable: (pr["mergeable"] == true).then(|| "mergeable".into()),
+            checks: checks.iter().map(|s| self.check(s)).collect(),
+            reviews: newest(&reviews).iter().filter_map(review).collect(),
+            comments: newest(list(&said))
+                .iter()
+                .map(|c| GhComment {
+                    author: name(&c["user"]["login"]),
+                    body: text(c["body"].as_str().unwrap_or(""), GH_COMMENT_MAX),
+                    at: utc(&c["created_at"]),
+                })
+                .collect(),
+        })
+    }
+
     fn make(&self, req: &PrRequest, branch: &str) -> Result<PrCreated, Fail> {
         let title = req.title.trim();
         let title = if req.draft && ready_title(title).is_none() {
@@ -133,31 +291,36 @@ impl Forge for Gitea<'_> {
         super::remote::compare_page(&*self.git, cwd, &self.server.base, &self.repo)
     }
 
-    // Reading and finishing one: as for any remote but GitHub's until then.
-    fn pr_view(&self, _: &Path) -> Result<PrLookup, String> {
+    fn pr_view(&self, cwd: &Path) -> Result<PrLookup, String> {
+        let (branch, _) = beekumi_git::branch_and_base(&*self.git, cwd)?;
+        let pr = self
+            .pr_of(&branch)
+            .and_then(|pr| pr.map(|pr| self.view(&pr)).transpose())
+            .map_err(|f| self.say(f))?;
         Ok(PrLookup {
-            gh: GhState::NotGithub,
-            pr: None,
+            gh: GhState::Ready,
+            pr,
         })
     }
 
-    fn pr_work(&self, _: &Path, _: &PrView) -> Result<PrWork, String> {
-        later()
+    fn pr_work(&self, _: &Path, pr: &PrView) -> Result<PrWork, String> {
+        pr_work::read(self, pr).map_err(|f| self.say(f))
     }
 
-    fn pr_step(&self, _: &Path, _: &str, _: u64, _: &PrStep) -> Result<(), String> {
-        later()
+    fn pr_step(&self, _: &Path, repo: &str, number: u64, step: &PrStep) -> Result<(), String> {
+        pr_work::step(self, repo, number, step)
     }
 
     fn fix_checks(
         &self,
         _: &Path,
-        _: &PrView,
-        _: &[PrCheck],
+        pr: &PrView,
+        checks: &[PrCheck],
     ) -> Result<Result<FixMessage, GhState>, String> {
-        Ok(Err(GhState::NotGithub))
+        checks::fix(self, pr, checks).map(Ok)
     }
 
+    // Threads and events: as for any remote but GitHub's until then.
     fn reply(&self, _: &Path, _: &str, _: &str) -> Result<bool, String> {
         later()
     }
@@ -174,8 +337,8 @@ impl Forge for Gitea<'_> {
         later()
     }
 
-    fn failed_check_text(&self, _: &Path, _: &str, about: &str, check: &str, _: &str) -> String {
-        format!("The check {check} failed on {about}.")
+    fn failed_check_text(&self, _: &Path, _: &str, about: &str, check: &str, link: &str) -> String {
+        checks::one(self, about, check, link)
     }
 }
 
@@ -193,6 +356,8 @@ mod tests {
         assert_eq!(ready_title("[wip] Fix it"), Some("Fix it"));
         assert_eq!(ready_title("Wipe the disk"), None);
         assert_eq!(ready_title("é"), None);
+        assert!(is_draft(&json!({"title": "WIP: x"})));
+        assert!(!is_draft(&json!({"title": "WIP: x", "draft": false})));
     }
 
     #[test]
@@ -202,5 +367,24 @@ mod tests {
         assert!(!is_of(&pr(2), "fix") && !is_of(&pr(1), "main"));
         let gone = json!({"head": {"ref": "refs/pull/4/head", "label": "fix", "repo_id": 1}, "base": {"repo_id": 1}});
         assert!(is_of(&gone, "fix"));
+    }
+
+    #[test]
+    fn the_last_word_of_each_reviewer_counts() {
+        let r = |who: &str, state: &str, gone: bool| json!({"user": {"login": who}, "state": state, "dismissed": gone});
+        let (no, yes) = ("REQUEST_CHANGES", "APPROVED");
+        assert_eq!(decision(&[]), None);
+        assert_eq!(
+            decision(&[r("a", no, false), r("a", yes, false)]),
+            Some("approved")
+        );
+        assert_eq!(
+            decision(&[r("a", yes, false), r("b", no, false)]),
+            Some("changes-requested")
+        );
+        assert_eq!(
+            decision(&[r("a", no, true), r("b", "COMMENT", false)]),
+            None
+        );
     }
 }
