@@ -13,7 +13,7 @@ use beekumi_git::{
 use beekumi_i18n::t;
 use serde_json::{json, Value};
 
-use super::{checks, list, name, pr_work, utc, Server};
+use super::{checks, events, list, name, pr_work, threads, utc, Server};
 use crate::http::Fail;
 use crate::{line, text};
 
@@ -123,6 +123,14 @@ impl<'a> Gitea<'a> {
 
     pub(super) fn pr_page(&self, number: u64) -> String {
         self.page(&format!("/pulls/{number}"))
+    }
+
+    /// `repo` must be this one: `owner/name`, or its whole address as a job names it.
+    fn ours(&self, repo: &str) -> Result<(), String> {
+        if repo.eq_ignore_ascii_case(&self.repo) || repo.eq_ignore_ascii_case(&self.page("")) {
+            return Ok(());
+        }
+        Err(t!("Not a repository.").into())
     }
 
     /// The branch's pull request: an open one, else the last closed or merged.
@@ -320,30 +328,34 @@ impl Forge for Gitea<'_> {
         checks::fix(self, pr, checks).map(Ok)
     }
 
-    // Threads and events: as for any remote but GitHub's until then.
-    fn reply(&self, _: &Path, _: &str, _: &str) -> Result<bool, String> {
-        later()
+    /// Never part of a review the user has yet to submit: a reply here is out at once.
+    fn reply(&self, _: &Path, thread: &str, body: &str) -> Result<bool, String> {
+        threads::reply(self, thread, body).map(|()| false)
     }
 
-    fn resolve(&self, _: &Path, _: &str, _: bool) -> Result<(), String> {
-        later()
+    fn resolve(&self, _: &Path, thread: &str, resolved: bool) -> Result<(), String> {
+        threads::resolve(self, thread, resolved)
     }
 
-    fn poll(&self, _: &Path, _: &str, _: Look, _: &str) -> Result<Polled, String> {
-        later()
+    fn poll(&self, _: &Path, repo: &str, what: Look, since: &str) -> Result<Polled, String> {
+        self.ours(repo)?;
+        match what {
+            Look::Pulls => events::pulls(self, since),
+            Look::Issues => events::issues(self, since),
+            Look::Labelled => events::labelled(self, since),
+            Look::Checks(branches) => events::checks(self, branches, since),
+        }
+        .map_err(|f| self.say(f))
     }
 
-    fn has_write(&self, _: &Path, _: &str, _: &str) -> Result<bool, String> {
-        later()
+    fn has_write(&self, _: &Path, repo: &str, login: &str) -> Result<bool, String> {
+        self.ours(repo)?;
+        events::has_write(self, login)
     }
 
     fn failed_check_text(&self, _: &Path, _: &str, about: &str, check: &str, link: &str) -> String {
         checks::one(self, about, check, link)
     }
-}
-
-fn later<T>() -> Result<T, String> {
-    Err(t!("The project's remote is not on github.com.").into())
 }
 
 #[cfg(test)]

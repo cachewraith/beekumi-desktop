@@ -211,9 +211,7 @@
   "Send all {n} to agent": "Kirim semua {n} ke agen",
   "Hide resolved": "Sembunyikan yang selesai",
   "Show {resolved} resolved": "Tampilkan {resolved} yang selesai",
-  "{more_threads} more threads are on GitHub.": "{more_threads} utas lagi ada di GitHub.",
   "· Not submitted": "· Belum dikirim",
-  "{more} more comments are on GitHub.": "{more} komentar lagi ada di GitHub.",
   "Replying…": "Membalas…",
   "Resolving…": "Menyelesaikan…",
   "Unresolve": "Batalkan selesai",
@@ -329,5 +327,7 @@
   "This repository isn’t on GitHub or a connected server. If its server is a Gitea, connect it in Settings → Integrations to see {issues} here.": "Repositori ini tidak ada di GitHub atau server yang terhubung. Jika servernya Gitea, hubungkan di Pengaturan → Integrasi untuk melihat {issues} di sini.",
   "Asking {name}…": "Menanyakan ke {name}…",
   "Asking {name} about threads and merging…": "Menanyakan utas dan merge ke {name}…",
-  "{label} has no “In progress”": "{label} tidak punya “Dikerjakan”"
+  "{label} has no “In progress”": "{label} tidak punya “Dikerjakan”",
+  "{more_threads} more threads are on {label}.": "{more_threads} utas lagi ada di {label}.",
+  "{more} more comments are on {label}.": "{more} komentar lagi ada di {label}."
 }

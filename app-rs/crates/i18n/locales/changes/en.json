@@ -203,9 +203,7 @@
   "Send all {n} to agent": "Changes panel",
   "Hide resolved": "Changes panel",
   "Show {resolved} resolved": "Changes panel",
-  "{more_threads} more threads are on GitHub.": "Changes panel",
   "· Not submitted": "Changes panel",
-  "{more} more comments are on GitHub.": "Changes panel: explanation",
   "Replying…": "Changes panel",
   "Resolving…": "Changes panel",
   "Unresolve": "Changes panel",
@@ -315,5 +313,7 @@
   "This repository isn’t on GitHub or a connected server. If its server is a Gitea, connect it in Settings → Integrations to see {issues} here.": "{issues}: “issues” or “the pull request”",
   "Asking {name}…": "{name}: a Gitea server’s address",
   "Asking {name} about threads and merging…": "{name}: a Gitea server’s address",
-  "{label} has no “In progress”": "Changes panel, Tasks: {label} is GitHub or Gitea"
+  "{label} has no “In progress”": "Changes panel, Tasks: {label} is GitHub or Gitea",
+  "{more_threads} more threads are on {label}.": "Changes panel. {label}: GitHub or a Gitea server’s address",
+  "{more} more comments are on {label}.": "Changes panel: explanation. {label}: GitHub or a Gitea server’s address"
 }

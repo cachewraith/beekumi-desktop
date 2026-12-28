@@ -610,5 +610,6 @@
   "Pull requests open for GitHub, GitLab and Gitea remotes only. If {host} is a Gitea server, connect it in Settings → Integrations.": "pull request បើកបានតែសម្រាប់ remote របស់ GitHub, GitLab និង Gitea ប៉ុណ្ណោះ។ បើ {host} ជា server Gitea ភ្ជាប់វាក្នុង «ការកំណត់» → «សមាហរណកម្ម»។",
   "This repository isn’t on GitHub or a connected server. If its server is a Gitea, connect it in Settings → Integrations.": "repository នេះមិននៅលើ GitHub ឬ server ដែលបានភ្ជាប់ទេ។ បើ server របស់វាជា Gitea ភ្ជាប់វាក្នុង «ការកំណត់» → «សមាហរណកម្ម»។",
   "the method chosen for it": "វិធីដែលបានជ្រើសសម្រាប់វា",
-  "It has conflicts with {base}, or the server is still checking it.": "វាមានការប៉ះទង្គិចជាមួយ {base} ឬ server កំពុងពិនិត្យវានៅឡើយ។"
+  "It has conflicts with {base}, or the server is still checking it.": "វាមានការប៉ះទង្គិចជាមួយ {base} ឬ server កំពុងពិនិត្យវានៅឡើយ។",
+  "{name} tells only the repository’s admins who has write access. Connect it with an admin’s token, or let anyone’s events start the job.": "{name} ប្រាប់តែអ្នកគ្រប់គ្រង repository ថានរណាមានសិទ្ធិសរសេរ។ ភ្ជាប់វាដោយ token របស់អ្នកគ្រប់គ្រង ឬអនុញ្ញាតឱ្យព្រឹត្តិការណ៍របស់អ្នកណាក៏បានចាប់ផ្តើមការងារ។"
 }

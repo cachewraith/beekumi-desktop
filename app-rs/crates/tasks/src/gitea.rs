@@ -5,8 +5,8 @@
 //! cut, cleaned, and without the token should it be echoed.
 //!
 //! `remote.rs` says which connected server a folder's remote is on, `pulls.rs` is the `Forge`
-//! the screens ask (with `pr_work.rs` and `checks.rs`), `issues.rs` the
-//! `Tracker`. Servers differ in what they can do: [`Version`] says it, and what one can't do
+//! the screens ask (with `pr_work.rs`, `checks.rs`, `threads.rs` and `events.rs`), `issues.rs`
+//! the `Tracker`. Servers differ in what they can do: [`Version`] says it, and what one can't do
 //! isn't offered.
 
 use std::sync::OnceLock;
@@ -20,13 +20,15 @@ use crate::http::{common, Fail, Http, Request, Response};
 use crate::line;
 
 mod checks;
+mod events;
 pub(crate) mod issues;
 mod pr_work;
 mod pulls;
 pub(crate) mod remote;
+mod threads;
 
 pub use issues::issues_of;
-pub use remote::{forge_of, new_place, Place};
+pub use remote::{forge_of, job_forge, new_place, Place};
 
 /// Rows asked of a list at once: a server gives 50 at most unless its admin changed that.
 const PER_PAGE: usize = 50;
@@ -174,6 +176,13 @@ impl Server {
     /// An answer that is no JSON: a log.
     fn text(&self, path: &str) -> Result<String, Fail> {
         Ok(self.send(None, path, None)?.body)
+    }
+
+    /// The server's time now: its events are compared with it, never with this computer's.
+    fn clock(&self) -> Result<String, Fail> {
+        let date = self.send(None, "/version", None)?.date;
+        let date = date.and_then(|d| chrono::DateTime::parse_from_rfc2822(&d).ok());
+        Ok(utc(&date.ok_or(Fail::NotIt)?.to_rfc3339().into()))
     }
 
     /// Reads what happened on an issue (`path` with a `?`), the oldest first. Its pages can be

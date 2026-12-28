@@ -115,11 +115,7 @@ impl Hub for Tools<'_> {
         repo: &str,
         folder: Option<&Path>,
     ) -> Result<(String, Box<dyn Forge + '_>), String> {
-        let repo = match folder {
-            _ if !repo.is_empty() => repo.to_string(),
-            Some(cwd) => beekumi_git::repo_of_folder(self.git, cwd)?,
-            None => return Err(no_folder()),
-        };
+        let repo = github_name(self.git, repo, folder)?;
         Ok((repo, Box::new(GhForge::over(self.git, self.gh))))
     }
 
@@ -128,9 +124,17 @@ impl Hub for Tools<'_> {
     }
 }
 
-/// Why a job that names no repository has none.
-pub fn no_folder() -> String {
-    t!("Set the repository: the project has no folder on this computer.").into()
+/// The `owner/name` on GitHub a job is about: `repo`, or the folder's own when that is empty.
+pub fn github_name(
+    git: &dyn GitRunner,
+    repo: &str,
+    folder: Option<&Path>,
+) -> Result<String, String> {
+    match folder {
+        _ if !repo.is_empty() => Ok(repo.into()),
+        Some(cwd) => beekumi_git::repo_of_folder(git, cwd),
+        None => Err(t!("Set the repository: the project has no folder on this computer.").into()),
+    }
 }
 
 /// A job and its project's folder on this computer, if it has one.

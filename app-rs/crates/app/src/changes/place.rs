@@ -61,6 +61,11 @@ impl ChangesPanel {
         self.review.place.place.as_ref()
     }
 
+    /// GitHub, or the server's address.
+    pub(super) fn place_name(&self) -> &str {
+        self.place().map_or("GitHub", |p| &p.name)
+    }
+
     /// The server when it isn't GitHub.
     pub(super) fn gitea(&self) -> Option<&str> {
         let p = self.place()?;

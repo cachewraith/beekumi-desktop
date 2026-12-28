@@ -83,6 +83,6 @@ pub use setup::{
 };
 pub use team::{merge_team_branch, team_work, TeamWork};
 pub use threads::{
-    reply_to_thread, resolve_thread, thread_place, threads_by_file, threads_message, ReviewThread,
-    ThreadComment, REPLY_MAX,
+    check_reply, hunk_end, reply_to_thread, resolve_thread, thread_place, threads_by_file,
+    threads_message, threads_message_from, ReviewThread, ThreadComment, REPLY_MAX,
 };

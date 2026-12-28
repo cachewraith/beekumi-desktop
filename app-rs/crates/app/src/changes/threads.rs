@@ -12,7 +12,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use beekumi_git::{
-    about_pr, thread_place, threads_by_file, threads_message, DiffLineKind, PrWork, ReviewThread,
+    about_pr, thread_place, threads_by_file, threads_message_from, DiffLineKind, PrWork,
+    ReviewThread,
 };
 
 use super::review::{gh_time, meta_line, section};
@@ -168,7 +169,7 @@ impl ChangesPanel {
         if list.is_empty() {
             return;
         }
-        let text = threads_message(&about_pr(pr), &list);
+        let text = threads_message_from(self.place_name(), &about_pr(pr), &list);
         self.review.threads.hand_error = None;
         self.hand_to_chat(
             text,
@@ -263,8 +264,9 @@ impl ChangesPanel {
         }
         if w.more_threads > 0 {
             let more = t!(
-                "{more_threads} more threads are on GitHub.",
-                more_threads = w.more_threads
+                "{more_threads} more threads are on {label}.",
+                more_threads = w.more_threads,
+                label = self.place_name()
             );
             out = out.child(ui::hint(more, false, p));
         }
@@ -323,7 +325,11 @@ impl ChangesPanel {
             .collect();
         let more = (t.more > 0).then(|| {
             ui::hint(
-                t!("{more} more comments are on GitHub.", more = t.more),
+                t!(
+                    "{more} more comments are on {label}.",
+                    more = t.more,
+                    label = self.place_name()
+                ),
                 false,
                 p,
             )

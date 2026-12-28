@@ -215,9 +215,7 @@
   "Send all {n} to agent": "Enviar as {n} ao agente",
   "Hide resolved": "Ocultar resolvidas",
   "Show {resolved} resolved": "Mostrar {resolved} resolvidas",
-  "{more_threads} more threads are on GitHub.": "Há mais {more_threads} conversas no GitHub.",
   "· Not submitted": "· Não enviado",
-  "{more} more comments are on GitHub.": "Há mais {more} comentários no GitHub.",
   "Replying…": "Respondendo…",
   "Resolving…": "Resolvendo…",
   "Unresolve": "Reabrir conversa",
@@ -336,5 +334,7 @@
   "This repository isn’t on GitHub or a connected server. If its server is a Gitea, connect it in Settings → Integrations to see {issues} here.": "Este repositório não está no GitHub nem em um servidor conectado. Se o servidor dele é um Gitea, conecte-o em Configurações → Integrações para ver {issues} aqui.",
   "Asking {name}…": "Consultando {name}…",
   "Asking {name} about threads and merging…": "Consultando {name} sobre conversas e merge…",
-  "{label} has no “In progress”": "{label} não tem “Em andamento”"
+  "{label} has no “In progress”": "{label} não tem “Em andamento”",
+  "{more_threads} more threads are on {label}.": "Há mais {more_threads} conversas em {label}.",
+  "{more} more comments are on {label}.": "Há mais {more} comentários em {label}."
 }

@@ -8,11 +8,11 @@ use beekumi_git::{
 
 use super::*;
 
-const SHA: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-const REPO: &str = "acme/app";
+pub const SHA: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+pub const REPO: &str = "acme/app";
 
 /// Pull request 7 of `feat/x`, as Gitea 28.5 answers.
-fn pr() -> Value {
+pub fn pr() -> Value {
     json!({
         "number": 7, "title": "Fix the login", "body": "Why", "state": "open", "draft": false,
         "merged": false, "mergeable": true, "user": {"login": "ann"},
@@ -21,7 +21,7 @@ fn pr() -> Value {
     })
 }
 
-fn status(id: u64, context: &str, state: &str, url: &str) -> Value {
+pub fn status(id: u64, context: &str, state: &str, url: &str) -> Value {
     json!({"id": id, "context": context, "status": state, "target_url": url})
 }
 
@@ -30,7 +30,7 @@ fn job_url(f: &Fake, run: u64, job: u64) -> String {
 }
 
 /// A server with that pull request, connected as `boss`, who may merge.
-fn server(under: &str) -> (TempDir, Integrations, Fake) {
+pub fn server(under: &str) -> (TempDir, Integrations, Fake) {
     let (dir, i) = app();
     let f = Fake::new(under);
     i.connect(GITEA, &f.base, "", TOKEN).unwrap();
@@ -59,18 +59,18 @@ fn server(under: &str) -> (TempDir, Integrations, Fake) {
     (dir, i, f)
 }
 
-fn checks(f: &Fake, all: Value) {
+pub fn checks(f: &Fake, all: Value) {
     f.json(
         &format!("GET /repos/acme/app/commits/{SHA}/status"),
         json!({"state": "", "total_count": all.as_array().unwrap().len(), "statuses": all}),
     );
 }
 
-fn of(i: &Integrations, f: &Fake) -> Box<dyn Forge> {
+pub fn of(i: &Integrations, f: &Fake) -> Box<dyn Forge> {
     forge(i, &format!("{}/acme/app.git", f.base))
 }
 
-fn look(i: &Integrations, f: &Fake) -> (PrView, PrWork) {
+pub fn look(i: &Integrations, f: &Fake) -> (PrView, PrWork) {
     let g = of(i, f);
     let PrLookup { gh, pr } = g.pr_view(here()).unwrap();
     assert_eq!(gh, GhState::Ready);

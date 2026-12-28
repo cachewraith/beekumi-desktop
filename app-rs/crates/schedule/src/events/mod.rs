@@ -13,7 +13,7 @@ mod webhook;
 use beekumi_core::event_job::{EventKind, EventTrigger};
 use beekumi_i18n::t;
 
-pub use engine::{no_folder, Engine, Hub, JobHere, JobStatus, Tools, QUEUE_MAX};
+pub use engine::{github_name, Engine, Hub, JobHere, JobStatus, Tools, QUEUE_MAX};
 pub use event::{prompt_problem, run_prompt, Event};
 pub use webhook::{Hook, BODY_MAX};
 

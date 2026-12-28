@@ -602,5 +602,6 @@
   "Pull requests open for GitHub, GitLab and Gitea remotes only. If {host} is a Gitea server, connect it in Settings → Integrations.": "{host}: the server in the remote’s address",
   "This repository isn’t on GitHub or a connected server. If its server is a Gitea, connect it in Settings → Integrations.": "Why the Tasks list has no issues of the repository",
   "the method chosen for it": "In “Merges by itself with {words} when …”: a Gitea server doesn’t say which method was picked",
-  "It has conflicts with {base}, or the server is still checking it.": "After “Merge is off.”: a Gitea server doesn’t say which of the two it is"
+  "It has conflicts with {base}, or the server is still checking it.": "After “Merge is off.”: a Gitea server doesn’t say which of the two it is",
+  "{name} tells only the repository’s admins who has write access. Connect it with an admin’s token, or let anyone’s events start the job.": "Why a scheduled job can’t check who did something. {name}: a Gitea server’s address"
 }

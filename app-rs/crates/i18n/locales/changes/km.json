@@ -211,9 +211,7 @@
   "Send all {n} to agent": "ផ្ញើទាំង {n} ទៅ agent",
   "Hide resolved": "លាក់ដែលបានដោះស្រាយ",
   "Show {resolved} resolved": "បង្ហាញ {resolved} ដែលបានដោះស្រាយ",
-  "{more_threads} more threads are on GitHub.": "មានការពិភាក្សា {more_threads} ទៀតនៅលើ GitHub។",
   "· Not submitted": "· មិនទាន់ដាក់ស្នើ",
-  "{more} more comments are on GitHub.": "មានមតិ {more} ទៀតនៅលើ GitHub។",
   "Replying…": "កំពុងឆ្លើយតប…",
   "Resolving…": "កំពុងដោះស្រាយ…",
   "Unresolve": "ដាក់ថាមិនទាន់ដោះស្រាយ",
@@ -329,5 +327,7 @@
   "This repository isn’t on GitHub or a connected server. If its server is a Gitea, connect it in Settings → Integrations to see {issues} here.": "repository នេះមិននៅលើ GitHub ឬ server ដែលបានភ្ជាប់ទេ។ បើ server របស់វាជា Gitea ភ្ជាប់វាក្នុង «ការកំណត់» → «សមាហរណកម្ម» ដើម្បីមើល {issues} នៅទីនេះ។",
   "Asking {name}…": "កំពុងសួរ {name}…",
   "Asking {name} about threads and merging…": "កំពុងសួរ {name} អំពីការពិភាក្សា និងការ merge…",
-  "{label} has no “In progress”": "{label} គ្មាន “កំពុងធ្វើ” ទេ"
+  "{label} has no “In progress”": "{label} គ្មាន “កំពុងធ្វើ” ទេ",
+  "{more_threads} more threads are on {label}.": "មានការពិភាក្សា {more_threads} ទៀតនៅលើ {label}។",
+  "{more} more comments are on {label}.": "មានមតិ {more} ទៀតនៅលើ {label}។"
 }

@@ -26,6 +26,8 @@ url = "=2.5.8"
 
 [dev-dependencies]
 tempfile = "=3.27.0"
+# Jobs that start from what happened on a server.
+beekumi-schedule = { path = "../schedule" }
 # A server with a certificate nobody signed, for the test of that message.
 rcgen = { version = "=0.14.12", default-features = false, features = ["ring"] }
 rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std"] }

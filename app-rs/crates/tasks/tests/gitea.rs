@@ -1,12 +1,18 @@
 //! Gitea end to end against a server in this process (`gitea/fake.rs`): the real HTTP client,
 //! connections kept in a scratch folder without a keyring. Nothing leaves this computer.
 
+#[path = "gitea/events.rs"]
+mod events;
 #[path = "gitea/fake.rs"]
 mod fake;
 #[path = "gitea/issues.rs"]
 mod issues;
+#[path = "gitea/live.rs"]
+mod live;
 #[path = "gitea/pulls.rs"]
 mod pulls;
+#[path = "gitea/threads.rs"]
+mod threads;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -254,9 +260,23 @@ fn an_ssh_remote_belongs_to_the_server_that_says_so() {
     // Another host and port than the web address, learned when it was connected.
     let ssh = "ssh://git@ssh.example.com:2222/acme/app.git";
     assert_eq!(place(&i, ssh), name(&work));
-    // The same host on another port is another server, and nobody is asked about it.
-    assert_eq!(place(&i, "git@ssh.example.com:acme/app.git"), "GitHub");
-    assert!(work.asked().is_empty() && home.asked().is_empty());
+    assert!(home.asked().is_empty());
+    // The same host on another port is another server. Only the one that had no repository to
+    // name its address by is asked whether it is there.
+    let other = "git@ssh.example.com:acme/app.git";
+    assert_eq!(place(&i, other), "GitHub");
+    home.json(
+        "GET /repos/acme/app",
+        json!({"ssh_url": "git@localhost:acme/app.git"}),
+    );
+    assert_eq!(
+        place(&i, other),
+        "GitHub",
+        "the same name elsewhere says nothing"
+    );
+    home.answer("GET /repos/acme/app", 404, json!({}));
+    assert_eq!(home.log(), ["GET /repos/acme/app"; 2]);
+    assert!(work.asked().is_empty());
 
     // On the host both are on: only the one with the repository can be it.
     let local = "ssh://git@127.0.0.1:2200/acme/app.git";
@@ -271,6 +291,16 @@ fn an_ssh_remote_belongs_to_the_server_that_says_so() {
     assert_eq!(place(&i, local), "GitHub");
     work.json("GET /repos/acme/app", json!({"ssh_url": local}));
     assert_eq!(place(&i, local), name(&work));
+
+    // One it names itself is known from then on.
+    let (_dir, i) = app();
+    let f = Fake::new("");
+    i.connect(GITEA, &f.base, "", TOKEN).unwrap();
+    f.json("GET /repos/acme/app", json!({ "ssh_url": other }));
+    assert_eq!(place(&i, other), name(&f));
+    f.forget();
+    assert_eq!(place(&i, other), name(&f));
+    assert!(f.asked().is_empty());
 }
 
 #[test]

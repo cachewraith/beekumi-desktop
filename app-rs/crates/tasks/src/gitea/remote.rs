@@ -109,6 +109,15 @@ fn under(base: &str, remote: &Url) -> Option<String> {
         .flatten()
 }
 
+/// The server a web address is on, and the repository.
+fn on_web(servers: &[Connection], u: &Url) -> Option<(Connection, String)> {
+    servers
+        .iter()
+        .filter_map(|c| Some((c.clone(), under(&c.base, u)?)))
+        // One server can be under another's path.
+        .max_by_key(|(c, _)| c.base.len())
+}
+
 /// Where a folder's repository is.
 pub(super) enum Here {
     /// GitHub, GitLab, no remote or none we could ask: `gh`, with its own words for each.
@@ -128,11 +137,12 @@ fn over_ssh(i: &Integrations, servers: &[Connection], remote: &Remote) -> Option
     if let [one] = claim[..] {
         return Some(one.clone());
     }
+    let same_host =
+        |c: &Connection| Url::parse(&c.base).is_ok_and(|u| u.host_str().is_some_and(|h| h == host));
     let near: Vec<&Connection> = if claim.is_empty() {
-        let same = |c: &&Connection| {
-            Url::parse(&c.base).is_ok_and(|u| u.host_str().is_some_and(|h| h == host))
-        };
-        servers.iter().filter(same).collect()
+        // One that had no repository to show when it was connected hasn't named its address yet.
+        let maybe = |c: &&Connection| c.ssh.is_empty() || same_host(c);
+        servers.iter().filter(maybe).collect()
     } else {
         claim
     };
@@ -140,8 +150,11 @@ fn over_ssh(i: &Integrations, servers: &[Connection], remote: &Remote) -> Option
     for c in &near {
         let found = i.server(c).and_then(|s| s.get(&format!("/repos/{repo}")));
         if let Ok(v) = found {
-            let theirs = v["ssh_url"].as_str().and_then(ssh_at);
-            has.push((*c, theirs.as_ref() == Some(&at)));
+            let sure = v["ssh_url"].as_str().and_then(ssh_at).as_ref() == Some(&at);
+            // Elsewhere the same name says nothing.
+            if sure || same_host(c) {
+                has.push((*c, sure));
+            }
         }
     }
     let sure: Vec<&Connection> = has.iter().filter(|(_, s)| *s).map(|(c, _)| *c).collect();
@@ -151,7 +164,7 @@ fn over_ssh(i: &Integrations, servers: &[Connection], remote: &Remote) -> Option
         ([], [(one, _)]) => *one,
         _ => return None,
     };
-    if near.len() == 1 {
+    if near.len() == 1 || sure.len() == 1 {
         i.learn_ssh(&one.base, &at);
     }
     Some(one.clone())
@@ -167,11 +180,7 @@ pub(super) fn here(i: &Integrations, git: &dyn GitRunner, cwd: &Path) -> Here {
     };
     let servers = i.giteas();
     let found = match &remote {
-        Remote::Web(u) => servers
-            .iter()
-            .filter_map(|c| Some((c.clone(), under(&c.base, u)?)))
-            // One server can be under another's path.
-            .max_by_key(|(c, _)| c.base.len()),
+        Remote::Web(u) => on_web(&servers, u),
         Remote::Ssh(.., path) => {
             over_ssh(i, &servers, &remote).and_then(|c| Some((c, repo(path)?)))
         }
@@ -227,6 +236,40 @@ pub fn forge_of<'a>(
             remote,
         }),
     })
+}
+
+/// The name a job's repository goes by, and who to ask about it.
+pub type JobForge<'a> = (String, Box<dyn Forge + 'a>);
+
+/// A job's repository on a connected server, and the name it goes by: its whole address, since
+/// another server can have the same `owner/name`. `repo`: that address, or empty for the
+/// folder's own. None when it is GitHub's to answer.
+pub fn job_forge<'a>(
+    i: &Integrations,
+    git: impl GitRunner + 'a,
+    repo: &str,
+    folder: Option<&Path>,
+) -> Result<Option<JobForge<'a>>, String> {
+    let not_connected =
+        || t!("This repository’s server isn’t connected. Connect it in Settings → Integrations.");
+    let (c, name) = match folder {
+        _ if is_repo(repo) => return Ok(None),
+        _ if !repo.is_empty() => {
+            let u = Url::parse(repo).map_err(|_| t!("Not a repository."))?;
+            on_web(&i.giteas(), &u).ok_or_else(not_connected)?
+        }
+        None => return Ok(None),
+        Some(cwd) => match here(i, &git, cwd) {
+            Here::Github => return Ok(None),
+            Here::Gitea(c, name) => (*c, name),
+            Here::Other(_) => return Err(not_connected().into()),
+        },
+    };
+    let server = i
+        .server(&c)
+        .map_err(|f| f.say_as(TaskSource::Gitea, &shown(&c.base)))?;
+    let address = format!("{}/{name}", c.base);
+    Ok(Some((address, Box::new(Gitea::new(git, server, name)))))
 }
 
 /// The same question for the screens' words alone. It reads files, and asks a server only about

@@ -614,5 +614,6 @@
   "Pull requests open for GitHub, GitLab and Gitea remotes only. If {host} is a Gitea server, connect it in Settings → Integrations.": "Pull requests abrem só para remotos do GitHub, do GitLab e do Gitea. Se {host} é um servidor Gitea, conecte-o em Configurações → Integrações.",
   "This repository isn’t on GitHub or a connected server. If its server is a Gitea, connect it in Settings → Integrations.": "Este repositório não está no GitHub nem em um servidor conectado. Se o servidor dele é um Gitea, conecte-o em Configurações → Integrações.",
   "the method chosen for it": "o método escolhido para ele",
-  "It has conflicts with {base}, or the server is still checking it.": "Tem conflitos com {base}, ou o servidor ainda está verificando."
+  "It has conflicts with {base}, or the server is still checking it.": "Tem conflitos com {base}, ou o servidor ainda está verificando.",
+  "{name} tells only the repository’s admins who has write access. Connect it with an admin’s token, or let anyone’s events start the job.": "{name} só conta aos administradores do repositório quem tem acesso de escrita. Conecte com o token de um administrador ou deixe que eventos de qualquer pessoa iniciem a tarefa."
 }

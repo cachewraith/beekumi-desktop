@@ -1012,6 +1012,7 @@ dependencies = [
  "beekumi-core",
  "beekumi-git",
  "beekumi-i18n",
+ "beekumi-schedule",
  "beekumi-secrets",
  "chrono",
  "rcgen",

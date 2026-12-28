@@ -84,7 +84,8 @@ impl EventTrigger {
         };
         Some(EventTrigger {
             on,
-            repo: text("repo", FILTER_MAX).filter(|r| r.is_empty() || is_repo(r))?,
+            repo: text("repo", FILTER_MAX)
+                .filter(|r| r.is_empty() || is_repo(r) || is_repo_address(r))?,
             branch: text("branch", FILTER_MAX)?,
             author: text("author", FILTER_MAX)?,
             label: text("label", FILTER_MAX)?,
@@ -108,6 +109,24 @@ pub fn is_repo(s: &str) -> bool {
                 .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
     };
     s.split_once('/').is_some_and(|(o, n)| part(o) && part(n))
+}
+
+/// `https://git.example.com/owner/name`, a repository on a server the user connected (#307), with
+/// any path of the server's own before it. Whether it is on one is asked when it is looked at.
+pub fn is_repo_address(s: &str) -> bool {
+    let rest = ["https://", "http://"]
+        .iter()
+        .find_map(|scheme| s.strip_prefix(scheme));
+    let Some((host, path)) = rest.and_then(|r| r.split_once('/')) else {
+        return false;
+    };
+    let host_ok = !host.is_empty()
+        && host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_.:[]".contains(&b));
+    // Two parts at a time hold the same rule for each part: nothing encoded, no `..`.
+    let parts: Vec<&str> = path.split('/').collect();
+    host_ok && parts.len() >= 2 && parts.windows(2).all(|two| is_repo(&two.join("/")))
 }
 
 #[cfg(test)]
@@ -140,6 +159,30 @@ mod tests {
             json!({ "on": "issue", "label": "a\nb" }),
         ] {
             assert_eq!(EventTrigger::parse(&bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_repository_on_another_server_is_its_address() {
+        for ok in [
+            "https://git.acme.test/o/r",
+            "https://acme.test:8443/git/o/r.js",
+            "http://127.0.0.1:3000/o/r",
+        ] {
+            assert!(is_repo_address(ok), "{ok}");
+            let v = json!({ "on": "issue", "repo": ok });
+            assert_eq!(EventTrigger::parse(&v).unwrap().repo, ok);
+        }
+        for bad in [
+            "o/r",
+            "https://git.acme.test/o",
+            "https:///o/r",
+            "https://git.acme.test/o/../r",
+            "https://git.acme.test/o/r?x=1",
+            "https://ann:pw@git.acme.test/o/r",
+            "ssh://git.acme.test/o/r",
+        ] {
+            assert!(!is_repo_address(bad), "{bad}");
         }
     }
 

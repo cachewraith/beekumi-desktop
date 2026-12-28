@@ -11,6 +11,7 @@ use beekumi_i18n::t;
 use serde_json::{json, Value};
 
 use super::pulls::{decision, is_draft, ready_title, Gitea};
+use super::threads::{self, May};
 use super::{enc, name};
 use crate::http::Fail;
 
@@ -86,6 +87,10 @@ fn approvals(reviews: &[Value]) -> u64 {
     reviews.iter().filter(counts).count() as u64
 }
 
+fn is_mine(g: &Gitea, pr: &Value) -> bool {
+    !g.server.me.is_empty() && pr["user"]["login"] == g.server.me.as_str()
+}
+
 fn facts(
     g: &Gitea,
     pr: &Value,
@@ -126,7 +131,7 @@ fn facts(
         "CLEAN"
     };
     let push = flag(&repo["permissions"]["push"]) || flag(&repo["permissions"]["admin"]);
-    let mine = !g.server.me.is_empty() && pr["user"]["login"] == g.server.me.as_str();
+    let mine = is_mine(g, pr);
     Ok(MergeFacts {
         repo: g.repo.clone(),
         number: pr["number"].as_u64().ok_or(Fail::NotIt)?,
@@ -192,10 +197,13 @@ pub(super) fn read(g: &Gitea, view: &PrView) -> Result<PrWork, Fail> {
     if facts.open && waits(g, number)? {
         facts.auto = Some(MergeMethod::Chosen);
     }
+    let push = flag(&repo["permissions"]["push"]) || flag(&repo["permissions"]["admin"]);
+    let may = May::of(g.server.version()?, &pr, push, is_mine(g, &pr));
+    let (threads, more_threads) = threads::read(g, view, &reviews, &may)?;
     Ok(PrWork {
         facts,
-        threads: vec![],
-        more_threads: 0,
+        threads,
+        more_threads,
     })
 }
 

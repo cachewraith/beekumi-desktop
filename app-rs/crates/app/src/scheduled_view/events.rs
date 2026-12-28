@@ -3,7 +3,8 @@
 //! says what started each.
 
 use beekumi_core::event_job::{
-    is_repo, EventKind, EventTrigger, EVERY_CHOICES, FILTER_MAX, PER_HOUR_MAX, PRE_RUN_MAX,
+    is_repo, is_repo_address, EventKind, EventTrigger, EVERY_CHOICES, FILTER_MAX, PER_HOUR_MAX,
+    PRE_RUN_MAX,
 };
 use beekumi_i18n::t;
 use beekumi_schedule::events::{prompt_problem, Hook, JobStatus};
@@ -58,7 +59,8 @@ impl EventForm {
         }
     }
 
-    /// The trigger as the form says it now. A pasted GitHub address is its `owner/name`.
+    /// The trigger as the form says it now. A pasted GitHub address is its `owner/name`; one on
+    /// another server stays an address.
     pub fn trigger(&self, cx: &App) -> EventTrigger {
         let v = |i| JobDialog::value(i, cx);
         let repo = v(&self.repo);
@@ -75,7 +77,7 @@ impl EventForm {
             repo: match (self.on, is_repo(&repo)) {
                 (EventKind::Webhook, _) => String::new(),
                 (_, true) => repo,
-                _ => beekumi_git::github_repo(&repo).unwrap_or(repo),
+                _ => beekumi_git::github_repo(&repo).unwrap_or_else(|| tidy(repo)),
             },
             branch: on(&[PullRequest, CheckFailed], &self.branch),
             author: on(&[PullRequest, CheckFailed, Issue], &self.author),
@@ -87,6 +89,12 @@ impl EventForm {
             pre_run: v(&self.pre_run),
         }
     }
+}
+
+/// A repository's address without what a clone address has more.
+fn tidy(address: String) -> String {
+    let s = address.trim_end_matches('/');
+    s.strip_suffix(".git").unwrap_or(s).to_string()
 }
 
 /// What a card's "Next" says of a job that waits for something.
@@ -187,8 +195,8 @@ impl JobDialog {
                     "repo",
                     t!("The project is on another machine: type owner/name."),
                 );
-            } else if !t.repo.is_empty() && !is_repo(&t.repo) {
-                bad("repo", t!("A GitHub repository like owner/name."));
+            } else if !t.repo.is_empty() && !is_repo(&t.repo) && !is_repo_address(&t.repo) {
+                bad("repo", t!("A GitHub repository like owner/name, or the address of one on a connected Gitea server."));
             }
         }
         for (field, text) in [
@@ -265,7 +273,7 @@ impl JobDialog {
             let shown = choices.iter().map(|m| every_label(*m)).collect();
             let every = self.select(
                 "job-every",
-                t!("Look at GitHub"),
+                t!("How often to look"),
                 shown,
                 Some(at.unwrap_or(choices.len() - 1)),
                 move |this, i, cx| {
@@ -276,7 +284,7 @@ impl JobDialog {
                 cx,
             );
             cells.push(Cell::One(
-                team_f(t!("Look at GitHub"), every, cx).into_any_element(),
+                team_f(t!("How often to look"), every, cx).into_any_element(),
             ));
             match f.on {
                 EventKind::PullRequest => {
@@ -316,7 +324,7 @@ impl JobDialog {
             };
             cells.push(Cell::Wide(
                 job_note(
-                    t!("{how}Fields take several, comma separated, and * in branches and checks. Asked through gh, as you are signed in there.", how = format!("{how} ")),
+                    t!("{how}Fields take several, comma separated, and * in branches and checks. GitHub is asked through gh, as you are signed in there, and a Gitea server with its token.", how = format!("{how} ")),
                     p.fa,
                 )
                 .into_any_element(),
@@ -324,7 +332,7 @@ impl JobDialog {
             if f.anyone {
                 cells.push(Cell::Wide(
                     job_note(
-                        t!("Anyone on GitHub can start these runs and write the text they read."),
+                        t!("Anyone with an account there can start these runs and write the text they read."),
                         p.warn,
                     )
                     .into_any_element(),
