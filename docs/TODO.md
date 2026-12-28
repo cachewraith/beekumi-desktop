@@ -1,6 +1,7 @@
 # TODO
 
 ## Now
+- #304 (fixed 2026-12-28 on `fix/pasted-bubble-304-20261228`, not merged or released): seen headless on Linux with fake CLIs. Not verified: Windows and macOS (same code, nothing of the system's in it)
 - Update download that goes on after a drop (on main 2026-12-28, not released): unit tests + a real download through a proxy that cut and froze it four times. Copies up to 2.22.0 still have the old one: there, Retry starts over
 - 2.22.0 published 2026-12-28 (v2.22.0 latest). Updating from 2.21.0 was tried only after publishing: the AppImage by its own buttons (headless); deb, rpm and pacman in containers with the app's install commands; Windows and Mac on CI machines with the updater's code (`update-check.yml`: update, restart and a fresh install pass on Windows, Intel and Apple-chip Macs). Fresh installs of the deb, rpm and pacman pass too. Not yet: a real Windows PC and Mac by hand; sending the refreshed Homebrew/winget/AUR files to their stores (H8)
 - #300–#303 (2026-12-27, released in 2.22.0): unit tests + seen headless on Linux with fake CLIs. Not verified: Windows and macOS by hand (`exit` in PowerShell and cmd, #301; the system's reduced motion, #300), how smooth it is on a real GPU, real Linear and Jira (#303), a real sign-in cancelled (#300), a shell ending while Beekumi is in the tray (#301)

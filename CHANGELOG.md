@@ -2,6 +2,7 @@
 
 ## 2026-12-28
 
+- [fix] A sent message with a link, bold text or paragraphs is as wide as its text again, not one letter; a bubble also widens again after its pane was narrow (#304) (files: chat_view/{sent,fitted,side,transcript}.rs)
 - [ci] `update-check.yml` updates and installs published releases on real Windows and Macs, from a `ci/update-check*` branch (files: .github/workflows/update-check.yml, core/examples/update_try.rs, docs/{CONTEXT,TODO}.md)
 - [fix] An update's download goes on after a broken or stalled connection instead of failing at the first one, and says so when it can't; the checksum message is only for a wrong file (files: core/src/update.rs, i18n/locales/messages/*.json)
 

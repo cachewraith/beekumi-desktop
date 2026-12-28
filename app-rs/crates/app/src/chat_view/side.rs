@@ -910,7 +910,7 @@ impl Render for SideChat {
                         let md = super::sent::tinted(&sent, cx);
                         let state = self.markdown(id, &md, cx);
                         let width = self.md_width(id);
-                        super::sent::sent_view(&state, &md, group.clone(), width, cx)
+                        super::sent::sent_view(&state, &md, group.clone(), width)
                     });
                     let n = *images;
                     rows.push(

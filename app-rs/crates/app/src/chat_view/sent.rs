@@ -47,14 +47,17 @@ pub(super) fn sent_view(
     text: &str,
     group: SharedString,
     width: Rc<Cell<f32>>,
-    cx: &App,
 ) -> AnyElement {
     let w = width.get();
+    let (state, text) = (state.clone(), text.to_string());
+    // No `min_w_0` here: asked for the row's least width, the bubble tries the text at that
+    // minimum, 0, and GPUI then takes 0 for the width it wants (`fitted.rs`): one letter a line
+    // (#304). The bubble's own `min_w_0` lets it shrink.
     div()
         .relative()
-        .min_w_0()
-        .child(
-            super::ic::md_chips(TextView::new(state), text, cx)
+        .child(super::fitted::Fitted(move |cx: &App| {
+            let group = group.clone();
+            super::ic::md_chips(TextView::new(&state), &text, cx)
                 .selectable(true)
                 .code_block_actions(move |block, _, cx| {
                     super::transcript::code_copy(
@@ -64,8 +67,8 @@ pub(super) fn sent_view(
                         w,
                         cx,
                     )
-                }),
-        )
+                })
+        }))
         .child(super::transcript::measure_width(width))
         .into_any_element()
 }

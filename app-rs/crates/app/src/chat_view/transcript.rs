@@ -347,7 +347,7 @@ impl ChatView {
             let state = self.markdown(id, &md, cx);
             self.mark_markdown(ix, quotes.len() + 1, id, &state, cx);
             let width = self.md_width(id);
-            super::sent::sent_view(&state, &md, group.clone(), width, cx)
+            super::sent::sent_view(&state, &md, group.clone(), width)
         });
         let (cmd, text_parts) = match sent {
             Some(_) => (None, Vec::new()),

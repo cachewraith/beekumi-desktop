@@ -56,6 +56,7 @@ pub(crate) use file_links::{file_page, mention_of};
 mod files;
 mod find;
 mod first;
+mod fitted;
 mod fork;
 mod glide;
 mod hosted;
