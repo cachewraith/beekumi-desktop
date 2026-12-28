@@ -10,6 +10,8 @@
 //! not have; the tree as it was just before is kept at `refs/wraithgrid/undo/<pane>`. These
 //! refs are outside refs/heads and refs/tags, so a plain `git push` (and `--all`, `--tags`)
 //! never sends them; only `--mirror` or a user's own `refs/*` push refspec would.
+//!
+//! A folder that is no repository but has some inside has a checkpoint in each: `inside.rs`.
 
 use beekumi_i18n::t;
 use std::cmp::Ordering;
@@ -24,6 +26,12 @@ use serde::Serialize;
 use crate::git::{diff_args, read_patch};
 use crate::review::SourceDiff;
 use crate::runner::{GitCli, GitError, GitRunner};
+
+mod inside;
+pub use inside::{
+    delete_folder_checkpoints, mark_folder_end, preview_folder, prune_folder_before, rewind_folder,
+    snapshot_folder, stays_text, turn_diff_in, FolderPlan, FolderRewound, Part, Stays,
+};
 
 /// Where checkpoints live: `<NS>/<pane>/<turn>` and `<NS>/<pane>/<turn>.end`.
 pub const CHECKPOINT_NS: &str = "refs/wraithgrid/checkpoints";
@@ -247,8 +255,12 @@ fn tree_of_work_tree(git: &GitCli, repo: &Repo) -> Result<(String, Vec<String>),
         })
         .map(|p| p.to_string())
         .collect();
-    let excludes: Vec<String> = skipped
-        .iter()
+    let nested = if git.careful.is_empty() {
+        vec![]
+    } else {
+        submodules(&g, &repo.top)?
+    };
+    let excludes: Vec<String> = (skipped.iter().chain(&nested))
         .map(|p| format!(":(exclude,literal){p}"))
         .collect();
     let mut args = vec!["add", "-A", "--", "."];
@@ -260,6 +272,22 @@ fn tree_of_work_tree(git: &GitCli, repo: &Repo) -> Result<(String, Vec<String>),
         .trim()
         .to_string();
     Ok((tree, skipped))
+}
+
+/// The submodules in the index. `add` looks into each with a git of its own, by that one's
+/// config: not for a repository that was found (`found.rs`). A rewind leaves them out anyway.
+fn submodules(git: &GitCli, top: &Path) -> Result<Vec<String>, String> {
+    let git = GitCli {
+        max_buffer: 64 << 20,
+        ..git.clone()
+    };
+    let out = git
+        .run(&["ls-files", "--stage", "-z"], top, true)
+        .map_err(git_err)?;
+    Ok(nul_list(&out)
+        .filter(|l| l.starts_with("160000 "))
+        .filter_map(|l| Some(l.split_once('\t')?.1.to_string()))
+        .collect())
 }
 
 fn head(git: &GitCli, top: &Path) -> Option<String> {
@@ -337,13 +365,24 @@ fn save_work_tree(
 /// Saves the work tree as the checkpoint before `turn` (replacing one by that name) and
 /// prunes the pane's oldest beyond [`CHECKPOINTS_KEPT`].
 pub fn snapshot(git: &GitCli, cwd: &Path, pane: &str, turn: &str) -> Result<Snapshot, String> {
+    snapshot_with(git, cwd, pane, turn, "")
+}
+
+/// `more`: lines its message says besides.
+fn snapshot_with(
+    git: &GitCli,
+    cwd: &Path,
+    pane: &str,
+    turn: &str,
+    more: &str,
+) -> Result<Snapshot, String> {
     let name = checkpoint_ref(pane, turn).ok_or("Not a checkpoint name.")?;
     let Some(repo) = open(git, cwd)? else {
         return Ok(Snapshot::NotGit);
     };
     // A newer checkpoint by this name: its old end no longer follows it.
     delete_ref(git, &repo.top, &format!("{name}{END}"));
-    let msg = format!("Beekumi checkpoint\n\npane: {pane}\nturn: {turn}\n");
+    let msg = format!("Beekumi checkpoint\n\npane: {pane}\nturn: {turn}\n{more}");
     match save_work_tree(git, &repo, &name, &msg) {
         Ok(saved) => {
             let _ = prune(git, &repo.top, pane, CHECKPOINTS_KEPT);
@@ -676,12 +715,15 @@ pub fn rewind_preview(
     pane: &str,
     turn: &str,
 ) -> Result<RewindPlan, Unavailable> {
-    let t = find(git, cwd, pane, turn)?;
+    plan_of(git, &find(git, cwd, pane, turn)?)
+}
+
+fn plan_of(git: &GitCli, t: &Target) -> Result<RewindPlan, Unavailable> {
     let entry = &t.entries[t.at];
     let (now_tree, _) = tree_of_work_tree(git, &t.repo)?;
     let target_tree = tree_of(git, &t.repo.top, &entry.commit)?;
     let files = file_changes(&diff_trees(git, &t.repo.top, &now_tree, &target_tree)?);
-    let outside = outside_changes(git, &t, &now_tree)?;
+    let outside = outside_changes(git, t, &now_tree)?;
     let outside = files
         .iter()
         .filter(|f| outside.contains(&f.path))
@@ -729,9 +771,23 @@ pub fn rewind_files(
     pane: &str,
     turn: &str,
 ) -> Result<Vec<RewindFile>, Unavailable> {
-    let t = find(git, cwd, pane, turn)?;
+    let ready = prepare(git, find(git, cwd, pane, turn)?, pane)?;
+    ready.write(git)?;
+    Ok(file_changes(&ready.changes))
+}
+
+/// A rewind with everything read and checked, and nothing written yet.
+struct Ready {
+    top: PathBuf,
+    changes: Vec<(char, String)>,
+    /// Holds the checkpoint's tree, for the files to write from; None when there are none.
+    index: Option<TempIndex>,
+}
+
+/// Keeps the tree as it is now for the undo ref, and reads what the rewind will do.
+fn prepare(git: &GitCli, t: Target, pane: &str) -> Result<Ready, Unavailable> {
     let top = t.repo.top.clone();
-    let target = &t.entries[t.at].commit;
+    let Entry { turn, commit, .. } = &t.entries[t.at];
     let (now_tree, _) = tree_of_work_tree(git, &t.repo)?;
     let undo = commit_tree(
         git,
@@ -740,40 +796,56 @@ pub fn rewind_files(
         &format!("Beekumi: before rewinding to {turn}\n\npane: {pane}\n"),
     )?;
     set_ref(git, &top, &format!("{UNDO_NS}/{pane}"), &undo)?;
-    let target_tree = tree_of(git, &top, target)?;
+    let target_tree = tree_of(git, &top, commit)?;
     let changes = diff_trees(git, &top, &now_tree, &target_tree)?;
-
-    // Deletions first: a file may give way to a folder of the same name, or the reverse.
-    for (status, path) in &changes {
-        if *status == 'D' || *status == 'T' {
-            remove_path(&top, path)?;
-        }
+    if let Some((_, p)) = changes.iter().find(|(_, p)| inside(&top, p).is_none()) {
+        return Err(Unavailable::Failed(t!(
+            "Refused a path outside the repository: {p}",
+            p = p
+        )));
     }
-    let writes: Vec<&str> = changes
-        .iter()
-        .filter(|(s, _)| *s != 'D')
-        .map(|(_, p)| p.as_str())
-        .collect();
-    if !writes.is_empty() {
-        for p in &writes {
-            if inside(&top, p).is_none() {
-                return Err(Unavailable::Failed(t!(
-                    "Refused a path outside the repository: {p}",
-                    p = p
-                )));
+    let mut index = None;
+    if changes.iter().any(|(s, _)| *s != 'D') {
+        let tmp = TempIndex::new(&t.repo, false)?;
+        tmp.git(git)
+            .run(&["read-tree", &target_tree], &top, true)
+            .map_err(git_err)?;
+        index = Some(tmp);
+    }
+    Ok(Ready {
+        top,
+        changes,
+        index,
+    })
+}
+
+impl Ready {
+    fn write(&self, git: &GitCli) -> Result<(), String> {
+        // Deletions first: a file may give way to a folder of the same name, or the reverse.
+        for (status, path) in &self.changes {
+            if *status == 'D' || *status == 'T' {
+                remove_path(&self.top, path)?;
             }
         }
-        let tmp = TempIndex::new(&t.repo, false)?;
-        let g = tmp.git(git);
-        g.run(&["read-tree", &target_tree], &top, true)
-            .map_err(git_err)?;
+        let Some(index) = &self.index else {
+            return Ok(());
+        };
+        let writes: Vec<&str> = self
+            .changes
+            .iter()
+            .filter(|(s, _)| *s != 'D')
+            .map(|(_, p)| p.as_str())
+            .collect();
         for chunk in writes.chunks(PATHS_PER_CALL) {
             let mut args = vec!["checkout-index", "-f", "--"];
             args.extend(chunk.iter().copied());
-            g.run(&args, &top, true).map_err(git_err)?;
+            index
+                .git(git)
+                .run(&args, &self.top, true)
+                .map_err(git_err)?;
         }
+        Ok(())
     }
-    Ok(file_changes(&changes))
 }
 
 /// What the pane's latest turn changed, for the Changes panel's Last turn: its checkpoint

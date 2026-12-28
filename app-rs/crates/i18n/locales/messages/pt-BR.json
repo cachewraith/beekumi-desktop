@@ -606,5 +606,11 @@
   "{cli} is not signed in for this account. Use Login on the Accounts page, then Restart in this chat's menu.": "{cli} não está conectado nesta conta. Use Login na página Contas e depois Reiniciar no menu deste chat.",
   "Its git settings can’t be read safely.": "As configurações do git dele não podem ser lidas com segurança.",
   "Its files are in another folder: {folder}": "Os arquivos dele estão em outra pasta: {folder}",
-  "git took longer than {secs} seconds.": "O git demorou mais de {secs} segundos."
+  "git took longer than {secs} seconds.": "O git demorou mais de {secs} segundos.",
+  "Its git settings change files with a program of its own.": "As configurações do git dele mudam os arquivos com um programa próprio.",
+  "no checkpoint for this message.": "sem ponto de restauração para esta mensagem.",
+  "no longer in this folder.": "não está mais nesta pasta.",
+  "only the first {n} repositories have checkpoints.": "só os primeiros {n} repositórios têm pontos de restauração.",
+  "The folder has changed since: open this again.": "A pasta mudou desde então: abra isto de novo.",
+  "Nothing was rewound. {why}": "Nada voltou atrás. {why}"
 }

@@ -328,5 +328,6 @@
   "{n} repository with no open issues | {n} repositories with no open issues": "Changes panel, Tasks, a folder with several repositories: the last line. {n} is the count",
   "{n} repository with nothing in progress | {n} repositories with nothing in progress": "Changes panel, Tasks, a folder with several repositories: the last line. {n} is the count",
   "{n} repository with nothing done | {n} repositories with nothing done": "Changes panel, Tasks, a folder with several repositories: the last line. {n} is the count",
-  "{n} repository with nothing assigned to you | {n} repositories with nothing assigned to you": "Changes panel, Tasks, a folder with several repositories: the last line. {n} is the count"
+  "{n} repository with nothing assigned to you | {n} repositories with nothing assigned to you": "Changes panel, Tasks, a folder with several repositories: the last line. {n} is the count",
+  "No checkpoint of this turn, so its changes can’t be told.": "Under a repository's name in Last turn."
 }

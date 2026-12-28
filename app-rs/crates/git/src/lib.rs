@@ -31,9 +31,11 @@ mod team;
 mod threads;
 
 pub use checkpoint::{
-    checkpoint_ref, delete_checkpoints, mark_turn_end, prune_checkpoints, prune_checkpoints_before,
-    rewind_files, rewind_preview, snapshot, turn_diff, FileChange, RewindFile, RewindPlan,
-    Snapshot, Unavailable, CHECKPOINTS_KEPT,
+    checkpoint_ref, delete_checkpoints, delete_folder_checkpoints, mark_folder_end, mark_turn_end,
+    preview_folder, prune_checkpoints, prune_checkpoints_before, prune_folder_before, rewind_files,
+    rewind_folder, rewind_preview, snapshot, snapshot_folder, stays_text, turn_diff, turn_diff_in,
+    FileChange, FolderPlan, FolderRewound, Part, RewindFile, RewindPlan, Snapshot, Stays,
+    Unavailable, CHECKPOINTS_KEPT,
 };
 pub use checks::{
     about_pr, actions_job, failed_checks_message, fix_checks, FailedCheck, FailedLog, FixMessage,

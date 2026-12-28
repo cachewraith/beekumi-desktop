@@ -12,13 +12,13 @@ use gpui_kit::*;
 use super::diff::{file_card, push_card, Plain, Row, RowKind, Src};
 use super::repos::name_and_branch;
 use super::ui::{self, z, Pal};
-use super::{footer, ChangesPanel, GitAsk, Tab, NOTE_TRUNCATED};
+use super::{footer, ChangesPanel, GitAsk, Source, Tab, NOTE_TRUNCATED};
 use crate::a11y::{ring_shadow, A11y as _};
 use crate::branch_picker::PickerMode;
 use crate::tokens::{r2, ROW, TEXT_META, TEXT_UI};
 
 /// The space between two groups.
-const GAP: u8 = 12;
+pub(super) const GAP: u8 = 12;
 
 /// What a heading says; `key` is its place in what is folded.
 pub(super) struct Head {
@@ -242,6 +242,9 @@ impl ChangesPanel {
             return;
         }
         if what == Do::Commit {
+            if self.source != Source::Uncommitted {
+                self.set_source(Source::Uncommitted, cx);
+            }
             // What goes into the commit is to be seen.
             self.fold(&key_of(Tab::Changes, name), true, cx);
         }
@@ -329,6 +332,10 @@ impl ChangesPanel {
     ) -> AnyElement {
         match kind {
             RowKind::Repo(i) => self.repo_head(i, false, p, cx),
+            RowKind::RepoNote(i) if self.all_turn() => {
+                let name = self.repos.list.get(i).map_or("", |r| &r.at.name);
+                line(self.turn_note(name), p).pl(z(26.)).into_any_element()
+            }
             RowKind::RepoNote(i) => match self.repos.list.get(i).map(|r| (&r.now, &r.diff)) {
                 Some((Some(Err(e)), _) | (_, Some(Err(e)))) => {
                     line(e.clone(), p).pl(z(26.)).into_any_element()
@@ -416,7 +423,14 @@ impl ChangesPanel {
         };
         let (name, key) = (r.at.name.clone(), key_of(Tab::Changes, &r.at.name));
         let mut end = vec![];
-        if let Some(Ok(n)) = &r.now {
+        let turn = self.all_turn();
+        if turn {
+            let (added, removed, files) = self.turn_counts(&r.at);
+            if added + removed > 0 {
+                end.push(ui::counts(added, removed, p).into_any_element());
+            }
+            end.extend((files > 0).then(|| files.to_string().into_any_element()));
+        } else if let Some(Ok(n)) = &r.now {
             if n.added + n.removed > 0 {
                 end.push(ui::counts(n.added, n.removed, p).into_any_element());
             }
@@ -424,7 +438,11 @@ impl ChangesPanel {
         }
         let mut h = Head {
             // The line under it shows either way.
-            open: self.group_open(&key) || !matches!(r.now, Some(Ok(_))),
+            open: if turn {
+                self.turn_open(&key)
+            } else {
+                self.group_open(&key) || !matches!(r.now, Some(Ok(_)))
+            },
             branch: r.branch().map(String::from),
             name,
             end,

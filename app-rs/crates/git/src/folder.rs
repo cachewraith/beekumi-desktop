@@ -223,6 +223,12 @@ impl Found {
 /// The repositories directly inside `folder`, by name, [`FOLDER_REPOS_MAX`] at most: a `.git`
 /// folder, or the file a worktree has. Links to elsewhere are not inside it. No git is run.
 pub fn repos_in(folder: &Path) -> Vec<Found> {
+    let mut found = all_repos_in(folder);
+    found.truncate(FOLDER_REPOS_MAX);
+    found
+}
+
+pub(crate) fn all_repos_in(folder: &Path) -> Vec<Found> {
     let Ok(read) = std::fs::read_dir(folder) else {
         return vec![];
     };
@@ -239,7 +245,6 @@ pub fn repos_in(folder: &Path) -> Vec<Found> {
         })
         .collect();
     found.sort_by_cached_key(|f| (f.name.to_lowercase(), f.name.clone()));
-    found.truncate(FOLDER_REPOS_MAX);
     found
 }
 

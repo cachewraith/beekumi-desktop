@@ -444,5 +444,11 @@
   "chats for “{words}”": "os chats por “{words}”",
   "Open chat {title}": "Abrir o chat {title}",
   "Chats this message names": "Chats citados nesta mensagem",
-  "Files and chats": "Arquivos e chats"
+  "Files and chats": "Arquivos e chats",
+  "The rewind is not finished.": "A volta não terminou.",
+  "Rewound: {repos}": "Voltaram: {repos}",
+  "Not finished in {failed}": "Não terminou em {failed}",
+  "Rewind again to go on there. The conversation is as it was.": "Volte de novo para continuar ali. A conversa está como estava.",
+  "These stay as they are.\n{stays}": "Estes ficam como estão.\n{stays}",
+  "Only files in the repositories go back, not those directly in the folder.": "Só os arquivos dentro dos repositórios voltam, não os que estão direto na pasta."
 }

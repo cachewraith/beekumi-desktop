@@ -423,5 +423,11 @@
   "chats for “{words}”": "chat untuk “{words}”",
   "Open chat {title}": "Buka chat {title}",
   "Chats this message names": "Chat yang disebut pesan ini",
-  "Files and chats": "File dan chat"
+  "Files and chats": "File dan chat",
+  "The rewind is not finished.": "Putar balik belum selesai.",
+  "Rewound: {repos}": "Sudah diputar balik: {repos}",
+  "Not finished in {failed}": "Belum selesai di {failed}",
+  "Rewind again to go on there. The conversation is as it was.": "Putar balik lagi untuk melanjutkannya di sana. Percakapannya tetap seperti semula.",
+  "These stay as they are.\n{stays}": "Ini tetap seperti semula.\n{stays}",
+  "Only files in the repositories go back, not those directly in the folder.": "Hanya file di dalam repositori yang kembali, bukan yang langsung di folder."
 }

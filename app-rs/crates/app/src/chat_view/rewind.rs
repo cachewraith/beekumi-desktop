@@ -3,7 +3,8 @@
 //! before each message goes (`refs/wraithgrid/checkpoints/<pane>/<message>`), its end marked
 //! when the turn ends; "Rewind to here" on a message puts the files back, carries the
 //! conversation on from there in a new session, or both. The git work runs on one worker
-//! thread, in order, off the UI thread.
+//! thread, in order, off the UI thread. In a folder with repositories inside (#308) all of them
+//! go back together, and each is named.
 
 use crate::tokens::cpx;
 use beekumi_i18n::{mark, t, tn, tr};
@@ -14,8 +15,8 @@ use std::time::Duration;
 
 use beekumi_chat::{now_ms, ChatItem, ChatThread, ItemLevel};
 use beekumi_git::{
-    mark_turn_end, rewind_files, rewind_preview, snapshot, FileChange, GitCli, RewindFile,
-    RewindPlan, Unavailable,
+    mark_folder_end, preview_folder, rewind_folder, snapshot_folder, stays_text, FileChange,
+    FolderPlan, FolderRewound, GitCli, RewindFile, Unavailable,
 };
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -118,6 +119,31 @@ pub fn code_rewind_notice(text: &str, files: usize) -> String {
     }
 }
 
+/// `text`, and which repositories it is about where there are several.
+fn in_repos(text: String, repos: &[impl AsRef<str>]) -> String {
+    if repos.is_empty() {
+        return text;
+    }
+    let names: Vec<&str> = repos.iter().map(AsRef::as_ref).collect();
+    format!("{text} \u{b7} {}", names.join(", "))
+}
+
+/// What to say of a rewind that not every repository finished; None: they all did.
+fn unfinished(done: &FolderRewound) -> Option<String> {
+    if done.failed.is_empty() {
+        return None;
+    }
+    let failed = stays_text(&done.failed);
+    let mut lines = vec![t!("The rewind is not finished.").to_string()];
+    if !done.done.is_empty() {
+        let repos = done.done.join(", ");
+        lines.push(t!("Rewound: {repos}", repos = repos));
+    }
+    lines.push(t!("Not finished in {failed}", failed = failed));
+    lines.push(t!("Rewind again to go on there. The conversation is as it was.").into());
+    Some(lines.join("\n"))
+}
+
 fn unavailable(e: Unavailable) -> String {
     match e {
         Unavailable::NotGit => tr(NOT_GIT).into(),
@@ -203,7 +229,7 @@ pub(super) struct RewindBox {
     pub text: String,
     pub mode: Mode,
     /// None while read; the checkpoint's plan, or why there is none.
-    pub preview: Option<Result<RewindPlan, String>>,
+    pub preview: Option<Result<FolderPlan, String>>,
     pub busy: bool,
     pub error: Option<String>,
     /// The dialog's keyboard: it takes focus when it opens, Esc closes it.
@@ -216,7 +242,7 @@ impl ChatView {
     pub(super) fn checkpoint(&self, id: &str) -> futures::channel::oneshot::Receiver<()> {
         let (cwd, pane, turn) = (self.setup.cwd.clone(), self.pane_id.clone(), id.to_string());
         queue(move |git| {
-            let _ = snapshot(git, &cwd, &pane, &turn);
+            let _ = snapshot_folder(git, &cwd, &pane, &turn);
         })
     }
 
@@ -227,7 +253,7 @@ impl ChatView {
         };
         let (cwd, pane) = (self.setup.cwd.clone(), self.pane_id.clone());
         run_later(move |git| {
-            let _ = mark_turn_end(git, &cwd, &pane, &turn);
+            let _ = mark_folder_end(git, &cwd, &pane, &turn);
         });
     }
 
@@ -258,8 +284,13 @@ impl ChatView {
             error: None,
             focus,
         });
+        self.read_rewind(item, cx);
+    }
+
+    /// Reads the open dialog's checkpoint.
+    fn read_rewind(&self, item: String, cx: &mut Context<Self>) {
         let (cwd, pane) = (self.setup.cwd.clone(), self.pane_id.clone());
-        let read = queue(move |git| rewind_preview(git, &cwd, &pane, &item).map_err(unavailable));
+        let read = queue(move |git| preview_folder(git, &cwd, &pane, &item).map_err(unavailable));
         cx.spawn(async move |this, cx| {
             if let Ok(plan) = read.await {
                 let _ = this.update(cx, |this, cx| {
@@ -304,6 +335,7 @@ impl ChatView {
         rw.busy = true;
         rw.error = None;
         let (mode, item, text) = (rw.mode, rw.item.clone(), rw.text.clone());
+        let plan = rw.preview.clone().and_then(Result::ok);
         if !self
             .thread
             .items
@@ -317,23 +349,17 @@ impl ChatView {
         cx.notify();
         let (cwd, pane) = (self.setup.cwd.clone(), self.pane_id.clone());
         let last = self.last_user_id();
-        let files = mode.files().then(|| {
+        let plan = plan.filter(|_| mode.files());
+        let files = plan.map(|plan| {
             let item = item.clone();
             queue(move |git| {
-                let done = rewind_files(git, &cwd, &pane, &item).map_err(unavailable);
-                // The latest turn ends here again: the rewound files are not "outside" work.
-                if done.is_ok() {
-                    if let Some(last) = last {
-                        let _ = mark_turn_end(git, &cwd, &pane, &last);
-                    }
-                }
-                done
+                rewind_folder(git, &cwd, &pane, &item, &plan, last.as_deref()).map_err(unavailable)
             })
         });
         cx.spawn_in(window, async move |this, cx| {
-            let changed = match files {
+            let done = match files {
                 Some(job) => match job.await {
-                    Ok(Ok(f)) => Some(f.len()),
+                    Ok(Ok(done)) => done,
                     Ok(Err(e)) => {
                         let _ = this.update(cx, |this, cx| {
                             if let Some(rw) = this.rw.as_mut() {
@@ -346,15 +372,28 @@ impl ChatView {
                     }
                     Err(_) => return,
                 },
-                None => None,
+                None => FolderRewound::default(),
             };
             let _ = this.update_in(cx, |this, window, cx| {
+                // Some went back and some did not: that stays in the chat too, however the
+                // dialog is closed, and the conversation doesn't go anywhere.
+                if let Some(why) = unfinished(&done) {
+                    // No error of the turn: those hold back the waiting messages.
+                    this.add_notice(ItemLevel::Info, &why, cx);
+                    if let Some(rw) = this.rw.as_mut() {
+                        rw.busy = false;
+                        rw.error = Some(why);
+                        rw.preview = None;
+                        this.read_rewind(item, cx);
+                    }
+                    return cx.notify();
+                }
                 this.rw = None;
                 if mode == Mode::Code {
-                    let note = code_rewind_notice(&text, changed.unwrap_or(0));
-                    this.add_notice(ItemLevel::Info, &note, cx);
+                    let note = code_rewind_notice(&text, done.files.len());
+                    this.add_notice(ItemLevel::Info, &in_repos(note, &done.done), cx);
                 } else {
-                    this.rewind_chat(&item, &text, mode, changed.unwrap_or(0), window, cx);
+                    this.rewind_chat(&item, &text, mode, &done, window, cx);
                 }
             });
         })
@@ -368,7 +407,7 @@ impl ChatView {
         item: &str,
         text: &str,
         mode: Mode,
-        files: usize,
+        done: &FolderRewound,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -389,7 +428,8 @@ impl ChatView {
         };
         thread.restored = self.thread.restored.min(at);
         let time = beekumi_usage::format::local_hhmm(now_ms());
-        thread.add_notice(ItemLevel::Divider, &rewind_divider(mode, files, &time));
+        let line = rewind_divider(mode, done.files.len(), &time);
+        thread.add_notice(ItemLevel::Divider, &in_repos(line, &done.done));
         self.thread = thread;
         self.seed = (!seed.is_empty()).then_some(seed);
         self.setup.session_id = None;
@@ -414,14 +454,14 @@ impl ChatView {
         let (mu, fg) = (theme.muted_foreground, theme.foreground);
         let blocked = self.rewind_blocked(rw);
         let files: Vec<RewindFile> = match &rw.preview {
-            Some(Ok(p)) => p.files.clone(),
+            Some(Ok(p)) => p.plan.files.clone(),
             _ => vec![],
         };
         let outside: Vec<String> = match &rw.preview {
-            Some(Ok(p)) => p.outside.clone(),
+            Some(Ok(p)) => p.plan.outside.clone(),
             _ => vec![],
         };
-        let head_moved = matches!(&rw.preview, Some(Ok(p)) if p.head_moved);
+        let head_moved = matches!(&rw.preview, Some(Ok(p)) if p.plan.head_moved);
         let no_files = matches!(&rw.preview, Some(Err(_)));
         let (acc, fa) = (crate::theme::accent(cx), crate::theme::faint(cx));
         // `--fill` / `--fill2`.
@@ -507,7 +547,7 @@ impl ChatView {
                 let at = {
                     use chrono::TimeZone;
                     chrono::Local
-                        .timestamp_opt(plan.at, 0)
+                        .timestamp_opt(plan.plan.at, 0)
                         .single()
                         .map(|t| {
                             t.format(if super::prefs::get().clock == "12h" {
@@ -531,9 +571,15 @@ impl ChatView {
                             .py(cpx(8.))
                             .text_size(cpx(12.))
                             .text_color(fa)
-                            .child(files_summary(&files))
+                            .gap(cpx(10.))
                             .child(
                                 div()
+                                    .min_w_0()
+                                    .child(in_repos(files_summary(&files), &plan.changes())),
+                            )
+                            .child(
+                                div()
+                                    .flex_none()
                                     .font_family(crate::terminal::mono(cx))
                                     .child(t!("checkpoint {at}", at = at)),
                             ),
@@ -607,7 +653,20 @@ impl ChatView {
             })
         });
         let head_warn = (rw.mode.files() && head_moved).then(|| {
-            warn(t!("The branch has moved since (a commit or a branch switch). Files go back; commits and the branch stay as they are.").into())
+            let text = t!("The branch has moved since (a commit or a branch switch). Files go back; commits and the branch stay as they are.");
+            let moved = rw.preview.iter().flatten().flat_map(|p| &p.moved);
+            warn(in_repos(text.into(), &moved.collect::<Vec<_>>()))
+        });
+        // With repositories inside the folder: which stay, and that nothing else goes back.
+        let inside = (rw.preview.iter().flatten()).find(|p| rw.mode.files() && !p.parts.is_empty());
+        let stays_warn = inside.filter(|p| !p.stays.is_empty()).map(|p| {
+            let stays = stays_text(&p.stays);
+            warn(t!("These stay as they are.\n{stays}", stays = stays))
+        });
+        let inside_note = inside.map(|_| {
+            div().text_size(cpx(12.)).text_color(fa).child(t!(
+                "Only files in the repositories go back, not those directly in the folder."
+            ))
         });
         let chat_note = rw.mode.chat().then(|| {
             div().text_size(cpx(13.)).text_color(mu).child(
@@ -733,6 +792,8 @@ impl ChatView {
             }))
             .children(outside_warn)
             .children(head_warn)
+            .children(stays_warn)
+            .children(inside_note)
             .children(chat_note)
             .children(
                 rw.error
@@ -817,7 +878,7 @@ pub fn prune(dirs: Vec<PathBuf>, keep_days: i64) {
     let before = now_ms() / 1000 - keep_days * 86_400;
     run_later(move |git| {
         for d in dirs {
-            let _ = beekumi_git::prune_checkpoints_before(git, &d, before);
+            let _ = beekumi_git::prune_folder_before(git, &d, before);
         }
     });
 }
@@ -825,14 +886,14 @@ pub fn prune(dirs: Vec<PathBuf>, keep_days: i64) {
 /// A chat deleted for good: its checkpoints go too.
 pub fn forget(cwd: PathBuf, pane: String) {
     run_later(move |git| {
-        let _ = beekumi_git::delete_checkpoints(git, &cwd, &pane);
+        let _ = beekumi_git::delete_folder_checkpoints(git, &cwd, &pane);
     });
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{code_rewind_notice, files_summary, rewind_divider, Mode};
-    use beekumi_git::{FileChange, RewindFile};
+    use super::{code_rewind_notice, files_summary, in_repos, rewind_divider, unfinished, Mode};
+    use beekumi_git::{FileChange, FolderRewound, RewindFile, Stays};
 
     #[test]
     fn words_as_in_rewind_ts() {
@@ -858,6 +919,31 @@ mod tests {
             .starts_with("No files to rewind: they are as they were before “xxxx"));
         assert!(Mode::Code.files() && !Mode::Code.chat());
         assert!(!Mode::Chat.files() && Mode::Chat.chat());
+    }
+
+    #[test]
+    fn a_rewind_names_its_repositories_and_what_it_left_undone() {
+        assert_eq!(in_repos("2 files".into(), &[""; 0]), "2 files");
+        assert_eq!(
+            in_repos("2 files".into(), &["api", "web"]),
+            "2 files \u{b7} api, web"
+        );
+        let mut done = FolderRewound {
+            done: vec!["api".into()],
+            ..FolderRewound::default()
+        };
+        assert_eq!(unfinished(&done), None);
+        done.failed.push(Stays {
+            name: "web".into(),
+            why: "Permission denied".into(),
+        });
+        assert_eq!(
+            unfinished(&done).unwrap(),
+            "The rewind is not finished.\nRewound: api\nNot finished in web: Permission denied\n\
+             Rewind again to go on there. The conversation is as it was."
+        );
+        done.done.clear();
+        assert!(!unfinished(&done).unwrap().contains("Rewound:"));
     }
 
     #[test]

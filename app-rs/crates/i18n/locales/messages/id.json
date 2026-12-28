@@ -602,5 +602,11 @@
   "{cli} is not signed in for this account. Use Login on the Accounts page, then Restart in this chat's menu.": "{cli} belum masuk untuk akun ini. Gunakan Login di halaman Akun, lalu Mulai ulang di menu chat ini.",
   "Its git settings can’t be read safely.": "Pengaturan git-nya tidak bisa dibaca dengan aman.",
   "Its files are in another folder: {folder}": "File-nya ada di folder lain: {folder}",
-  "git took longer than {secs} seconds.": "git berjalan lebih dari {secs} detik."
+  "git took longer than {secs} seconds.": "git berjalan lebih dari {secs} detik.",
+  "Its git settings change files with a program of its own.": "Pengaturan git-nya mengubah file dengan program sendiri.",
+  "no checkpoint for this message.": "tidak ada titik pulih untuk pesan ini.",
+  "no longer in this folder.": "sudah tidak ada di folder ini.",
+  "only the first {n} repositories have checkpoints.": "hanya {n} repositori pertama yang punya titik pulih.",
+  "The folder has changed since: open this again.": "Folder ini sudah berubah: buka ini lagi.",
+  "Nothing was rewound. {why}": "Tidak ada yang diputar balik. {why}"
 }

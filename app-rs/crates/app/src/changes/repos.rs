@@ -541,6 +541,7 @@ impl ChangesPanel {
         });
         self.read_missing(cx);
         if changed {
+            self.ensure_loads(cx);
             self.touch();
             cx.notify();
         }

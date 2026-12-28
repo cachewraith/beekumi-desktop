@@ -352,5 +352,6 @@
   },
   "{n} repository with nothing assigned to you | {n} repositories with nothing assigned to you": {
     "other": "repository {n} គ្មានអ្វីចាត់ឱ្យអ្នកទេ"
-  }
+  },
+  "No checkpoint of this turn, so its changes can’t be told.": "គ្មានចំណុចរក្សាទុកនៃវេននេះទេ ដូច្នេះមិនអាចដឹងការផ្លាស់ប្តូររបស់វាបានទេ។"
 }

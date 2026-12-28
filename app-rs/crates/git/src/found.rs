@@ -139,6 +139,15 @@ pub fn careful(git: &GitCli, dir: &Path) -> Result<GitCli, String> {
     Ok(git)
 }
 
+/// Whether `git`, as [`careful`] gave it, leaves out a filter the repository names itself: what
+/// is saved with it is then not what the repository's own git would save, or write back.
+pub(crate) fn unfiltered(git: &GitCli) -> bool {
+    (git.careful.iter()).any(|a| {
+        let (key, value) = a.split_once('=').unwrap_or_default();
+        key.starts_with("filter.") && !key.ends_with(".required") && value.is_empty()
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

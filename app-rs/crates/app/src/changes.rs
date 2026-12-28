@@ -29,6 +29,7 @@ pub(crate) use review::gh;
 pub(crate) mod rows;
 pub(crate) mod tasks;
 mod threads;
+mod turns;
 pub(crate) mod ui;
 
 use crate::tokens::cpx;
@@ -43,8 +44,8 @@ use gpui_kit::*;
 
 use beekumi_git::comments::{track, Comment, Track};
 use beekumi_git::{
-    branch_diff, git_diff, git_show, git_status, parse_patch, turn_diff, Found, GitChange, GitCli,
-    GitDiff, GitStatus, Unavailable,
+    branch_diff, git_diff, git_show, git_status, parse_patch, turn_diff, turn_diff_in, Found,
+    GitChange, GitCli, GitDiff, GitStatus, Unavailable,
 };
 
 use crate::shell::Shell;
@@ -192,11 +193,31 @@ struct Load<T> {
 }
 
 /// A read-only source's patch, parsed.
+#[derive(Default)]
 struct SourceData {
     /// What it compares (`.dp-what`).
     what: String,
     files: Vec<FileView>,
     truncated: bool,
+    /// Last turn on All: what each repository said of it.
+    turns: Vec<turns::Turned>,
+}
+
+/// `Turn of 14:05:12`, and that it still runs.
+fn turn_of(at: Option<i64>, live: bool) -> String {
+    use chrono::TimeZone;
+    let at = at
+        .and_then(|s| chrono::Local.timestamp_opt(s, 0).single())
+        .map(|t| t.format("%H:%M:%S").to_string());
+    t!(
+        "Turn of {at}{live}",
+        at = at.unwrap_or_else(|| t!("this chat").into()),
+        live = if live {
+            format!(" {}", t!("\u{b7} still running, against the files now"))
+        } else {
+            String::new()
+        }
+    )
 }
 
 /// The discard confirm under a file: its change, and a refusal to read.
@@ -206,12 +227,17 @@ struct Discard {
     error: Option<String>,
 }
 
+const NO_CHECKPOINT: &str =
+    mark!("No turn of this chat has a checkpoint yet: send a message first.");
+
 /// The centred notes a row can show (`RowKind::Note`).
 const NOTE_TRUNCATED: u8 = 0;
 const NOTE_SRC_TRUNCATED: u8 = 1;
 const NOTE_NO_TURN: u8 = 2;
 const NOTE_NO_BRANCH: u8 = 3;
 const NOTE_NO_COMMIT: u8 = 4;
+const NOTE_LOADING: u8 = 5;
+const NOTE_NO_CHECKPOINT: u8 = 6;
 
 /// What to read, and how.
 struct Look {
@@ -707,6 +733,9 @@ impl ChangesPanel {
         // Linear and Jira need no repository.
         if self.repos.all() {
             self.read_missing(cx);
+            if self.tab == Tab::Changes && self.source == Source::Turn {
+                self.ensure_turns(cx);
+            }
         }
         if !self.repo() && self.tab != Tab::Tasks {
             return;
@@ -734,6 +763,7 @@ impl ChangesPanel {
         let (cwd, plain) = (self.cwd.clone(), self.prefs.ignore_ws);
         let collapsed = self.prefs.collapsed;
         let (reader, at) = (self.reader(), self.found().cloned());
+        let inside = at.clone();
         let views = move |patch: &str| {
             from_outside(
                 at.as_ref(),
@@ -754,6 +784,7 @@ impl ChangesPanel {
                         what: format!("{} \u{b7} {}", p.sha.get(..7).unwrap_or(&p.sha), p.subject),
                         files: views(&s.patch),
                         truncated: s.truncated,
+                        turns: vec![],
                     })
                 })
             }
@@ -765,6 +796,7 @@ impl ChangesPanel {
                         what: t!("Since {base}, committed and uncommitted", base = d.base),
                         files: views(&d.patch),
                         truncated: d.truncated,
+                        turns: vec![],
                     })
                 })
             }
@@ -776,34 +808,23 @@ impl ChangesPanel {
                     .unwrap_or_default();
                 key = format!("{base}:turn:{pane}:{state}");
                 Box::new(move || {
-                    let d = turn_diff(&reader.git()?, &cwd, &pane, plain).map_err(|e| match e {
+                    let git = reader.git()?;
+                    let d = match &inside {
+                        Some(at) => turn_diff_in(&git, at, &pane, plain),
+                        None => turn_diff(&git, &cwd, &pane, plain),
+                    };
+                    let d = d.map_err(|e| match e {
                         Unavailable::NotGit => {
                             t!("This folder isn\u{2019}t a git repository.").to_string()
                         }
-                        Unavailable::Missing => {
-                            t!("No turn of this chat has a checkpoint yet: send a message first.")
-                                .to_string()
-                        }
+                        Unavailable::Missing => tr(NO_CHECKPOINT).to_string(),
                         Unavailable::Failed(e) => e,
                     })?;
-                    let at =
-                        d.at.and_then(|s| {
-                            use chrono::TimeZone;
-                            chrono::Local.timestamp_opt(s, 0).single()
-                        })
-                        .map(|t| t.format("%H:%M:%S").to_string());
                     Ok(SourceData {
-                        what: t!(
-                            "Turn of {at}{live}",
-                            at = at.unwrap_or_else(|| t!("this chat").into()),
-                            live = if d.live {
-                                format!(" {}", t!("\u{b7} still running, against the files now"))
-                            } else {
-                                String::new()
-                            }
-                        ),
+                        what: turn_of(d.at, d.live),
                         files: views(&d.patch),
                         truncated: d.truncated,
+                        turns: vec![],
                     })
                 })
             }
@@ -1063,7 +1084,11 @@ impl ChangesPanel {
         let mut rows = vec![];
         let asking = self.discard.as_ref().map(|d| d.change.path.as_str());
         if self.repos.all() {
-            let mut rows = self.all_rows();
+            let mut rows = if self.all_turn() {
+                self.turn_rows()
+            } else {
+                self.all_rows()
+            };
             rows.push(Row::plain(RowKind::Pad(2)));
             return rows;
         }
@@ -1191,6 +1216,8 @@ impl ChangesPanel {
             }
             NOTE_NO_TURN => t!("This turn changed no files."),
             NOTE_NO_BRANCH => t!("No changes on this branch."),
+            NOTE_LOADING => t!("Loading\u{2026}"),
+            NOTE_NO_CHECKPOINT => tr(NO_CHECKPOINT),
             _ => t!("No file changes in this commit."),
         }
     }
@@ -1293,13 +1320,6 @@ impl ChangesPanel {
         let changes = self.tab == Tab::Changes;
         let left = match self.tab {
             Tab::Files | Tab::Tasks => return None,
-            Tab::Changes if self.repos.all() => div()
-                .min_w(px(0.))
-                .truncate()
-                .pl(z(7.))
-                .text_color(p.mu)
-                .child(t!("Not committed"))
-                .into_any_element(),
             Tab::Changes => {
                 let label = (SOURCES.iter().find(|(s, ..)| *s == self.source))
                     .map_or("", |(_, label, _)| tr(label));
@@ -1378,10 +1398,12 @@ impl ChangesPanel {
 
     /// Not committed / Last turn / Branch / One commit.
     fn offer_sources(&mut self, at: Point<Pixels>, keys: bool, cx: &mut Context<Self>) {
+        // A branch and a commit are one repository's.
+        let some = if self.repos.all() { 2 } else { SOURCES.len() };
         let this = cx.entity().downgrade();
         let choice = crate::shell::Choice {
             label: t!("Show the changes of"),
-            items: SOURCES
+            items: SOURCES[..some]
                 .iter()
                 .map(|(s, label, title)| {
                     (

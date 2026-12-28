@@ -381,5 +381,11 @@
   "chats for “{words}”": "A step of an agent, after the word Searched: what it looked for in the chats",
   "Open chat {title}": "A step that read another chat: what a click does (screen readers)",
   "Chats this message names": "Message box: name read by screen readers",
-  "Files and chats": "The @ menu: name read by screen readers"
+  "Files and chats": "The @ menu: name read by screen readers",
+  "The rewind is not finished.": "First line when a rewind put some repositories back but not all.",
+  "Rewound: {repos}": "Names of the repositories that went back.",
+  "Not finished in {failed}": "Followed by 'repository: reason', maybe several lines.",
+  "Rewind again to go on there. The conversation is as it was.": "Last line when a rewind did not finish everywhere.",
+  "These stay as they are.\n{stays}": "In the rewind dialog; below it a line per reason: 'repository, repository: reason'.",
+  "Only files in the repositories go back, not those directly in the folder.": "In the rewind dialog of a folder with several repositories inside."
 }

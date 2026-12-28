@@ -364,5 +364,6 @@
   "{n} repository with nothing assigned to you | {n} repositories with nothing assigned to you": {
     "one": "{n} repositório sem nada atribuído a você",
     "other": "{n} repositórios sem nada atribuído a você"
-  }
+  },
+  "No checkpoint of this turn, so its changes can’t be told.": "Sem ponto de restauração deste turno, então não dá para saber o que mudou."
 }

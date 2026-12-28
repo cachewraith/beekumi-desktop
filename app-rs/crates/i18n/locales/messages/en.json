@@ -594,5 +594,11 @@
   "{cli} is not signed in for this account. Use Login on the Accounts page, then Restart in this chat's menu.": "Chat messages",
   "Its git settings can’t be read safely.": "Git messages: why a repository inside the folder isn't shown",
   "Its files are in another folder: {folder}": "Git messages: why a repository inside the folder isn't shown",
-  "git took longer than {secs} seconds.": "Git messages: why a repository inside the folder isn't shown"
+  "git took longer than {secs} seconds.": "Git messages: why a repository inside the folder isn't shown",
+  "Its git settings change files with a program of its own.": "Why a repository has no checkpoints; follows its name and a colon.",
+  "no checkpoint for this message.": "Why a repository doesn't go back; follows its name and a colon.",
+  "no longer in this folder.": "Why a repository doesn't go back; follows its name and a colon.",
+  "only the first {n} repositories have checkpoints.": "Why a repository doesn't go back; follows its name and a colon.",
+  "The folder has changed since: open this again.": "The folder became a repository, or stopped being one, while the rewind dialog was open.",
+  "Nothing was rewound. {why}": "why: a line per reason, 'repository: reason'."
 }
