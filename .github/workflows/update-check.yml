@@ -45,13 +45,13 @@ jobs:
           Expect "installed $env:OLD, once" ($e.Count -eq 1 -and $e[0].DisplayVersion -eq $env:OLD)
           $dir = Split-Path ($e[0].UninstallString -replace '"([^"]+)".*', '$1')
           Start-Process "$dir\Beekumi.exe"; Start-Sleep 15; Shot 'old-running'
-          $was = @(App); Expect "$env:OLD runs" ($was.Count -ge 1)
+          $was = @(App); $oldHash = (Get-FileHash "$dir\Beekumi.exe").Hash; Expect "$env:OLD runs" ($was.Count -ge 1)
           app-rs\target\debug\examples\update_try.exe $env:OLD -
           Expect 'the updater finished' ($LASTEXITCODE -eq 0)
           Start-Sleep 20; Shot 'updated-running'
-          $e = @(Entry); $v = (Get-Item "$dir\Beekumi.exe").VersionInfo.ProductVersion
-          "entry $($e.DisplayVersion), file $v"
-          Expect "updated to $env:NEW, still one entry" ($e.Count -eq 1 -and $e[0].DisplayVersion -eq $env:NEW -and $v -like "$env:NEW*")
+          $e = @(Entry); $hash = (Get-FileHash "$dir\Beekumi.exe").Hash
+          "entry $($e.DisplayVersion), exe $oldHash -> $hash"
+          Expect "updated to $env:NEW, still one entry" ($e.Count -eq 1 -and $e[0].DisplayVersion -eq $env:NEW -and $hash -ne $oldHash)
           $now = @(App | Where-Object { $_.ProcessId -notin $was.ProcessId })
           Expect 'the new one started by itself' ($now.Count -ge 1)
           @(App) | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
@@ -60,6 +60,7 @@ jobs:
           Expect 'uninstalled' (@(Entry).Count -eq 0)
           Start-Process .\new.exe '/S' -Wait
           Expect "$env:NEW installs afresh" (@(Entry)[0].DisplayVersion -eq $env:NEW)
+          Expect 'the update left the same program as a fresh install' ((Get-FileHash "$dir\Beekumi.exe").Hash -eq $hash)
           Start-Process "$dir\Beekumi.exe"; Start-Sleep 12; Shot 'fresh-running'
           Expect "$env:NEW runs after a fresh install" (@(App).Count -ge 1)
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
