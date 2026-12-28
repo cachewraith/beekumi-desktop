@@ -64,10 +64,15 @@ mod hosted;
 pub(crate) mod ic;
 mod jump;
 mod md_box;
+mod md_look;
 mod memory;
 mod moved;
 mod peers;
 mod pickers;
+mod picture_bar;
+mod picture_large;
+pub(crate) use picture_large::{close as close_large, layer as large_layer};
+mod pictures;
 mod place;
 mod plan;
 pub mod plugins;
@@ -636,8 +641,9 @@ impl ChatView {
         };
         // Project memory (Settings → Chat): claude takes it on every start (its system prompt
         // is the process's), codex and agy only for a new conversation (the adapters decide).
+        let told = prefs::get();
         let (memory, memory_file) =
-            crate::project_memory::for_start(&s.memory_folder, prefs::get().project_memory);
+            crate::project_memory::for_start(&s.memory_folder, told.project_memory, told.diagrams);
         launch.options.memory = memory;
         launch.options.memory_file = memory_file;
         self.open_session(launch, adapter, cx)?;

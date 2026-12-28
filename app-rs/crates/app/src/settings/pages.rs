@@ -425,6 +425,7 @@ pub(crate) const PAGES: &[Page] = &[
                 pick("toolView", mark!("Tool calls"), &[mark!("Collapsed"), mark!("state", "Open")], None),
                 pick("chatToolCalls", mark!("Tool calls shown"), &[mark!("All"), mark!("Hide successful"), mark!("Zen"), mark!("Hide all")], Some(mark!("Zen keeps only the answers, questions, failures and the files changed. Hide all keeps a line per run."))),
                 sw("wrapCode", mark!("Wrap long code lines"), None),
+                sw("diagrams", mark!("Diagrams in answers"), Some(mark!("Diagrams, charts, pyramids and folder trees are drawn as pictures. New chats are told so in one line."))),
                 sw("showTimes", mark!("Show message times"), Some(mark!("For messages from now on."))),
             ]),
             sec(Some(mark!("Accessibility")), &[

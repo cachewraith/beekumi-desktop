@@ -61,6 +61,30 @@ pub fn file(name: &str, size: f32, ink: Hsla) -> AnyElement {
     }
 }
 
+/// The same icon for the picture of a folder tree (#309), which is drawn as SVG.
+pub fn art(name: &str, is_folder: bool) -> Option<beekumi_diagrams::Art> {
+    let icon = if is_folder {
+        folder_kind(name)
+            .and_then(|k| folders().get(&format!("mit:folder-{k}")))
+            .or_else(|| folders().get("mit:folder"))
+    } else {
+        file_kind(name).and_then(mit_icon)
+    };
+    let Some(icon) = icon else {
+        return Some(beekumi_diagrams::Art {
+            body: crate::icons_svg::icon_body("File")?,
+            view: [0., 0., 16., 16.],
+            lines: true,
+        });
+    };
+    let drawing = icon.drawing();
+    Some(beekumi_diagrams::Art {
+        body: drawing.body,
+        view: drawing.view,
+        lines: false,
+    })
+}
+
 /// The folders' drawings, for the test that draws every icon.
 #[cfg(test)]
 pub(crate) fn bundled_drawings() -> Vec<(String, crate::colour_icon::Drawing)> {

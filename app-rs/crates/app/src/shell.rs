@@ -4717,6 +4717,9 @@ impl Shell {
             cx.notify();
             return true;
         }
+        if crate::chat_view::close_large(window, cx) {
+            return true;
+        }
         if self.close_side_popups(cx) {
             return true;
         }
@@ -5514,6 +5517,7 @@ impl Render for Shell {
             .with_priority(5)
         });
         let toasts = self.toasts_layer(window, cx);
+        let large = crate::chat_view::large_layer(window, cx);
         let dialogs = self.dialog_layers(false, window, cx);
         let badge = self.zoom_badge.map(|z| {
             let size = window.viewport_size();
@@ -5655,6 +5659,7 @@ impl Render for Shell {
             .children(utility_menu)
             .children(tab_menu)
             .children(drag_ghost)
+            .children(large)
             .children(badge)
             .children(toasts)
             .children(dialogs)

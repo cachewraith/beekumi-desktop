@@ -77,16 +77,23 @@ pub fn sync(prefs: &serde_json::Map<String, serde_json::Value>, cx: &App) {
     MONO_NOW.store(chosen(&MONO, m, &installed), Ordering::Relaxed);
 }
 
+/// Geist and JetBrains Mono, which the pictures in answers are drawn with too (#309).
+pub const BUNDLED: [&[u8]; 6] = [
+    include_bytes!("../assets/fonts/Geist-400.ttf"),
+    include_bytes!("../assets/fonts/Geist-500.ttf"),
+    include_bytes!("../assets/fonts/Geist-600.ttf"),
+    include_bytes!("../assets/fonts/Geist-700.ttf"),
+    include_bytes!("../assets/fonts/JetBrainsMono-400.ttf"),
+    include_bytes!("../assets/fonts/JetBrainsMono-700.ttf"),
+];
+
 pub fn load(cx: &mut App) {
-    let fonts: Vec<Cow<'static, [u8]>> = vec![
-        Cow::Borrowed(include_bytes!("../assets/fonts/Geist-400.ttf")),
-        Cow::Borrowed(include_bytes!("../assets/fonts/Geist-500.ttf")),
-        Cow::Borrowed(include_bytes!("../assets/fonts/Geist-600.ttf")),
-        Cow::Borrowed(include_bytes!("../assets/fonts/Geist-700.ttf")),
-        Cow::Borrowed(include_bytes!("../assets/fonts/JetBrainsMono-400.ttf")),
-        Cow::Borrowed(include_bytes!("../assets/fonts/JetBrainsMono-700.ttf")),
-        Cow::Borrowed(include_bytes!("../assets/fonts/LanguageNames.ttf")),
-    ];
+    let names: &'static [u8] = include_bytes!("../assets/fonts/LanguageNames.ttf");
+    let fonts: Vec<Cow<'static, [u8]>> = BUNDLED
+        .into_iter()
+        .chain([names])
+        .map(Cow::Borrowed)
+        .collect();
     if let Err(e) = cx.text_system().add_fonts(fonts) {
         eprintln!("beekumi: couldn't load the bundled fonts: {e}");
     }

@@ -19,6 +19,8 @@ chrono = { version = "=0.4.45", default-features = false, features = ["clock", "
 anyhow.workspace = true
 futures = "=0.3.34"
 gpui-kit = "=0.9.1"
+# The pixels of a drawn diagram (#309), as GPUI takes them; already in the lock.
+image = { version = "=0.25.10", default-features = false }
 gpui-webview = "=0.9.1"
 markdown = "=1.0.0"
 serde.workspace = true
@@ -26,6 +28,7 @@ serde_json.workspace = true
 beekumi-cloud = { path = "../cloud" }
 beekumi-computer = { path = "../computer" }
 beekumi-core = { path = "../core" }
+beekumi-diagrams = { path = "../diagrams" }
 beekumi-docs = { path = "../docs" }
 beekumi-icons = { path = "../icons" }
 beekumi-chat = { path = "../chat" }

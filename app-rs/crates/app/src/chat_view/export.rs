@@ -223,8 +223,40 @@ pub fn turn_documents(
     out
 }
 
+/// The width of a document's text column, in CSS px, and the pixels its pictures have for one.
+const PAGE_ROOM: u32 = 600;
+const PAGE_SCALE: f32 = 3.;
+
+/// The picture of a code block for a document (#309), dark on white; None leaves it code, as it
+/// does with Settings → Diagrams in answers off.
+fn picture(
+    painter: Option<&beekumi_diagrams::Painter>,
+    lang: &str,
+    text: &str,
+) -> Option<beekumi_docs::Picture> {
+    let kind = beekumi_diagrams::kind_of(lang, text)?;
+    let look = crate::pictures::paper();
+    let want = beekumi_diagrams::Want::Png(PAGE_SCALE);
+    let source = (kind, text.to_string(), PAGE_ROOM);
+    let drawn = crate::pictures::draw_once(painter?, source, &look, want);
+    let drawn = futures::executor::block_on(drawn).ok()?;
+    let name = super::pictures::name_of(Some(kind));
+    Some(beekumi_docs::Picture {
+        size: (drawn.width, drawn.height),
+        alt: format!("{name}. {}", drawn.words),
+        png: drawn.bytes,
+    })
+}
+
 /// Renders and writes a document, off the UI thread.
-fn write_doc(kind: Kind, title: &str, md: &str, base: PathBuf, path: &Path) -> Result<(), String> {
+fn write_doc(
+    kind: Kind,
+    title: &str,
+    md: &str,
+    base: PathBuf,
+    path: &Path,
+    painter: Option<beekumi_diagrams::Painter>,
+) -> Result<(), String> {
     let bytes = match kind {
         Kind::Markdown => md.as_bytes().to_vec(),
         Kind::Pdf | Kind::Docx => {
@@ -233,7 +265,13 @@ fn write_doc(kind: Kind, title: &str, md: &str, base: PathBuf, path: &Path) -> R
             } else {
                 beekumi_docs::Format::Docx
             };
-            beekumi_docs::render(format, title, md, &beekumi_docs::local_images(Some(base)))?
+            beekumi_docs::render(
+                format,
+                title,
+                md,
+                &beekumi_docs::local_images(Some(base)),
+                &|lang, text| picture(painter.as_ref(), lang, text),
+            )?
         }
     };
     std::fs::write(path, bytes).map_err(|e| e.to_string())
@@ -281,11 +319,12 @@ impl ChatView {
         path: PathBuf,
         cx: &mut Context<Self>,
     ) {
+        let painter = crate::pictures::painter(cx).filter(|_| super::prefs::get().diagrams);
         cx.spawn(async move |this, cx| {
             let at = path.clone();
             let res = cx
                 .background_executor()
-                .spawn(async move { write_doc(kind, &doc_title, &md, dir, &at) })
+                .spawn(async move { write_doc(kind, &doc_title, &md, dir, &at, painter) })
                 .await;
             let _ = this.update(cx, |this, cx| match res {
                 Ok(()) => this.show_saved(path, cx),

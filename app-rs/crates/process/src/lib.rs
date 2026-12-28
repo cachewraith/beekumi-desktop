@@ -17,3 +17,24 @@ pub fn background(program: impl AsRef<OsStr>) -> Command {
     }
     cmd
 }
+
+/// `program` run as `program <arg>` on something from outside, apart from the app: only the
+/// variables that say where the fonts and libraries are, no PATH, no keys, no accounts.
+pub fn alone(program: &std::path::Path, arg: &str) -> Command {
+    let mut cmd = background(program);
+    cmd.arg(arg).env_clear();
+    for name in [
+        "HOME",
+        "USERPROFILE",
+        "LOCALAPPDATA",
+        "SystemRoot",
+        "windir",
+        "XDG_DATA_HOME",
+        "LD_LIBRARY_PATH",
+    ] {
+        if let Some(value) = std::env::var_os(name) {
+            cmd.env(name, value);
+        }
+    }
+    cmd
+}

@@ -467,11 +467,12 @@ pub fn save(user_data: &Path, m: &ProjectMemory, home: &str) -> std::io::Result<
 }
 
 /// The prompt block as a file for claude's `--append-system-prompt-file`
-/// (`<userData>/memory/prompt/<hash>.md`); None when the memory is empty.
+/// (`<userData>/memory/prompt/<hash>.md`), with `after` below it; None when the memory is empty.
 pub fn write_prompt_file(
     user_data: &Path,
     m: &ProjectMemory,
     home: &str,
+    after: &str,
 ) -> std::io::Result<Option<PathBuf>> {
     let Some(block) = m.prompt_block() else {
         return Ok(None);
@@ -486,7 +487,7 @@ pub fn write_prompt_file(
         file_stem(&normalize_folder(&m.folder, home))
     ));
     no_link(&file)?;
-    crate::store::write_file_atomic(&file, &block)?;
+    crate::store::write_file_atomic(&file, &(block + after))?;
     Ok(Some(file))
 }
 
@@ -721,14 +722,14 @@ mod tests {
         let h = "/home/me";
         assert!(load(&dir, "/p", h).is_empty());
         let mut m = ProjectMemory::new("/p");
-        assert_eq!(write_prompt_file(&dir, &m, h).unwrap(), None);
+        assert_eq!(write_prompt_file(&dir, &m, h, "").unwrap(), None);
         m.add("note one", Some("2026-12-14")).unwrap();
         save(&dir, &m, h).unwrap();
         assert_eq!(load(&dir, "/p/", h), m);
-        let f = write_prompt_file(&dir, &m, h).unwrap().unwrap();
+        let f = write_prompt_file(&dir, &m, h, "\n\nmore").unwrap().unwrap();
         assert_eq!(
             std::fs::read_to_string(&f).unwrap(),
-            m.prompt_block().unwrap()
+            m.prompt_block().unwrap() + "\n\nmore"
         );
         #[cfg(unix)]
         {

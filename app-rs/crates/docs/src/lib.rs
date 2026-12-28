@@ -12,6 +12,18 @@ use std::path::{Path, PathBuf};
 /// Reads the bytes of an image the markdown names (`![alt](src)`); None leaves its alt text.
 pub type Images<'a> = dyn Fn(&str) -> Option<Vec<u8>> + 'a;
 
+/// A diagram or a chart (#309), drawn for paper.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Picture {
+    pub png: Vec<u8>,
+    /// Its size in CSS px; the PNG has more pixels, for print.
+    pub size: (f32, f32),
+    pub alt: String,
+}
+
+/// The picture of a code block by its language and text; None leaves it code.
+pub type Pictures<'a> = dyn Fn(&str, &str) -> Option<Picture> + 'a;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Format {
     Pdf,
@@ -33,8 +45,10 @@ pub fn render(
     title: &str,
     markdown: &str,
     images: &Images,
+    pictures: &Pictures,
 ) -> Result<Vec<u8>, String> {
-    let blocks = model::parse(markdown);
+    let mut blocks = model::parse(markdown);
+    model::with_pictures(&mut blocks, pictures);
     match format {
         Format::Pdf => Ok(pdf::write(pdf::layout(&blocks, images), title)),
         Format::Docx => docx::write(&blocks, title, images),
@@ -124,6 +138,37 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    #[test]
+    fn a_drawn_block_is_a_picture_in_both_documents_also_in_a_list() {
+        let mut png = std::io::Cursor::new(vec![]);
+        let pixels = image::RgbaImage::from_pixel(80, 40, image::Rgba([9, 90, 200, 255]));
+        let pixels = image::DynamicImage::ImageRgba8(pixels);
+        pixels.write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let png = png.into_inner();
+        let draw = |lang: &str, text: &str| {
+            (lang == "mermaid" && text == "pie").then(|| Picture {
+                png: png.clone(),
+                size: (40., 20.),
+                alt: "Pie chart".into(),
+            })
+        };
+        let md =
+            "```mermaid\npie\n```\n\n- one\n\n  ```mermaid\n  pie\n  ```\n\n```mermaid\ngraph\n```";
+        let mut blocks = model::parse(md);
+        model::with_pictures(&mut blocks, &draw);
+        assert!(matches!(&blocks[0], model::Block::Picture(p) if p.size == (40., 20.)));
+        assert!(matches!(&blocks[2], model::Block::Code { .. }));
+        let has =
+            |bytes: &[u8], what: &[u8]| bytes.windows(what.len()).filter(|w| *w == what).count();
+        let pdf = render(Format::Pdf, "t", md, &|_| None, &draw).unwrap();
+        assert_eq!(
+            has(&pdf, b"/Subtype /Image") + has(&pdf, b"/Subtype/Image"),
+            2
+        );
+        let docx = render(Format::Docx, "t", md, &|_| None, &draw).unwrap();
+        assert!(has(&docx, b"word/media/") >= 2);
+    }
+
     /// Writes both documents of a sample to `$WG_DOCS_OUT` for a look in a viewer.
     #[test]
     fn sample_documents() {
@@ -133,7 +178,14 @@ mod tests {
         let md = include_str!("../tests/sample.md");
         let base = Some(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests"));
         for f in [Format::Pdf, Format::Docx] {
-            let bytes = render(f, "Sample report", md, &local_images(base.clone())).unwrap();
+            let bytes = render(
+                f,
+                "Sample report",
+                md,
+                &local_images(base.clone()),
+                &|_, _| None,
+            )
+            .unwrap();
             std::fs::write(Path::new(&out).join(format!("sample.{}", f.ext())), bytes).unwrap();
         }
     }

@@ -219,6 +219,18 @@ impl Ctx<'_> {
                 }
                 out.push(Out::T(Box::new(t)));
             }
+            Block::Picture(p) => {
+                let pixels = image::load_from_memory(&p.png).map(|i| (i.width(), i.height()));
+                if let Ok((w, h)) = pixels {
+                    // The column's width and a page's height, in CSS px.
+                    let scale = (600. / p.size.0).min(840. / p.size.1).min(1.);
+                    let emu = |px: f32| (px * scale * 9525.) as u32;
+                    let pic = Pic::new_with_dimensions(p.png.clone(), w, h)
+                        .size(emu(p.size.0), emu(p.size.1));
+                    let shown = Paragraph::new().add_run(Run::new().add_image(pic));
+                    out.push(Out::p(Self::indented(shown, indent)));
+                }
+            }
             Block::Image { src, alt } => {
                 let pic = (self.resolve)(src)
                     .and_then(|b| decode_image(&b, DOCX_SIDE))

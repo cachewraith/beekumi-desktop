@@ -746,6 +746,8 @@
   "Kept in ~/.beekumi/shared/<provider>, first copied from that provider's own home (~/.claude, ~/.codex…), which is left as it is. claude: CLAUDE.md, settings, skills, plugins, agents, commands. codex: AGENTS.md, skills, prompts. Files an account already had are kept as backups.": "រក្សាទុកក្នុង ~/.beekumi/shared/<provider> ដោយចម្លងជាលើកដំបូងពីថតផ្ទាល់របស់អ្នកផ្តល់សេវានោះ (~/.claude, ~/.codex…) ដែលនៅដដែល។ claude៖ CLAUDE.md, settings, skills, plugins, agents, commands។ codex៖ AGENTS.md, skills, prompts។ ឯកសារដែលគណនីមានស្រាប់ត្រូវបានរក្សាទុកជាច្បាប់បម្រុង។",
   "Run beekumi help for details.": "ដំណើរការ beekumi help ដើម្បីមើលលម្អិត។",
   "recording": "កំពុងថត",
+  "Diagrams in answers": "ដ្យាក្រាមក្នុងចម្លើយ",
+  "Diagrams, charts, pyramids and folder trees are drawn as pictures. New chats are told so in one line.": "ដ្យាក្រាម គំនូសតាង ពីរ៉ាមីត និងមែកធាងថត ត្រូវបានគូរជារូបភាព។ ការជជែកថ្មីត្រូវបានប្រាប់អំពីវាក្នុងមួយបន្ទាត់។",
   "Issue trackers and Gitea servers for the Changes panel.": "កម្មវិធីតាមដាន issue និង server Gitea សម្រាប់ផ្ទាំងការផ្លាស់ប្តូរ។",
   "Issue trackers and Gitea": "កម្មវិធីតាមដាន issue និង Gitea",
   "GitHub needs nothing here: it is read through gh. Linear, Jira and Gitea need a token you make there. It goes to your system keyring, or where there is none, to a file only your user account can read. It is sent only to that service, never to Beekumi's server, and is left out of exported settings.": "GitHub មិនត្រូវការអ្វីនៅទីនេះទេ៖ វាត្រូវបានអានតាម gh។ Linear, Jira និង Gitea ត្រូវការ token ដែលអ្នកបង្កើតនៅទីនោះ។ វាចូលទៅ keyring របស់ប្រព័ន្ធ ឬបើគ្មាន ទៅឯកសារដែលតែគណនីអ្នកប្រើរបស់អ្នកអាចអាន។ វាផ្ញើតែទៅសេវានោះ មិនដែលទៅ server របស់ Beekumi ហើយមិនចូលក្នុងការកំណត់ដែលនាំចេញទេ។",

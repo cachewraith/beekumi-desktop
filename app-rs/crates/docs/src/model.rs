@@ -53,7 +53,29 @@ pub enum Block {
         src: String,
         alt: String,
     },
+    /// A code block drawn as a picture ([`with_pictures`]).
+    Picture(crate::Picture),
     Rule,
+}
+
+/// `blocks` with the code blocks `draw` has a picture for in its place, also in lists and quotes.
+pub fn with_pictures(blocks: &mut [Block], draw: &crate::Pictures) {
+    for b in blocks {
+        match b {
+            Block::Code { lang, text } => {
+                if let Some(picture) = draw(lang, text) {
+                    *b = Block::Picture(picture);
+                }
+            }
+            Block::Quote(inner) => with_pictures(inner, draw),
+            Block::List { items, .. } => {
+                for i in items {
+                    with_pictures(&mut i.blocks, draw);
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 /// The text of some spans, styles dropped.

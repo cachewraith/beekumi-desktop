@@ -590,6 +590,22 @@ impl<'a> Writer<'a> {
                 self.bars.pop();
             }
             Block::Table { align, rows } => self.table(align, rows, x, width),
+            Block::Picture(p) => {
+                let Some(img) = decode_image(&p.png, 4096) else {
+                    return;
+                };
+                let max_h = PAGE_H - MARGIN * 2.;
+                let (pw, ph) = (p.size.0 * 0.75, p.size.1 * 0.75);
+                let scale = (width / pw).min(max_h / ph).min(1.);
+                let (w, h) = (pw * scale, ph * scale);
+                self.ensure(h);
+                let idx = self.images.len();
+                self.images.push((img, false));
+                let y = PAGE_H - self.y - h;
+                self.page().ops.push(Op::Image { idx, x, y, w, h });
+                self.draw_bars(self.y, h);
+                self.y += h;
+            }
             Block::Image { src, alt } => {
                 let img = (self.resolve)(src).and_then(|b| {
                     let photo = image::guess_format(&b).ok() == Some(image::ImageFormat::Jpeg);

@@ -175,7 +175,7 @@ impl ChatView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let id = format!("plan:{}", t.id);
-        let state = self.markdown(&id, plan, cx);
+        let state = self.markdown(&id, &beekumi_chat::tables::align_numbers(plan), cx);
         self.mark_markdown(ix, 0, &id, &state, cx);
         let theme = cx.theme().clone();
         let st = tool_state(t, live);
