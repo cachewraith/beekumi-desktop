@@ -475,7 +475,8 @@ fn a_repository_that_gives_git_lfs_a_program_has_no_checkpoints() {
         f.write(&format!("{name}/.gitattributes"), "* filter=lfs\n");
         f.write(&format!("{name}/a.txt"), "changed\n");
     }
-    f.git("evil", &["status"]);
+    // Not `status`: an older git (2.56) sees the other size and doesn't read the file.
+    f.git("evil", &["diff"]);
     assert!(mark.exists(), "the trap is not set");
     fs::remove_file(&mark).unwrap();
     f.snapshot("u-1");
