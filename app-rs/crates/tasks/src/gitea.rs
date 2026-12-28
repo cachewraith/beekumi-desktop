@@ -5,7 +5,8 @@
 //! cut, cleaned, and without the token should it be echoed.
 //!
 //! `remote.rs` says which connected server a folder's remote is on, `pulls.rs` is the `Forge`
-//! the screens ask (with `pr_work.rs` and `checks.rs`). Servers differ in what they can do: [`Version`] says it, and what one can't do
+//! the screens ask (with `pr_work.rs` and `checks.rs`), `issues.rs` the
+//! `Tracker`. Servers differ in what they can do: [`Version`] says it, and what one can't do
 //! isn't offered.
 
 use std::sync::OnceLock;
@@ -19,10 +20,12 @@ use crate::http::{common, Fail, Http, Request, Response};
 use crate::line;
 
 mod checks;
+pub(crate) mod issues;
 mod pr_work;
 mod pulls;
 pub(crate) mod remote;
 
+pub use issues::issues_of;
 pub use remote::{forge_of, new_place, Place};
 
 /// Rows asked of a list at once: a server gives 50 at most unless its admin changed that.
@@ -292,6 +295,11 @@ fn enc(s: &str) -> String {
     out
 }
 
+/// The same for a value after `=`.
+fn enc_value(s: &str) -> String {
+    enc(s).replace('/', "%2F")
+}
+
 /// A time as the server says it (in its own zone) as `2026-12-28T03:14:51Z`, so that two can be
 /// compared as text; '' for anything else, and for Gitea's "never" (the year 1 or 1970).
 fn utc(v: &Value) -> String {
@@ -365,5 +373,6 @@ mod tests {
     #[test]
     fn what_goes_into_an_address_is_encoded() {
         assert_eq!(enc("feat/a b?x=1#y&z"), "feat/a%20b%3Fx%3D1%23y%26z");
+        assert_eq!(enc_value("a/b&c"), "a%2Fb%26c");
     }
 }

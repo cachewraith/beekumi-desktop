@@ -3,6 +3,8 @@
 
 #[path = "gitea/fake.rs"]
 mod fake;
+#[path = "gitea/issues.rs"]
+mod issues;
 #[path = "gitea/pulls.rs"]
 mod pulls;
 

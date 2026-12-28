@@ -59,7 +59,7 @@ impl<R: GitRunner> Github<R> {
     }
 }
 
-fn number(key: &str) -> Result<u64, Fail> {
+pub(crate) fn number(key: &str) -> Result<u64, Fail> {
     key.trim_start_matches('#')
         .parse()
         .ok()
@@ -78,11 +78,26 @@ pub fn note(gh: GhState) -> Option<&'static str> {
     }
 }
 
-fn status(closed: bool) -> Status {
+pub(crate) fn status(closed: bool) -> Status {
     Status {
         name: if closed { "Closed" } else { "Open" }.into(),
         stage: if closed { Stage::Done } else { Stage::Todo },
     }
+}
+
+/// Where an open or a closed issue can go: the other one.
+pub(crate) fn moves_from(closed: bool) -> Vec<Move> {
+    let to = status(!closed);
+    let id = if to.stage == Stage::Done {
+        "closed"
+    } else {
+        "open"
+    };
+    vec![Move {
+        id: id.into(),
+        name: to.name,
+        stage: to.stage,
+    }]
 }
 
 fn row(i: IssueRow, closed: bool, repo: &str) -> Row {
@@ -152,17 +167,7 @@ impl<R: GitRunner + Send> Tracker for Github<R> {
     }
 
     fn moves(&self, key: &str) -> Result<Vec<Move>, Fail> {
-        let to = status(!self.view(key)?.closed);
-        Ok(vec![Move {
-            id: if to.stage == Stage::Done {
-                "closed"
-            } else {
-                "open"
-            }
-            .into(),
-            name: to.name,
-            stage: to.stage,
-        }])
+        Ok(moves_from(self.view(key)?.closed))
     }
 
     fn set_status(&self, key: &str, to: &Move) -> Result<(), Fail> {

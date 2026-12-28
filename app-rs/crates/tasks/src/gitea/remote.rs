@@ -110,7 +110,7 @@ fn under(base: &str, remote: &Url) -> Option<String> {
 }
 
 /// Where a folder's repository is.
-enum Here {
+pub(super) enum Here {
     /// GitHub, GitLab, no remote or none we could ask: `gh`, with its own words for each.
     Github,
     Gitea(Box<Connection>, String),
@@ -157,7 +157,7 @@ fn over_ssh(i: &Integrations, servers: &[Connection], remote: &Remote) -> Option
     Some(one.clone())
 }
 
-fn here(i: &Integrations, git: &dyn GitRunner, cwd: &Path) -> Here {
+pub(super) fn here(i: &Integrations, git: &dyn GitRunner, cwd: &Path) -> Here {
     let Ok(Some(url)) = remote_url(git, cwd) else {
         return Here::Github;
     };
@@ -191,10 +191,17 @@ pub struct Place {
 }
 
 impl Place {
-    fn github() -> Place {
+    pub(super) fn github() -> Place {
         Place {
             name: "GitHub".into(),
             source: TaskSource::Github,
+        }
+    }
+
+    pub(super) fn gitea(c: &Connection) -> Place {
+        Place {
+            name: shown(&c.base),
+            source: TaskSource::Gitea,
         }
     }
 }
@@ -226,10 +233,7 @@ pub fn forge_of<'a>(
 /// an SSH remote nobody has claimed yet.
 pub fn new_place(i: &Integrations, git: &dyn GitRunner, cwd: &Path) -> Place {
     match here(i, git, cwd) {
-        Here::Gitea(c, _) => Place {
-            name: shown(&c.base),
-            source: TaskSource::Gitea,
-        },
+        Here::Gitea(c, _) => Place::gitea(&c),
         _ => Place::github(),
     }
 }

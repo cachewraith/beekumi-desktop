@@ -1,8 +1,9 @@
-//! The Changes panel's Tasks tab (#276, #303): GitHub issues (through the user's `gh`), Linear
-//! and Jira in one list (`tasks/list.rs`), the ones a chat has first; and one issue with its
-//! comments as a page over the list (`tasks/page.rs`). A chat is started from either, here or on
-//! a branch of its own, the issue in its box and never sent. A tracker is asked only while the
-//! tab is open, when the choice changes, and on Refresh; never because a chat's state changed.
+//! The Changes panel's Tasks tab (#276, #303): the issues of the folder's repository (GitHub's
+//! through the user's `gh`, or its Gitea server's: `crate::forge`), Linear and Jira in one list
+//! (`tasks/list.rs`), the ones a chat has first; and one issue with its comments as a page over
+//! the list (`tasks/page.rs`). A chat is started from either, here or on a branch of its own,
+//! the issue in its box and never sent. A tracker is asked only while the tab is open, when the
+//! choice changes, and on Refresh; never because a chat's state changed.
 //! The clients and the common model are `beekumi-tasks`; Settings → Integrations
 //! (`integrations_row.rs`) connects them.
 //!
@@ -19,13 +20,11 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use beekumi_core::task_link::{TaskScope, TaskSource};
-use beekumi_git::GitCli;
 use beekumi_tasks::{
-    branch, chats_of, prompt, ChatState, Connection, Fail, Filter, Github, Integrations, IssueChat,
-    Query, Row, Task as Issue, Tracker as _,
+    branch, chats_of, prompt, ChatState, Connection, Fail, Filter, Integrations, IssueChat, Query,
+    Row, Task as Issue,
 };
 
-use super::review::gh;
 use super::ui::{z, Pal};
 use super::ChangesPanel;
 use crate::shell::tasks::TaskChat;
@@ -59,6 +58,9 @@ impl<T> Default for Slot<T> {
 }
 
 pub struct Tasks {
+    /// Where the folder's own issues are, once that is known: GitHub or Gitea.
+    repo: Option<TaskSource>,
+    /// Linear and Jira.
     connections: Slot<Vec<Connection>>,
     lists: HashMap<TaskSource, Slot<Result<Vec<Row>, String>>>,
     scopes: HashMap<TaskSource, Slot<Result<Vec<TaskScope>, String>>>,
@@ -99,16 +101,19 @@ fn row_id(r: &Row) -> String {
     format!("tk-{}-{}", r.source.as_str(), r.key)
 }
 
+/// Whether `source` is asked about the folder's repository.
+pub(super) fn of_folder(source: TaskSource) -> bool {
+    matches!(source, TaskSource::Github | TaskSource::Gitea)
+}
+
 /// One issue with its comments, or why it can't be read.
 fn read_issue(source: TaskSource, key: &str, cwd: &Path) -> Result<Issue, String> {
-    if source == TaskSource::Github {
-        Github::here(GitCli::default(), gh(), cwd).task(key)
-    } else {
-        Integrations::open()
-            .service(source)
-            .and_then(|s| s.task(key))
+    if of_folder(source) {
+        return crate::forge::issues(cwd, |t| t.task(key));
     }
-    .map_err(|f: Fail| f.say(source))
+    let open = Integrations::open().service(source);
+    open.and_then(|s| s.task(key))
+        .map_err(|f: Fail| f.say(source))
 }
 
 impl Tasks {
@@ -120,6 +125,7 @@ impl Tasks {
             }
         });
         let tasks = Tasks {
+            repo: None,
             connections: Slot::default(),
             lists: HashMap::new(),
             scopes: HashMap::new(),
@@ -146,6 +152,7 @@ impl Tasks {
 
     /// Another folder: its issues, and its project's team. The choices stay.
     pub fn reset(&mut self) {
+        self.repo = None;
         self.lists.clear();
         self.issue = Slot::default();
         self.open = false;
@@ -174,9 +181,16 @@ impl Tasks {
         self.connections.value.as_deref().unwrap_or(&[])
     }
 
-    /// GitHub first, then what is connected.
+    /// A choice of a source that isn't there any more is let go.
+    fn check_source(&mut self) {
+        if self.repo.is_some() && self.source.is_some_and(|s| !self.sources().contains(&s)) {
+            self.source = None;
+        }
+    }
+
+    /// The folder's repository first, then what is connected.
     fn sources(&self) -> Vec<TaskSource> {
-        std::iter::once(TaskSource::Github)
+        std::iter::once(self.repo.unwrap_or(TaskSource::Github))
             .chain(self.connected().iter().map(|c| c.source))
             .collect()
     }
@@ -221,18 +235,26 @@ fn fetch<T: Send + 'static>(
 
 impl ChangesPanel {
     pub(super) fn ensure_tasks(&mut self, cx: &mut Context<Self>) {
+        self.ensure_place(cx);
+        // Another chat of the same folder: what is known of it stays till it is asked again.
+        let repo = self.place().map(|p| p.source);
+        if repo.is_some() && self.tasks.repo != repo {
+            self.tasks.repo = repo;
+            self.tasks.check_source();
+        }
         let made = cx.try_global::<Connected>().map_or(0, |c| c.0);
         let key = format!("{made}:{}", self.nonce);
         fetch(
             self,
             key,
             |t| &mut t.connections,
-            || Integrations::open().connections(),
+            || {
+                let mut all = Integrations::open().connections();
+                all.retain(|c| !of_folder(c.source));
+                all
+            },
             |this, cx| {
-                let known = this.tasks.sources();
-                if this.tasks.source.is_some_and(|s| !known.contains(&s)) {
-                    this.tasks.source = None;
-                }
+                this.tasks.check_source();
                 this.ensure_tasks(cx)
             },
             cx,
@@ -240,11 +262,11 @@ impl ChangesPanel {
         if let Some(row) = self.tasks.page.as_ref().filter(|_| self.tasks.open) {
             return self.ensure_issue(row.source, row.key.clone(), made, cx);
         }
-        if self.tasks.connections.value.is_none() {
+        if self.tasks.connections.value.is_none() || self.tasks.repo.is_none() {
             return;
         }
         for source in self.tasks.shown_sources() {
-            let github = source == TaskSource::Github;
+            let (github, own) = (source == TaskSource::Github, of_folder(source));
             let q = Query {
                 // GitHub's rows are searched here, as they were typed.
                 text: if github {
@@ -256,32 +278,29 @@ impl ChangesPanel {
                 mine: self.tasks.mine,
                 scope: self.scope_of(source).map(|s| s.id),
             };
-            let place = if github {
+            let place = if own {
                 self.cwd.display().to_string()
             } else {
-                made.to_string()
+                String::new()
             };
-            let key = format!("{place}:{}:{q:?}", self.nonce);
+            let key = format!("{place}:{made}:{}:{q:?}", self.nonce);
             let cwd = self.cwd.clone();
             fetch(
                 self,
                 key,
                 move |t| t.lists.entry(source).or_default(),
                 move || {
-                    if github {
-                        Github::here(GitCli::default(), gh(), &cwd).list(&q)
-                    } else {
-                        Integrations::open()
-                            .service(source)
-                            .and_then(|s| s.list(&q))
+                    if own {
+                        return crate::forge::issues(&cwd, |t| t.list(&q));
                     }
-                    .map_err(|f| f.say(source))
+                    let open = Integrations::open().service(source);
+                    open.and_then(|s| s.list(&q)).map_err(|f| f.say(source))
                 },
                 |_, _| {},
                 cx,
             );
         }
-        if let Some(source) = self.tasks.source.filter(|s| *s != TaskSource::Github) {
+        if let Some(source) = self.tasks.source.filter(|s| !of_folder(*s)) {
             fetch(
                 self,
                 format!("{made}:{}", self.nonce),

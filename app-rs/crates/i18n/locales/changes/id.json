@@ -289,7 +289,6 @@
   "Commit, and push {branch} to its remote?": "Commit, lalu push {branch} ke remote-nya?",
   "Committed, not pushed: {e}": "Sudah di-commit, belum di-push: {e}",
   "Commit and push": "Commit dan push",
-  "GitHub has no “In progress”": "GitHub tidak punya “Dikerjakan”",
   "Its issues are only open or done. Linear and Jira have it.": "Issue di sana hanya terbuka atau selesai. Linear dan Jira punya.",
   "No issue here matches “{text}”.": "Tidak ada issue di sini yang cocok dengan “{text}”.",
   "No matches": "Tidak ada yang cocok",
@@ -329,5 +328,6 @@
   "This repository is on a Gitea server that isn’t connected. Connect it in Settings → Integrations to see {issues} here.": "Repositori ini ada di server Gitea yang belum terhubung. Hubungkan di Pengaturan → Integrasi untuk melihat {issues} di sini.",
   "This repository isn’t on GitHub or a connected server. If its server is a Gitea, connect it in Settings → Integrations to see {issues} here.": "Repositori ini tidak ada di GitHub atau server yang terhubung. Jika servernya Gitea, hubungkan di Pengaturan → Integrasi untuk melihat {issues} di sini.",
   "Asking {name}…": "Menanyakan ke {name}…",
-  "Asking {name} about threads and merging…": "Menanyakan utas dan merge ke {name}…"
+  "Asking {name} about threads and merging…": "Menanyakan utas dan merge ke {name}…",
+  "{label} has no “In progress”": "{label} tidak punya “Dikerjakan”"
 }

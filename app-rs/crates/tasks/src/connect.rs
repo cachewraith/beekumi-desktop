@@ -470,6 +470,10 @@ impl Integrations {
     /// The tracker of a chat's linked issue. The same key on another Jira, or in another Linear
     /// workspace, is another issue.
     pub fn linked(&self, link: &TaskLink) -> Result<Box<dyn Service>, Fail> {
+        if link.source == TaskSource::Gitea {
+            let found = crate::gitea::issues::linked(self, link).ok_or_else(not_connected)??;
+            return Ok(Box::new(found));
+        }
         let c = self
             .connections()
             .into_iter()
@@ -499,6 +503,19 @@ impl Integrations {
 
 fn not_connected() -> Fail {
     Fail::Said(t!("not connected. Connect it in Settings → Integrations.").into())
+}
+
+/// A connection to change a field of.
+#[cfg(test)]
+pub(crate) fn gitea_for_tests() -> Connection {
+    Connection {
+        source: TaskSource::Gitea,
+        base: String::new(),
+        email: String::new(),
+        who: String::new(),
+        ssh: vec![],
+        place: Place::File,
+    }
 }
 
 #[cfg(test)]

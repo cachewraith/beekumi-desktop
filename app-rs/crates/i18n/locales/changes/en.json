@@ -281,7 +281,6 @@
   "Commit, and push {branch} to its remote?": "Changes panel, commit and push",
   "Committed, not pushed: {e}": "Changes panel, commit and push",
   "Commit and push": "Changes panel, commit and push; Changes panel, commit and push: button",
-  "GitHub has no “In progress”": "Changes panel, Tasks: title of the empty list",
   "Its issues are only open or done. Linear and Jira have it.": "Changes panel, Tasks: line under “GitHub has no “In progress””",
   "No issue here matches “{text}”.": "Changes panel, Tasks: line in the empty list",
   "No matches": "Changes panel, Tasks: title of the empty list",
@@ -315,5 +314,6 @@
   "This repository is on a Gitea server that isn’t connected. Connect it in Settings → Integrations to see {issues} here.": "{issues}: “issues” or “the pull request”",
   "This repository isn’t on GitHub or a connected server. If its server is a Gitea, connect it in Settings → Integrations to see {issues} here.": "{issues}: “issues” or “the pull request”",
   "Asking {name}…": "{name}: a Gitea server’s address",
-  "Asking {name} about threads and merging…": "{name}: a Gitea server’s address"
+  "Asking {name} about threads and merging…": "{name}: a Gitea server’s address",
+  "{label} has no “In progress”": "Changes panel, Tasks: {label} is GitHub or Gitea"
 }

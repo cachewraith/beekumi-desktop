@@ -289,7 +289,6 @@
   "Commit, and push {branch} to its remote?": "Commit រួច push {branch} ទៅ remote របស់វាឬ?",
   "Committed, not pushed: {e}": "បាន commit តែមិនបាន push៖ {e}",
   "Commit and push": "Commit និង push",
-  "GitHub has no “In progress”": "GitHub គ្មាន “កំពុងធ្វើ” ទេ",
   "Its issues are only open or done. Linear and Jira have it.": "issue របស់វាមានតែបើក ឬរួចរាល់ប៉ុណ្ណោះ។ Linear និង Jira មានវា។",
   "No issue here matches “{text}”.": "គ្មាន issue នៅទីនេះត្រូវនឹង “{text}” ទេ។",
   "No matches": "រកមិនឃើញ",
@@ -329,5 +328,6 @@
   "This repository is on a Gitea server that isn’t connected. Connect it in Settings → Integrations to see {issues} here.": "repository នេះនៅលើ server Gitea ដែលមិនទាន់ភ្ជាប់។ ភ្ជាប់វាក្នុង «ការកំណត់» → «សមាហរណកម្ម» ដើម្បីមើល {issues} នៅទីនេះ។",
   "This repository isn’t on GitHub or a connected server. If its server is a Gitea, connect it in Settings → Integrations to see {issues} here.": "repository នេះមិននៅលើ GitHub ឬ server ដែលបានភ្ជាប់ទេ។ បើ server របស់វាជា Gitea ភ្ជាប់វាក្នុង «ការកំណត់» → «សមាហរណកម្ម» ដើម្បីមើល {issues} នៅទីនេះ។",
   "Asking {name}…": "កំពុងសួរ {name}…",
-  "Asking {name} about threads and merging…": "កំពុងសួរ {name} អំពីការពិភាក្សា និងការ merge…"
+  "Asking {name} about threads and merging…": "កំពុងសួរ {name} អំពីការពិភាក្សា និងការ merge…",
+  "{label} has no “In progress”": "{label} គ្មាន “កំពុងធ្វើ” ទេ"
 }
