@@ -1,6 +1,13 @@
 # TODO
 
 ## Now
+- #310 (filed 2026-12-28, not started): opening and switching chats, panes and the right panel is instant, the top bar never moves; replaces part of #209 and #300
+- #309 (filed 2026-12-28, not started; mockup for the owner first): diagrams, charts, pyramids and trees drawn in chat answers; proposes to replace DECISIONS 2026-10-22 (mermaid stays code)
+- #308 (filed 2026-12-28, not started; mockup for the owner first, then three steps in the issue): a folder with repositories inside works in the right panel; `folder_facts()` already finds them
+- #307 (filed 2026-12-28, not started; large, five steps in the issue): Gitea beside GitHub for pull requests, reviews, checks, merge, issues and event jobs; first one interface with `gh` behind it
+- #306 (filed 2026-12-28, not started; after #305, same files): chat text 12px by default (now 14.5, the sidebar is 13), 11 and 12px in Settings, sent messages, steps and code follow it
+- #305 (Markdown in the message box, 2026-12-28, not committed or released): unit tests + seen headless on Linux with fake CLIs. Not verified: Windows and macOS, typing with an input method (Khmer, Chinese), a screen reader, 150% zoom
+- #304 (bug, filed 2026-12-28, not started): pasted text is sent as a bubble one letter wide, one letter per line; reported on all three systems, not reproduced yet, cause unknown
 - Update download that goes on after a drop (on main 2026-12-28, not released): unit tests + a real download through a proxy that cut and froze it four times. Copies up to 2.22.0 still have the old one: there, Retry starts over
 - 2.22.0 published 2026-12-28 (v2.22.0 latest). Updating from 2.21.0 was tried only after publishing: the AppImage by its own buttons (headless); deb, rpm and pacman in containers with the app's install commands; Windows and Mac on CI machines with the updater's code (`update-check.yml`: update, restart and a fresh install pass on Windows, Intel and Apple-chip Macs). Fresh installs of the deb, rpm and pacman pass too. Not yet: a real Windows PC and Mac by hand; sending the refreshed Homebrew/winget/AUR files to their stores (H8)
 - #300–#303 (2026-12-27, released in 2.22.0): unit tests + seen headless on Linux with fake CLIs. Not verified: Windows and macOS by hand (`exit` in PowerShell and cmd, #301; the system's reduced motion, #300), how smooth it is on a real GPU, real Linear and Jira (#303), a real sign-in cancelled (#300), a shell ending while Beekumi is in the tray (#301)

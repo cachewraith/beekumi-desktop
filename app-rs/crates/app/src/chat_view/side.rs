@@ -17,7 +17,7 @@ use beekumi_chat::{
     ChatSession, ChatThread, ItemLevel, CHAT_ATTACH_MAX,
 };
 use futures::StreamExt as _;
-use gpui_kit::component::input::{self, InputEvent, Textarea, TextareaState};
+use gpui_kit::component::input::{self, InputEvent};
 use gpui_kit::component::text::{TextView, TextViewState};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -127,7 +127,7 @@ pub struct SideChat {
     thread: ChatThread,
     session: Option<ChatSession>,
     seed: Option<String>,
-    composer: Entity<TextareaState>,
+    composer: super::md_box::MdBox,
     /// The box's grey text.
     ask: SharedString,
     markdown: HashMap<String, Entity<TextViewState>>,
@@ -205,14 +205,9 @@ impl SideChat {
         ask: SharedString,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> (Entity<TextareaState>, Subscription) {
-        let composer = cx.new(|cx| {
-            TextareaState::new(window, cx)
-                .placeholder(ask)
-                .submit_on_enter(true)
-                .auto_grow(1, 6)
-        });
-        let sub = cx.subscribe_in(&composer, window, |this, _, e: &InputEvent, window, cx| {
+    ) -> (super::md_box::MdBox, Subscription) {
+        let composer = super::md_box::new(ask, window, cx);
+        let sub = cx.subscribe_in(&*composer, window, |this, _, e: &InputEvent, window, cx| {
             if let InputEvent::PressEnter { shift: false, .. } = e {
                 this.submit(window, cx);
             }
@@ -909,8 +904,7 @@ impl Render for SideChat {
                     let sent = known.map(|sent| {
                         let md = super::sent::tinted(&sent, cx);
                         let state = self.markdown(id, &md, cx);
-                        let width = self.md_width(id);
-                        super::sent::sent_view(&state, &md, group.clone(), width, cx)
+                        super::sent::sent_view(&state, &md, group.clone(), cx)
                     });
                     let n = *images;
                     rows.push(
@@ -1236,8 +1230,14 @@ impl Render for SideChat {
                                     cx.stop_propagation();
                                 }
                             }))
+                            .capture_action(cx.listener(|this, e: &input::Enter, window, cx| {
+                                let on = e.shift && !e.secondary;
+                                if on && super::md_box::go_on(&this.composer, window, cx) {
+                                    cx.stop_propagation();
+                                }
+                            }))
                             .children(images)
-                            .child(Textarea::new(&self.composer).appearance(false))
+                            .child(super::md_box::draw(&self.composer, 1..=6, window, cx))
                             .child(div().flex().justify_end().child(send)),
                     ),
             );

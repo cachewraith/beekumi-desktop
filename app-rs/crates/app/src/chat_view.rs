@@ -31,7 +31,7 @@ use beekumi_chat::{
 };
 use beekumi_chat::{ChatImage, ChatMode, ChatModel};
 pub use bots::Attached;
-use gpui_kit::component::input::{self, InputEvent, Textarea, TextareaState};
+use gpui_kit::component::input::{self, InputEvent};
 use gpui_kit::component::text::{TextViewMotion, TextViewState};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -44,6 +44,7 @@ mod bots;
 mod box_fold;
 pub(crate) mod cards;
 mod cli;
+mod code_head;
 pub(crate) use cards::step_verb;
 pub(crate) use ic::tool_icon;
 pub(crate) use steps::in_running_turn;
@@ -61,6 +62,7 @@ mod glide;
 mod hosted;
 pub(crate) mod ic;
 mod jump;
+mod md_box;
 mod memory;
 mod moved;
 mod peers;
@@ -264,7 +266,7 @@ pub struct ChatView {
     session: Option<ChatSession>,
     /// Set while the CLI is not running because it failed to start or stopped.
     exit: Option<Stopped>,
-    composer: Entity<TextareaState>,
+    composer: md_box::MdBox,
     /// The issue it was started from (#276).
     task_line: Option<Entity<crate::task_line::TaskLine>>,
     /// What the agent does in other apps (#289).
@@ -474,12 +476,12 @@ impl ChatView {
 
     /// The composer's Enter and edits, handled in this window.
     fn composer_events(
-        composer: &Entity<TextareaState>,
+        composer: &md_box::MdBox,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Subscription {
         cx.subscribe_in(
-            composer,
+            &**composer,
             window,
             |this, _, e: &InputEvent, window, cx| match e {
                 InputEvent::PressEnter { shift, secondary } => {
@@ -503,7 +505,9 @@ impl ChatView {
                         if prefs::enter_sends(&mode, shift, ctrl, &text) {
                             this.send(window, cx);
                         } else if !shift {
-                            this.composer.update(cx, |c, cx| c.insert("\n", window, cx));
+                            if !md_box::go_on(&this.composer, window, cx) {
+                                this.composer.update(cx, |c, cx| c.insert("\n", window, cx));
+                            }
                             this.draft_changed(cx);
                         }
                     }
@@ -2004,7 +2008,7 @@ impl Render for ChatView {
         self.sync_find(cx);
         let collapsed = self.box_collapsed(window, cx);
         self.step_box(collapsed, window, cx);
-        self.sync_first_box(self.fold().folded(), cx);
+        self.sync_first_box(self.fold().folded());
         self.sync_memory();
         // While a list is open, a move of the box or pane draws again so it follows (#260).
         self.geo
@@ -2436,6 +2440,18 @@ impl ChatView {
                                     cx.stop_propagation();
                                 }
                             }))
+                            // Shift+Enter in a list or quote goes on with it (#305).
+                            .capture_action(cx.listener(|this, e: &input::Enter, window, cx| {
+                                if e.shift
+                                    && !e.secondary
+                                    && !this.voice.busy()
+                                    && md_box::go_on(&this.composer, window, cx)
+                                {
+                                    this.update_menu(cx);
+                                    this.draft_changed(cx);
+                                    cx.stop_propagation();
+                                }
+                            }))
                             .capture_action(cx.listener(|this, _: &input::OutdentInline, _, cx| {
                                 if this.menu.is_none() {
                                     this.cycle_mode(cx);
@@ -2451,7 +2467,13 @@ impl ChatView {
                             .when(collapsed, |d| d.flex_1().min_w_0())
                             // `.cc textarea`: `--chat-size`.
                             .text_size(cpx(prefs::chat_size(cx)))
-                            .child(Textarea::new(&self.composer).appearance(false))
+                            .child(md_box::draw(
+                                &self.composer,
+                                // Taller on the first screen (`first.rs`).
+                                if self.first.tall { 3 } else { 1 }..=10,
+                                window,
+                                cx,
+                            ))
                             .child(self.geo.measure(place::Part::Text))
                             .map(|d| self.fold_text(d, window)),
                     )

@@ -52,14 +52,12 @@ const COPIED_FOR: std::time::Duration = std::time::Duration::from_millis(1200);
 /// pointed at, with a tick once copied.
 ///
 /// gpui-base draws this in its actions slot, placed 8px in from the block's top-right corner,
-/// sized to its content and on a fill of its own; it can't learn the block's width. So the
-/// slot is left empty (no fill shows) and the head hangs from it, `width` wide: the text
-/// view's width as last laid out (`measure_width`), which a code block spans.
+/// sized to its content and on a fill of its own. So the slot holds nothing but the block's
+/// width (`code_head.rs`; with no height, no fill shows) and the head hangs from it.
 pub(super) fn code_copy(
     code: SharedString,
     lang: Option<SharedString>,
     hover: Option<SharedString>,
-    width: f32,
     cx: &App,
 ) -> AnyElement {
     use std::hash::{Hash as _, Hasher as _};
@@ -119,47 +117,32 @@ pub(super) fn code_copy(
             })
             .detach();
         });
-    // Until the text view's width is known (its first frame), Copy alone.
     let head = div()
         .group(own)
         .absolute()
-        .right(cpx(-8.))
-        .top(cpx(-8.))
-        .when(width > 0., |d| d.w(px(width)))
+        // The slot starts at the block's left edge; its own 8px don't zoom.
+        .left_0()
+        .right(px(-8.))
+        .top(px(-8.))
         .h(cpx(30.))
         .pl(cpx(12.))
         .pr(cpx(6.))
         .flex()
         .items_center()
         .justify_between()
-        .when(width > 0., |d| {
-            d.child(
-                div()
-                    .font_family(crate::fonts::ui())
-                    .text_size(cpx(12.))
-                    .text_color(fa)
-                    .child(lang.filter(|l| !l.is_empty()).unwrap_or("text".into())),
-            )
-        })
+        .child(
+            div()
+                .font_family(crate::fonts::ui())
+                .text_size(cpx(12.))
+                .text_color(fa)
+                .child(lang.filter(|l| !l.is_empty()).unwrap_or("text".into())),
+        )
         .child(copy);
-    div().relative().child(head).into_any_element()
-}
-
-/// Keeps `cell` at the width its parent was laid out at (the text view a code block head
-/// spans, `code_copy`); a change draws the window again.
-pub(super) fn measure_width(cell: std::rc::Rc<std::cell::Cell<f32>>) -> impl IntoElement {
-    canvas(
-        move |bounds, window, _| {
-            let w = f32::from(bounds.size.width);
-            if (cell.get() - w).abs() > 0.5 {
-                cell.set(w);
-                window.refresh();
-            }
-        },
-        |_, _, _, _| {},
-    )
-    .absolute()
-    .inset_0()
+    div()
+        .relative()
+        .child(super::code_head::BlockWidth)
+        .child(head)
+        .into_any_element()
 }
 
 /// When a message was sent or an answer began (`messageTime`): "14:32" (Settings → Clock),
@@ -346,8 +329,7 @@ impl ChatView {
             let md = super::sent::tinted(&sent, cx);
             let state = self.markdown(id, &md, cx);
             self.mark_markdown(ix, quotes.len() + 1, id, &state, cx);
-            let width = self.md_width(id);
-            super::sent::sent_view(&state, &md, group.clone(), width, cx)
+            super::sent::sent_view(&state, &md, group.clone(), cx)
         });
         let (cmd, text_parts) = match sent {
             Some(_) => (None, Vec::new()),
@@ -565,7 +547,6 @@ impl ChatView {
         self.mark_markdown(ix, 0, id, &state, cx);
         let size = super::prefs::chat_size(cx);
         let group = SharedString::from(format!("ans-{id}"));
-        let width = self.md_width(id);
         div()
             .group(group.clone())
             .flex()
@@ -574,22 +555,14 @@ impl ChatView {
             .text_size(cpx(size))
             .line_height(relative(1.6))
             .child(
-                div()
-                    .relative()
-                    .child(
-                        super::file_links::on_links(
-                            super::ic::md(TextView::new(&state), text, cx),
-                            cx,
-                        )
-                        .selectable(true)
-                        .code_block_actions({
-                            let (hover, w) = (group.clone(), width.get());
-                            move |block, _, cx| {
-                                code_copy(block.code(), block.lang(), Some(hover.clone()), w, cx)
-                            }
-                        }),
-                    )
-                    .child(measure_width(width)),
+                super::file_links::on_links(super::ic::md(TextView::new(&state), text, cx), cx)
+                    .selectable(true)
+                    .code_block_actions({
+                        let hover = group.clone();
+                        move |block, _, cx| {
+                            code_copy(block.code(), block.lang(), Some(hover.clone()), cx)
+                        }
+                    }),
             )
             // One line under the answer, which is also its gap to what follows: when it began,
             // and its buttons while it is pointed at (or Read aloud speaks or shows its note).

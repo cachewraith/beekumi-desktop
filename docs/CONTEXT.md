@@ -56,7 +56,7 @@ In `app-rs/crates/`:
 - `app/` (bin `beekumi`): the window. `main.rs` start-up and the `beekumi <command>` CLI; `shell.rs` + `shell/` = one window
   (sidebar, tabs, pane grid, tool panel, menus, tray, race, team, running); `shell/app_state.rs` = the app (`AppState`, `Shared<T>`: borrow for
   one statement); `shell/windows.rs`: several windows (ADR 0011), what must outlive a window goes through `lead()`
-- `app/chat_view.rs` + `chat_view/`: transcript, steps, cards, pickers, message box, voice, export; `terminal.rs` + `terminal/`: alacritty grid;
+- `app/chat_view.rs` + `chat_view/`: transcript, steps, cards, pickers, message box (`md_box.rs`, an `EditorState`), voice, export; `terminal.rs` + `terminal/`: alacritty grid;
   `runtime.rs`: PATH, host connection, pane router; `preview_view/`: wry webview, annotate, agent's preview
 - `app/{settings,accounts_view,changes,files_view,project_sections}/`, `dialogs.rs`, `about_view.rs`, `plugins_view.rs`, `usage_view.rs`: the pages;
   `page.rs`, `tokens.rs`, `theme.rs`, `motion.rs`, `icons.rs`, `select.rs`: the look; `mac_menu.rs`, `mac_window.rs`: macOS only

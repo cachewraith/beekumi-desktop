@@ -385,15 +385,10 @@ impl ChatView {
 
     /// The box's height for the screen: taller on the first one, a line once the chat runs
     /// (and while it is one row in a pane you aren't using).
-    pub(super) fn sync_first_box(&mut self, collapsed: bool, cx: &mut Context<Self>) {
+    pub(super) fn sync_first_box(&mut self, collapsed: bool) {
         // A low pane keeps the box's ordinary height (`.chat.first.low textarea`).
         let first = self.thread.items.is_empty() && !collapsed && !self.first_low();
-        if self.first.tall != first {
-            self.first.tall = first;
-            let min = if first { 3 } else { 1 };
-            self.composer
-                .update(cx, |c, cx| c.set_auto_grow(min, 10, cx));
-        }
+        self.first.tall = first;
     }
 
     /// The chat's size as last drawn (0 before the first frame).

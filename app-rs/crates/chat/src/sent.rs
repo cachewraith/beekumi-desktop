@@ -3,15 +3,18 @@
 //! their signs, indents and line breaks. So the message is parsed here with only the
 //! constructs a person means, and written out again with everything else escaped: what the
 //! view then draws is either formatting that was meant or the text exactly as typed.
-//! Only the drawing uses this; the agent, Copy and Rewind keep the typed text.
+//! Only the drawing uses this; the agent, Copy and Rewind keep the typed text. The message box
+//! styles what is typed by the same rules ([`typing`], #305).
 
 use std::ops::Range;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
-use markdown::mdast::{AlignKind, List, Node, Table};
+use markdown::mdast::{AlignKind, Heading, List, Node, Paragraph, Table};
 use markdown::{Constructs, ParseOptions};
 
 use crate::slash::{leading_command, mention_label, split_mentions};
+
+pub mod typing;
 
 // The signs this module puts into text are Unicode noncharacters: never typed, and a message
 // that has one is drawn as plain text.
@@ -282,8 +285,9 @@ fn fence(src: &str) -> Option<Fence<'_>> {
 }
 
 /// GitHub's Markdown without what turns up in text that isn't any: tags, entities, `$` maths,
-/// footnotes, `[x]: y` definitions, `# comments`, and `---` / `===` lines. Code by indent is
-/// kept as typed; knowing it keeps signs in it (`    ~~~^~~`) from being any.
+/// footnotes, `[x]: y` definitions, and `---` / `===` lines. Code by indent is kept as typed;
+/// knowing it keeps signs in it (`    ~~~^~~`) from being any. Of the `#` lines only those
+/// [`is_heading`] knows are headings.
 fn options() -> ParseOptions {
     ParseOptions {
         constructs: Constructs {
@@ -293,7 +297,6 @@ fn options() -> ParseOptions {
             gfm_label_start_footnote: false,
             hard_break_escape: false,
             hard_break_trailing: false,
-            heading_atx: false,
             heading_setext: false,
             html_flow: false,
             html_text: false,
@@ -353,10 +356,11 @@ impl Writer<'_> {
     fn blocks(&mut self, nodes: &[Node]) -> Vec<Block> {
         let mut out = Vec::new();
         let mut sign = ')';
+        let mut heading = false;
         for (i, node) in nodes.iter().enumerate() {
             let Some(pos) = node.position() else { continue };
             let lines = (pos.start.line, pos.end.line);
-            if let (Node::List(list), false) = (node, self.is_typed_list(nodes, i)) {
+            if let (Node::List(list), false) = (node, is_typed_list(self.src, nodes, i)) {
                 for md in self.list(list, &mut sign) {
                     out.push(Block {
                         md,
@@ -366,10 +370,19 @@ impl Writer<'_> {
                 }
                 continue;
             }
+            let in_item = self.boxes.iter().any(|b| matches!(b, Outer::Item(_)));
+            heading = !in_item && is_heading(self.src, nodes, i, heading);
             let md = match node {
-                Node::Paragraph(p) => {
+                Node::Heading(h) if heading => {
+                    self.rich = true;
+                    let md = self.inline(&h.children, inner(&h.children));
+                    self.end_line();
+                    Some(format!("{} {md}", "#".repeat(h.depth.into())))
+                }
+                Node::Paragraph(Paragraph { children, .. })
+                | Node::Heading(Heading { children, .. }) => {
                     let r = self.with_indent(range(node));
-                    let md = self.inline(&p.children, r);
+                    let md = self.inline(children, r);
                     self.end_line();
                     out.push(Block {
                         md,
@@ -701,19 +714,6 @@ impl Writer<'_> {
         start..start + text.len()
     }
 
-    /// Whether list `i` stays as typed: a diff, nothing but signs (`- - -`), or numbers a
-    /// list doesn't draw (`007.`).
-    fn is_typed_list(&self, nodes: &[Node], i: usize) -> bool {
-        let zeros = |n: &Node| {
-            let s = &self.src[range(n)];
-            s.starts_with('0') && list_sign(s) > 2
-        };
-        is_diff(self.src, nodes, i)
-            || nodes.get(i).is_some_and(|n| {
-                is_blank(n) || n.children().is_some_and(|items| items.iter().any(zeros))
-            })
-    }
-
     fn unmask(&self, s: &str) -> String {
         let mut out = String::with_capacity(s.len());
         let mut rest = s;
@@ -734,6 +734,52 @@ impl Writer<'_> {
 fn range(node: &Node) -> Range<usize> {
     node.position()
         .map_or(0..0, |p| p.start.offset..p.end.offset)
+}
+
+/// From the first of `nodes` to the end of the last.
+fn inner(nodes: &[Node]) -> Range<usize> {
+    match (nodes.first(), nodes.last()) {
+        (Some(a), Some(b)) => range(a).start..range(b).end,
+        _ => 0..0,
+    }
+}
+
+/// Whether the `#` line `i` was meant as a heading, not a comment of pasted code or a log
+/// (#305): it stands apart from the words above it, or right under another heading (`under`:
+/// the block before is one). One `#` is what most comments start with, so it also needs
+/// something under it that is neither words on the very next line nor another such line.
+fn is_heading(src: &str, nodes: &[Node], i: usize, under: bool) -> bool {
+    let Some(Node::Heading(h)) = nodes.get(i) else {
+        return false;
+    };
+    let line = |n: &Node| n.position().map_or((0, 0), |p| (p.start.line, p.end.line));
+    let (first, last) = line(&nodes[i]);
+    let apart = i
+        .checked_sub(1)
+        .is_none_or(|p| line(&nodes[p]).1 + 1 < first);
+    // `# issue ##`: the signs at its end would not be drawn.
+    if h.children.is_empty() || src[range(&nodes[i])].ends_with('#') || !(apart || under) {
+        return false;
+    }
+    h.depth > 1
+        || nodes.get(i + 1).is_some_and(|n| match n {
+            Node::Paragraph(_) => line(n).0 > last + 1,
+            Node::Heading(h) => h.depth > 1,
+            _ => true,
+        })
+}
+
+/// Whether list `i` stays as typed: a diff, nothing but signs (`- - -`), or numbers a list
+/// doesn't draw (`007.`).
+fn is_typed_list(src: &str, nodes: &[Node], i: usize) -> bool {
+    let zeros = |n: &Node| {
+        let s = &src[range(n)];
+        s.starts_with('0') && list_sign(s) > 2
+    };
+    is_diff(src, nodes, i)
+        || nodes.get(i).is_some_and(|n| {
+            is_blank(n) || n.children().is_some_and(|items| items.iter().any(zeros))
+        })
 }
 
 /// Whether a list or quote has nothing in it but more of them.

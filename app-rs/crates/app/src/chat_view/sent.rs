@@ -2,7 +2,7 @@
 //! side chat. What counts as Markdown is the chat crate's `sent` module; a message without
 //! any is still drawn as plain text by its row.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -41,31 +41,17 @@ pub(super) fn tinted(sent: &Sent, cx: &App) -> String {
 }
 
 /// `text` (the Markdown `state` shows) in a bubble. `group`: the row, whose hover shows Copy
-/// on its code blocks; `width`: the view's width as last laid out, which their heads span.
+/// on its code blocks.
 pub(super) fn sent_view(
     state: &Entity<TextViewState>,
     text: &str,
     group: SharedString,
-    width: Rc<Cell<f32>>,
     cx: &App,
 ) -> AnyElement {
-    let w = width.get();
-    div()
-        .relative()
-        .min_w_0()
-        .child(
-            super::ic::md_chips(TextView::new(state), text, cx)
-                .selectable(true)
-                .code_block_actions(move |block, _, cx| {
-                    super::transcript::code_copy(
-                        block.code(),
-                        block.lang(),
-                        Some(group.clone()),
-                        w,
-                        cx,
-                    )
-                }),
-        )
-        .child(super::transcript::measure_width(width))
+    super::ic::md_chips(TextView::new(state), text, cx)
+        .selectable(true)
+        .code_block_actions(move |block, _, cx| {
+            super::transcript::code_copy(block.code(), block.lang(), Some(group.clone()), cx)
+        })
         .into_any_element()
 }

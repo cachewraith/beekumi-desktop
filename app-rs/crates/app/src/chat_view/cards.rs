@@ -5,9 +5,7 @@
 
 use crate::tokens::cpx;
 use beekumi_i18n::{t, t_rich, tn};
-use std::cell::Cell;
-use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use beekumi_chat::compose::{answer_of, next_question, split_recommended, QuestionPick};
@@ -27,13 +25,13 @@ use gpui_kit::*;
 
 use super::denied::Access;
 use super::extras::NARROW_CARD_BOX;
-use super::transcript::{code_copy, measure_width};
+use super::transcript::code_copy;
 use super::ChatSetup;
 use crate::a11y::A11y as _;
 use crate::page::Btn;
 
 /// What the cards keep between frames: cards opened, the Copy that shows a tick, the running
-/// steps' clock, the questions being answered and text views' widths.
+/// steps' clock and the questions being answered.
 #[derive(Default)]
 pub(super) struct CardState {
     /// Thinking blocks, handoff texts and tool cards opened, by item id.
@@ -44,8 +42,6 @@ pub(super) struct CardState {
     pub step_clock: bool,
     pub step_ticking: bool,
     question: Option<Questions>,
-    /// Text views' widths as last laid out, by item, for code block heads (#242).
-    pub md_widths: HashMap<String, Rc<Cell<f32>>>,
 }
 
 /// Claude's questions being answered (`QuestionCard`): which one, and what was picked.
@@ -160,15 +156,6 @@ pub(super) trait CardHost: Sized + 'static {
             });
         })
         .detach();
-    }
-
-    /// The cell a text view's width is kept in for its code blocks' heads (`code_copy`).
-    fn md_width(&mut self, key: &str) -> Rc<Cell<f32>> {
-        self.cards_mut()
-            .md_widths
-            .entry(key.to_string())
-            .or_default()
-            .clone()
     }
 
     /// A running step's clock was drawn: redraw once a second while one is (#236). The tick
@@ -814,7 +801,6 @@ pub(super) fn tool_card<V: CardHost>(
             });
         let result = t.result.as_ref().map(|r| {
             let state = this.card_markdown(&format!("res:{}", t.id), &r.text, cx);
-            let width = this.md_width(&format!("res:{}", t.id));
             div()
                 .relative()
                 .text_size(rems(0.8125))
@@ -824,13 +810,11 @@ pub(super) fn tool_card<V: CardHost>(
                         .selectable(true)
                         .code_block_actions({
                             let hover = SharedString::from(format!("toold-{}", t.id));
-                            let w = width.get();
                             move |block, _, cx| {
-                                code_copy(block.code(), block.lang(), Some(hover.clone()), w, cx)
+                                code_copy(block.code(), block.lang(), Some(hover.clone()), cx)
                             }
                         }),
                 )
-                .child(measure_width(width))
         });
         // `.ct-det > .md-copy`: "Copy step" in the details' top corner (5px, 6px) on
         // their fill, shown while they are pointed at; a tick once copied.

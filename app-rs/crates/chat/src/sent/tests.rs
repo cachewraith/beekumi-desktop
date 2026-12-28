@@ -93,6 +93,35 @@ fn a_message_without_markdown_is_plain_text() {
 }
 
 #[test]
+fn headings_are_drawn_comments_are_not() {
+    let md = |s: &str| sent_markdown(s).map(|m| m.markdown);
+    assert_eq!(
+        md("## Steps\nopen it").as_deref(),
+        Some("## Steps\n\nopen it")
+    );
+    assert_eq!(
+        md("# Plan\n## One\n- a").as_deref(),
+        Some("# Plan\n\n## One\n\n- a")
+    );
+    assert_eq!(
+        md("a\n\n### **b** c").as_deref(),
+        Some("a\n\n### <strong>b</strong> c")
+    );
+    assert_eq!(md("> ## Steps\n> x").as_deref(), Some("> ## Steps\n>\n> x"));
+    // Comments of code and logs, and what isn't one at all.
+    for s in [
+        "import x\n\n# load it\ny = 1",
+        "# one\n# two\ncargo build",
+        "x = 1\n## a section\ny = 2",
+        "#!/bin/sh\n# run\nls",
+        "##",
+        "#305 and ##x",
+    ] {
+        assert_eq!(md(s), None, "{s}");
+    }
+}
+
+#[test]
 fn look_alikes_stay_as_typed_beside_markdown() {
     for s in [
         "src/__init__.py",
@@ -126,6 +155,7 @@ struct Drawn {
     tasks: usize,
     quotes: usize,
     tables: usize,
+    headings: usize,
     urls: String,
 }
 
@@ -178,6 +208,7 @@ impl Drawn {
             }
             Node::Root(_)
             | Node::Paragraph(_)
+            | Node::Heading(_)
             | Node::List(_)
             | Node::ListItem(_)
             | Node::Blockquote(_)
@@ -191,6 +222,7 @@ impl Drawn {
                     }
                     Node::Blockquote(_) => self.quotes += 1,
                     Node::Table(_) => self.tables += 1,
+                    Node::Heading(_) => self.headings += 1,
                     Node::Link(l) => {
                         assert!(l.title.is_none());
                         self.urls.push_str(&l.url);
@@ -200,7 +232,7 @@ impl Drawn {
                 for n in node.children().into_iter().flatten() {
                     self.add(n, langs);
                 }
-                if matches!(node, Node::Paragraph(_)) {
+                if matches!(node, Node::Paragraph(_) | Node::Heading(_)) {
                     self.text.push('\n');
                 }
             }
@@ -249,6 +281,7 @@ fn check_drawn(typed: &str) {
                 '0'..='9' => 9 * d.items,
                 '>' if link || d.quotes > 0 => usize::MAX / 2,
                 '|' | '-' | ':' | '\\' if table => usize::MAX / 2,
+                '#' => 6 * d.headings,
                 '-' => d.items,
                 '\\' if link => usize::MAX / 2,
                 '*' | '_' => 4 * d.strong + 2 * d.em + d.items,

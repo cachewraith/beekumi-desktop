@@ -3,20 +3,14 @@
 //! CLI, the conversation and what is unsent stay as they are.
 
 use beekumi_i18n::t;
-use gpui_kit::component::input::TextareaState;
 use gpui_kit::*;
 
 use super::{cards, ChatView};
 
 impl ChatView {
     /// The message box, as a chat opens with it.
-    pub(super) fn new_box(window: &mut Window, cx: &mut Context<Self>) -> Entity<TextareaState> {
-        cx.new(|cx| {
-            TextareaState::new(window, cx)
-                .placeholder(t!("Starting…"))
-                .submit_on_enter(true)
-                .auto_grow(1, 10)
-        })
+    pub(super) fn new_box(window: &mut Window, cx: &mut Context<Self>) -> super::md_box::MdBox {
+        super::md_box::new(t!("Starting…"), window, cx)
     }
 
     pub fn attach_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -28,7 +22,7 @@ impl ChatView {
         if !typed.is_empty() {
             self.set_box(typed, Some(caret), window, cx);
         }
-        self._subscription = Self::composer_events(&self.composer.clone(), window, cx);
+        self._subscription = Self::composer_events(&self.composer, window, cx);
         // What was open over the chat belonged to the window it left.
         self.menu = None;
         self.picker = None;
