@@ -30,6 +30,8 @@ pub fn gh_note(gh: GhState, issues: bool) -> Option<String> {
                 .into(),
         ),
         GhState::NotGithub => Some(t!("This repository\u{2019}s remote isn\u{2019}t on GitHub, so there are no {issues} to read.", issues = if issues { t!("issues") } else { t!("pull requests") })),
+        GhState::GiteaAway => Some(t!("This repository is on a Gitea server that isn’t connected. Connect it in Settings → Integrations to see {issues} here.", issues = if issues { t!("issues") } else { t!("the pull request") })),
+        GhState::OtherHost => Some(t!("This repository isn’t on GitHub or a connected server. If its server is a Gitea, connect it in Settings → Integrations to see {issues} here.", issues = if issues { t!("issues") } else { t!("the pull request") })),
     }
 }
 

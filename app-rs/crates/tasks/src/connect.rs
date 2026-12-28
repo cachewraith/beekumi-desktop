@@ -1,7 +1,9 @@
 //! The connected trackers: what Settings → Integrations connects, tests and disconnects.
 //! `<userData>/integrations.json` has which ones, their address and whose account it is; the
 //! token is only in crates/secrets. That file is not config.json, so a settings export has
-//! neither the tokens nor the addresses.
+//! neither the tokens nor the addresses. One of each kind, but any number of Gitea servers
+//! (#307): a token of theirs is kept under a name made from its server's address, so an address
+//! changed in the file finds no token.
 
 use beekumi_i18n::t;
 use std::path::{Path, PathBuf};
@@ -11,12 +13,14 @@ use beekumi_core::store::write_file_atomic;
 use beekumi_core::task_link::{TaskLink, TaskSource};
 use beekumi_secrets::{Place, Secret, Store};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use url::{Host, Url};
 
+use crate::gitea::Server;
 use crate::http::{Fail, Http};
 use crate::{line, Jira, Linear, Service, NAME_MAX};
 
-/// One connection of each kind.
+/// One connection of each kind, several of Gitea's.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Connection {
     pub source: TaskSource,
@@ -27,6 +31,25 @@ pub struct Connection {
     /// The name the tracker gave for the token.
     pub who: String,
     pub place: Place,
+    /// `host:port` of the SSH addresses a Gitea server's repositories are cloned from, as far as
+    /// it is known.
+    pub ssh: Vec<String>,
+}
+
+impl Connection {
+    /// The name its token is kept under.
+    fn secret(&self) -> String {
+        secret_of(self.source, &self.base)
+    }
+}
+
+fn secret_of(source: TaskSource, base: &str) -> String {
+    if source != TaskSource::Gitea {
+        return source.as_str().into();
+    }
+    let hash = Sha256::digest(base.as_bytes());
+    let hex: String = hash[..16].iter().map(|b| format!("{b:02x}")).collect();
+    format!("{}-{hex}", source.as_str())
 }
 
 pub type Connections = Vec<Connection>;
@@ -73,17 +96,8 @@ pub fn jira_base(source: TaskSource, typed: &str) -> Result<String, String> {
     } else {
         format!("https://{t}")
     };
-    let u = Url::parse(&full).map_err(|_| bad())?;
-    if !u.username().is_empty() || u.password().is_some() {
-        return Err(t!("Leave the name and password out of the address.").into());
-    }
+    let u = safe_address(&full, bad)?;
     let host = u.host_str().ok_or_else(bad)?;
-    if u.scheme() != "https" && !(u.scheme() == "http" && loopback(&u)) {
-        return Err(t!(
-            "The address must start with https://, so the token is never sent in the clear."
-        )
-        .into());
-    }
     if cloud {
         // The token is for Atlassian: a mistyped address must not get it.
         return if u.scheme() == "https" && u.port().is_none() && host.ends_with(".atlassian.net") {
@@ -98,12 +112,70 @@ pub fn jira_base(source: TaskSource, typed: &str) -> Result<String, String> {
     if u.query().is_some() || u.fragment().is_some() {
         return Err(bad());
     }
+    Ok(base_from(&u))
+}
+
+/// An address a token may be sent to: https but for this computer, and nothing hidden in it.
+fn safe_address(full: &str, bad: impl Fn() -> String) -> Result<Url, String> {
+    let u = Url::parse(full).map_err(|_| bad())?;
+    if !u.username().is_empty() || u.password().is_some() {
+        return Err(t!("Leave the name and password out of the address.").into());
+    }
+    if u.scheme() != "https" && !(u.scheme() == "http" && loopback(&u)) {
+        return Err(t!(
+            "The address must start with https://, so the token is never sent in the clear."
+        )
+        .into());
+    }
+    Ok(u)
+}
+
+/// `https://host:port/path` without a last `/`.
+fn base_from(u: &Url) -> String {
     let port = u.port().map_or_else(String::new, |p| format!(":{p}"));
-    Ok(format!(
-        "{}://{host}{port}{}",
+    format!(
+        "{}://{}{port}{}",
         u.scheme(),
+        u.host_str().unwrap_or(""),
         u.path().trim_end_matches('/')
-    ))
+    )
+}
+
+/// The address of a server of the user's own, as typed.
+fn own_base(typed: &str, bad: impl Fn() -> String) -> Result<String, String> {
+    let t = typed.trim();
+    if t.is_empty() || t.len() > 1000 || t.contains(|c: char| c.is_whitespace() || c == '\\') {
+        return Err(bad());
+    }
+    let full = if t.contains("://") {
+        t.to_string()
+    } else {
+        format!("https://{t}")
+    };
+    let u = safe_address(&full, &bad)?;
+    if u.host_str().is_none() || u.query().is_some() || u.fragment().is_some() {
+        return Err(bad());
+    }
+    Ok(base_from(&u))
+}
+
+/// SSH addresses kept of one server.
+const SSH_MAX: usize = 4;
+
+/// The same connection: a kind is connected once, a Gitea once by address.
+fn same_place(a: &Connection, b: &Connection) -> bool {
+    a.source == b.source && (a.source != TaskSource::Gitea || a.base == b.base)
+}
+
+/// The address typed for a Gitea server as the base every request starts with, as
+/// [`jira_base`] does it for a Jira of one's own: a port and a path stay.
+fn gitea_base(typed: &str) -> Result<String, String> {
+    own_base(typed, || {
+        t!(
+            "Type your server’s address, like {example}.",
+            example = "https://git.example.com"
+        )
+    })
 }
 
 fn parse(v: &Value) -> Option<Connection> {
@@ -113,6 +185,7 @@ fn parse(v: &Value) -> Option<Connection> {
         TaskSource::Github => return None,
         TaskSource::Linear => crate::linear::workspace_base(&s("base"))?,
         // Checked again: the file could have been edited, and the token goes there.
+        TaskSource::Gitea => gitea_base(&s("base")).ok()?,
         _ => jira_base(source, &s("base")).ok()?,
     };
     Some(Connection {
@@ -124,6 +197,10 @@ fn parse(v: &Value) -> Option<Connection> {
             Some("file") => Place::File,
             _ => Place::Keyring,
         },
+        ssh: (v["ssh"].as_array().into_iter().flatten())
+            .filter_map(|s| Some(line(s.as_str()?, 300)))
+            .take(SSH_MAX)
+            .collect(),
     })
 }
 
@@ -160,7 +237,7 @@ impl Integrations {
         let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
         let mut out: Connections = vec![];
         for c in v["connections"].as_array().into_iter().flatten() {
-            if let Some(c) = parse(c).filter(|c| out.iter().all(|o| o.source != c.source)) {
+            if let Some(c) = parse(c).filter(|c| out.iter().all(|o| !same_place(o, c))) {
                 out.push(c);
             }
         }
@@ -174,13 +251,17 @@ impl Integrations {
         let list: Vec<Value> = all
             .iter()
             .map(|c| {
-                json!({
+                let mut v = json!({
                     "source": c.source.as_str(),
                     "base": c.base,
                     "email": c.email,
                     "who": c.who,
                     "place": match c.place { Place::Keyring => "keyring", Place::File => "file" },
-                })
+                });
+                if !c.ssh.is_empty() {
+                    v["ssh"] = json!(c.ssh);
+                }
+                v
             })
             .collect();
         let text = serde_json::to_string_pretty(&json!({ "connections": list }))
@@ -218,6 +299,7 @@ impl Integrations {
         let base = match source {
             TaskSource::Github => return Err(t!("GitHub is read through gh.").into()),
             TaskSource::Linear => String::new(),
+            TaskSource::Gitea => return self.connect_gitea(address, token),
             _ => jira_base(source, address)?,
         };
         let email = email.trim();
@@ -258,23 +340,98 @@ impl Integrations {
             },
             who: line(&who, NAME_MAX),
             place,
+            ssh: vec![],
         };
-        let saved = self.save(|all| {
-            all.retain(|o| o.source != source);
-            all.push(c.clone());
+        self.add(c)
+    }
+
+    /// Writes down a connection whose token is kept already.
+    fn add(&self, c: Connection) -> Result<Connection, String> {
+        let saved = self.save(|all| match all.iter_mut().find(|o| same_place(o, &c)) {
+            Some(there) if c.source == TaskSource::Gitea => *there = c.clone(),
+            _ => {
+                all.retain(|o| !same_place(o, &c));
+                all.push(c.clone());
+            }
         });
         if let Err(e) = saved {
-            let _ = self.store.delete(source.as_str());
+            let _ = self.store.delete(&c.secret());
             return Err(e);
         }
         Ok(c)
     }
 
+    /// Another Gitea server, or a new token for one that is there. Everything the features read
+    /// is tried first, so a permission the token lacks is said here and not later.
+    fn connect_gitea(&self, address: &str, token: &str) -> Result<Connection, String> {
+        let source = TaskSource::Gitea;
+        let base = gitea_base(address)?;
+        let token = Secret::parse(token)?;
+        let server = Server::new(&base, token.clone(), self.http.clone());
+        let seen = server.version().and_then(|_| {
+            let who = server.login()?;
+            Ok((who, server.look_around()?))
+        });
+        let (who, ssh) = seen.map_err(|f| match f {
+            Fail::Token => t!(
+                "{label} didn’t accept that. Check it was copied whole and hasn’t expired.",
+                label = server.name()
+            ),
+            f => server.say(f),
+        })?;
+        let place = self.store.set(&secret_of(source, &base), &token)?;
+        self.add(Connection {
+            source,
+            base,
+            email: String::new(),
+            who,
+            place,
+            ssh: ssh.into_iter().collect(),
+        })
+    }
+
+    /// The connected Gitea servers.
+    pub(crate) fn giteas(&self) -> Connections {
+        let mut all = self.connections();
+        all.retain(|c| c.source == TaskSource::Gitea);
+        all
+    }
+
+    pub(crate) fn http(&self) -> Http {
+        self.http.clone()
+    }
+
+    pub(crate) fn server(&self, c: &Connection) -> Result<Server, Fail> {
+        let token = self.token(c)?;
+        Ok(Server::new(&c.base, token, self.http.clone()))
+    }
+
+    /// Remembers an SSH address of a server, found on a remote of it.
+    pub(crate) fn learn_ssh(&self, base: &str, at: &str) {
+        let _ = self.save(|all| {
+            let mut giteas = all.iter_mut().filter(|c| c.source == TaskSource::Gitea);
+            if let Some(c) = giteas.find(|c| c.base == base) {
+                if !c.ssh.iter().any(|s| s == at) {
+                    c.ssh.push(at.into());
+                    c.ssh.truncate(SSH_MAX);
+                }
+            }
+        });
+    }
+
     /// Forgets the token, then the connection: while the token can't be deleted the connection
     /// stays, to try again from.
     pub fn disconnect(&self, source: TaskSource) -> Result<(), String> {
-        self.store.delete(source.as_str())?;
-        self.save(|all| all.retain(|c| c.source != source))
+        let of = |c: &Connection| c.source == source;
+        match self.connections().into_iter().find(of) {
+            Some(c) => self.disconnect_one(&c),
+            None => self.store.delete(source.as_str()),
+        }
+    }
+
+    pub fn disconnect_one(&self, c: &Connection) -> Result<(), String> {
+        self.store.delete(&c.secret())?;
+        self.save(|all| all.retain(|o| !same_place(o, c)))
     }
 
     /// Who the kept token belongs to now.
@@ -284,11 +441,28 @@ impl Integrations {
             .map_err(|f| f.say(source))
     }
 
+    /// The same for one of the connections there are.
+    pub fn test_one(&self, c: &Connection) -> Result<String, String> {
+        if c.source != TaskSource::Gitea {
+            return self.test(c.source);
+        }
+        let asked = self.server(c).and_then(|s| {
+            let who = s.login()?;
+            Ok((who, s.look_around()?))
+        });
+        let (who, ssh) = asked.map_err(|f| f.say_as(c.source, &crate::gitea::shown(&c.base)))?;
+        if let Some(at) = ssh {
+            self.learn_ssh(&c.base, &at);
+        }
+        Ok(who)
+    }
+
     pub fn service(&self, source: TaskSource) -> Result<Box<dyn Service>, Fail> {
         let c = self
             .connections()
             .into_iter()
-            .find(|c| c.source == source)
+            // A Gitea is asked by its address, never as "the" one.
+            .find(|c| c.source == source && source != TaskSource::Gitea)
             .ok_or_else(not_connected)?;
         self.of(&c)
     }
@@ -312,12 +486,14 @@ impl Integrations {
     }
 
     fn of(&self, c: &Connection) -> Result<Box<dyn Service>, Fail> {
-        let token = self
-            .store
-            .get(c.source.as_str())
+        Ok(self.client(c.source, &c.base, &c.email, self.token(c)?))
+    }
+
+    fn token(&self, c: &Connection) -> Result<Secret, Fail> {
+        self.store
+            .get(&c.secret())
             .map_err(Fail::Said)?
-            .ok_or(Fail::Token)?;
-        Ok(self.client(c.source, &c.base, &c.email, token))
+            .ok_or(Fail::Token)
     }
 }
 

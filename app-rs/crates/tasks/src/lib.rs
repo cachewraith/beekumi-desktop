@@ -10,6 +10,7 @@ use beekumi_core::task_link::{TaskLink, TaskScope, TaskSource, TASK_KEY_MAX, TAS
 mod adf;
 mod chats;
 mod connect;
+mod gitea;
 mod github;
 mod http;
 mod jira;
@@ -17,8 +18,9 @@ mod linear;
 
 pub use chats::{chats_of, checklist, grouped, ChatState, IssueChat};
 pub use connect::{jira_base, Connection, Connections, Integrations};
+pub use gitea::{forge_of, new_place, Place};
 pub use github::{note as gh_note, Github};
-pub use http::{Fail, Http, NoAnswer, Request, Response};
+pub use http::{ureq_http, Fail, Http, NoAnswer, Request, Response};
 pub use jira::Jira;
 pub use linear::Linear;
 

@@ -59,6 +59,7 @@ impl Jira {
             url: &format!("{}/rest/api/{v}/{path}", self.base),
             auth: &self.auth,
             body: body.map(|b| b.to_string()),
+            verb: None,
         })
         .map_err(Fail::Network)?;
         if let Some(f) = common(&r) {

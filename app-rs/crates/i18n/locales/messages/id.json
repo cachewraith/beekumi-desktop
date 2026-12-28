@@ -599,5 +599,14 @@
   "Couldn't start the speech model: {e}": "Tidak bisa memulai model suara: {e}",
   "Couldn't turn the speech into text: {e}": "Tidak bisa mengubah ucapan menjadi teks: {e}",
   "Windows doesn’t allow <>:\"|?* in a name.": "Windows tidak mengizinkan <>:\"|?* dalam nama.",
-  "{cli} is not signed in for this account. Use Login on the Accounts page, then Restart in this chat's menu.": "{cli} belum masuk untuk akun ini. Gunakan Login di halaman Akun, lalu Mulai ulang di menu chat ini."
+  "{cli} is not signed in for this account. Use Login on the Accounts page, then Restart in this chat's menu.": "{cli} belum masuk untuk akun ini. Gunakan Login di halaman Akun, lalu Mulai ulang di menu chat ini.",
+  "access token": "token akses",
+  "The access token for {name} lacks a permission: {scope}. Make one with it, then connect again in Settings → Integrations.": "Token akses untuk {name} kurang satu izin: {scope}. Buat yang memilikinya, lalu hubungkan lagi di Pengaturan → Integrasi.",
+  "{name} doesn’t have this, or your account may not see it. Ask for access to its repository if you should.": "{name} tidak memilikinya, atau akun Anda tidak boleh melihatnya. Minta akses ke repositorinya jika memang seharusnya.",
+  "{name} sends you on to {to}, and the token isn’t sent there. If that is your server, connect it with that address in Settings → Integrations.": "{name} meneruskan Anda ke {to}, dan token tidak dikirim ke sana. Jika itu server Anda, hubungkan dengan alamat itu di Pengaturan → Integrasi.",
+  "the repository has another name or owner now. Set the remote to its new address.": "repositori ini sekarang punya nama atau pemilik lain. Atur remote ke alamat barunya.",
+  "Type your server’s address, like {example}.": "Ketik alamat server Anda, seperti {example}.",
+  "This repository’s server isn’t connected. Connect it in Settings → Integrations.": "Server repositori ini belum terhubung. Hubungkan di Pengaturan → Integrasi.",
+  "Pull requests open for GitHub, GitLab and Gitea remotes only. If {host} is a Gitea server, connect it in Settings → Integrations.": "Pull request hanya bisa dibuka untuk remote GitHub, GitLab, dan Gitea. Jika {host} adalah server Gitea, hubungkan di Pengaturan → Integrasi.",
+  "This repository isn’t on GitHub or a connected server. If its server is a Gitea, connect it in Settings → Integrations.": "Repositori ini tidak ada di GitHub atau server yang terhubung. Jika servernya Gitea, hubungkan di Pengaturan → Integrasi."
 }

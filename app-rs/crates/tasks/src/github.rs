@@ -74,6 +74,7 @@ pub fn note(gh: GhState) -> Option<&'static str> {
         GhState::Missing => Some(t!("gh isn’t installed, so issues can’t be read here. Install it from cli.github.com.")),
         GhState::SignedOut => Some(t!("gh isn’t signed in. Run gh auth login in a terminal, then Refresh.")),
         GhState::NotGithub => Some(t!("This repository\u{2019}s remote isn\u{2019}t on GitHub, so there are no issues to read.")),
+        GhState::GiteaAway | GhState::OtherHost => Some(t!("This repository isn’t on GitHub or a connected server. If its server is a Gitea, connect it in Settings → Integrations.")),
     }
 }
 

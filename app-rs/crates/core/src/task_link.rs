@@ -13,14 +13,17 @@ pub enum TaskSource {
     Linear,
     JiraCloud,
     JiraServer,
+    /// A Gitea server the user connected; which one is in the issue's address (#307).
+    Gitea,
 }
 
 impl TaskSource {
-    pub const ALL: [TaskSource; 4] = [
+    pub const ALL: [TaskSource; 5] = [
         TaskSource::Github,
         TaskSource::Linear,
         TaskSource::JiraCloud,
         TaskSource::JiraServer,
+        TaskSource::Gitea,
     ];
 
     /// As saved, and the name its token is kept under.
@@ -30,6 +33,7 @@ impl TaskSource {
             TaskSource::Linear => "linear",
             TaskSource::JiraCloud => "jira-cloud",
             TaskSource::JiraServer => "jira-server",
+            TaskSource::Gitea => "gitea",
         }
     }
 
@@ -43,6 +47,7 @@ impl TaskSource {
             TaskSource::Linear => "Linear",
             TaskSource::JiraCloud => "Jira Cloud",
             TaskSource::JiraServer => "Jira (self-hosted)",
+            TaskSource::Gitea => "Gitea",
         }
     }
 }
@@ -51,7 +56,7 @@ impl TaskSource {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct TaskLink {
     pub source: TaskSource,
-    /// `ENG-12`, or `#12` on GitHub.
+    /// `ENG-12`, or `#12` on GitHub and Gitea.
     pub key: String,
     pub title: String,
     pub url: String,

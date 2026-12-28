@@ -60,6 +60,7 @@ fn gh_note(gh: GhState) -> Option<&'static str> {
         GhState::SignedOut => Some(
             t!("gh isn\u{2019}t signed in (gh auth status failed), so this opens the compare page instead."),
         ),
+        GhState::GiteaAway => Some(t!("This Gitea server isn’t connected, so this opens its compare page instead. Connect it in Settings → Integrations to make pull requests here.")),
         _ => None,
     }
 }
@@ -97,9 +98,10 @@ fn known_key(cwd: &std::path::Path, branch: &str) -> String {
     format!("{}\n{branch}", cwd.display())
 }
 
-/// The number at the end of a pull request's link (`…/pull/42`), or None (`prNumberOf`).
+/// The number at the end of a pull request's link (`…/pull/42`, Gitea's `…/pulls/42`), or None
+/// (`prNumberOf`).
 fn pr_number_of(url: &str) -> Option<u64> {
-    let (_, rest) = url.rsplit_once("/pull/")?;
+    let (_, rest) = (url.rsplit_once("/pull/")).or_else(|| url.rsplit_once("/pulls/"))?;
     let digits = rest.split(['/', '?', '#']).next()?;
     (!digits.is_empty() && digits.len() <= 9 && digits.bytes().all(|b| b.is_ascii_digit()))
         .then(|| digits.parse().ok())
@@ -996,6 +998,7 @@ mod tests {
         assert_eq!(n("https://github.com/o/r/pull/x1"), None);
         assert_eq!(n("https://github.com/o/r/pull/1234567890"), None);
         assert_eq!(n("https://github.com/o/r/issues/3"), None);
+        assert_eq!(n("https://git.example.com/x/o/r/pulls/12"), Some(12));
     }
 
     #[test]

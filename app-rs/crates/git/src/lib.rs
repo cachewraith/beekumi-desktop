@@ -61,9 +61,10 @@ pub use merge::{
     MergeMethod, PrStep, PrWork,
 };
 pub use pr::{
-    create_pull_request, default_base, gh_cli, parse_pr_url, parse_remote_branches, pr_body,
-    pr_create_args, pr_draft, pr_text_problem, remote_host, GhState, PrCreated, PrDraft, PrRequest,
-    PR_BODY_MAX, PR_COMMITS_MAX, PR_TITLE_MAX,
+    branch_and_base, create_pull_request, default_base, fill_draft, gh_cli, parse_pr_url,
+    parse_remote_branches, pr_body, pr_create_args, pr_draft, pr_text_problem, push_for_pr,
+    remote_host, remote_url, GhState, PrCreated, PrDraft, PrRequest, PR_BODY_MAX, PR_COMMITS_MAX,
+    PR_TITLE_MAX,
 };
 pub use race::{
     compare_trees, discard_runner, head_commit, keep_runner, parse_numstat, snapshot_tree,

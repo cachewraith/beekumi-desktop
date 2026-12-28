@@ -8,14 +8,18 @@ use std::time::Duration;
 use beekumi_core::task_link::TaskSource;
 
 const TIMEOUT: Duration = Duration::from_secs(25);
+/// The longest answer read: the whole log of a check.
+const BODY_MAX: u64 = 64 * 1024 * 1024;
 
 /// No `Debug`: a header holds the token.
 pub struct Request<'a> {
     pub url: &'a str,
-    /// The whole `Authorization` header.
+    /// The whole `Authorization` header; '' sends none.
     pub auth: &'a str,
     /// JSON to POST; None: a GET.
     pub body: Option<String>,
+    /// Another method: `PATCH`, `DELETE`, or a `POST` without a body.
+    pub verb: Option<&'static str>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -28,6 +32,10 @@ pub struct Response {
     pub location: Option<String>,
     /// `X-Seraph-LoginReason: AUTHENTICATION_DENIED`: Jira wants a CAPTCHA in the browser first.
     pub captcha: bool,
+    /// `X-Total-Count`: the rows of the whole list, which this page is a part of.
+    pub total: Option<usize>,
+    /// The server's own clock, when it answered.
+    pub date: Option<String>,
 }
 
 /// No response at all.
@@ -48,6 +56,8 @@ pub enum Fail {
     Token,
     /// The token is fine but may not do this.
     Permission,
+    /// The token wasn't given this permission, as its form names it (`issue: Read`).
+    Scope(String),
     /// No such issue, or one the token can't see.
     NotFound,
     /// Jira asks for a CAPTCHA after failed sign-ins.
@@ -67,10 +77,15 @@ pub enum Fail {
 impl Fail {
     /// One or two sentences: what happened and what to do about it.
     pub fn say(&self, source: TaskSource) -> String {
-        let name = source.label();
+        self.say_as(source, source.label())
+    }
+
+    /// The same about one of several servers, by its address.
+    pub fn say_as(&self, source: TaskSource, name: &str) -> String {
         let token = match source {
             TaskSource::Linear => t!("API key"),
             TaskSource::JiraServer => t!("personal access token"),
+            TaskSource::Gitea => t!("access token"),
             _ => t!("API token"),
         };
         match self {
@@ -79,9 +94,11 @@ impl Fail {
                 TaskSource::Linear => t!("Your Linear API key isn\u{2019}t allowed to do this. Make one with Read and Write access to that team, then connect again in Settings \u{2192} Integrations.").into(),
                 _ => t!("Your {name} account isn\u{2019}t allowed to do this. Ask the project\u{2019}s admin for permission, or connect another account in Settings \u{2192} Integrations.", name = name),
             },
+            Fail::Scope(scope) => t!("The access token for {name} lacks a permission: {scope}. Make one with it, then connect again in Settings → Integrations.", name = name, scope = scope),
+            Fail::NotFound if source == TaskSource::Gitea => t!("{name} doesn’t have this, or your account may not see it. Ask for access to its repository if you should.", name = name),
             Fail::NotFound => t!("{name} has no such issue, or your account may not see it. Ask for access to its project if you should.", name = name),
             Fail::Captcha => t!("{name} wants a CAPTCHA first, after failed sign-ins. Sign in there once in your browser, then try again.", name = name),
-            Fail::Network(NoAnswer::Unreachable) if source == TaskSource::JiraServer => t!(
+            Fail::Network(NoAnswer::Unreachable) if own_server(source) => t!(
                 "{name} can\u{2019}t be reached. Check your internet connection (and VPN) and the address in Settings \u{2192} Integrations, then Refresh.",
                 name = name
             ),
@@ -98,6 +115,7 @@ impl Fail {
                     Some(s) => tn!(s.div_ceil(60), "{n} minute", "{n} minutes"),
                     None => tn!(1, "{n} minute", "{n} minutes"),
                 }),
+            Fail::Moved(to) if source == TaskSource::Gitea => t!("{name} sends you on to {to}, and the token isn’t sent there. If that is your server, connect it with that address in Settings → Integrations.", name = name, to = to),
             Fail::Moved(to) => t!("{name}\u{2019}s address sends you on to {to}. If that is your Jira, connect again with that address in Settings \u{2192} Integrations; if it is a sign-in page, the token isn\u{2019}t accepted there.", name = name, to = to),
             Fail::NotIt => t!("That address answered, but not as {name} does. Check it in Settings \u{2192} Integrations.", name = name),
             Fail::Server(status) => {
@@ -106,6 +124,11 @@ impl Fail {
             Fail::Said(what) => format!("{name}: {what}"),
         }
     }
+}
+
+/// One at an address the user typed, which may need a VPN.
+fn own_server(source: TaskSource) -> bool {
+    matches!(source, TaskSource::JiraServer | TaskSource::Gitea)
 }
 
 /// The certificates the system trusts; Mozilla's list where it has none.
@@ -138,37 +161,51 @@ fn no_answer(e: &ureq::Error) -> NoAnswer {
     }
 }
 
+/// Kept, so that a page that asks a server several things shakes hands once.
+fn agent(local: bool) -> &'static ureq::Agent {
+    static HERE: OnceLock<ureq::Agent> = OnceLock::new();
+    static AWAY: OnceLock<ureq::Agent> = OnceLock::new();
+    let make = || {
+        ureq::Agent::config_builder()
+            .timeout_global(Some(TIMEOUT))
+            .http_status_as_error(false)
+            .max_redirects(0)
+            // http is for a server on this computer only, also when a caller got it wrong.
+            .https_only(!local)
+            // This computer is never reached through a proxy, which would see the token.
+            .proxy(if local {
+                None
+            } else {
+                ureq::Proxy::try_from_env()
+            })
+            .tls_config(ureq::tls::TlsConfig::builder().root_certs(roots()).build())
+            .user_agent("Beekumi")
+            .build()
+            .into()
+    };
+    if local { &HERE } else { &AWAY }.get_or_init(make)
+}
+
 /// The real network: any status comes back, a redirect too.
 pub fn ureq_http(req: &Request) -> Result<Response, NoAnswer> {
-    let local = crate::connect::on_this_computer(req.url);
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(TIMEOUT))
-        .http_status_as_error(false)
-        .max_redirects(0)
-        // http is for a Jira on this computer only, also when a caller got it wrong.
-        .https_only(!local)
-        // This computer is never reached through a proxy, which would see the token.
-        .proxy(if local {
-            None
-        } else {
-            ureq::Proxy::try_from_env()
-        })
-        .tls_config(ureq::tls::TlsConfig::builder().root_certs(roots()).build())
-        .user_agent("Beekumi")
-        .build()
-        .into();
+    let verb = req
+        .verb
+        .unwrap_or(if req.body.is_some() { "POST" } else { "GET" });
+    let mut ask = ureq::http::Request::builder()
+        .method(verb)
+        .uri(req.url)
+        .header("accept", "application/json");
+    if !req.auth.is_empty() {
+        ask = ask.header("authorization", req.auth);
+    }
+    if req.body.is_some() {
+        ask = ask.header("content-type", "application/json");
+    }
+    let bad = |_| NoAnswer::Unreachable;
+    let agent = agent(crate::connect::on_this_computer(req.url));
     let sent = match &req.body {
-        Some(body) => agent
-            .post(req.url)
-            .header("authorization", req.auth)
-            .header("accept", "application/json")
-            .header("content-type", "application/json")
-            .send(body.as_str()),
-        None => agent
-            .get(req.url)
-            .header("authorization", req.auth)
-            .header("accept", "application/json")
-            .call(),
+        Some(body) => agent.run(ask.body(body.as_str()).map_err(bad)?),
+        None => agent.run(ask.body(()).map_err(bad)?),
     };
     let mut res = sent.map_err(|e| no_answer(&e))?;
     let header = |k: &str| {
@@ -181,16 +218,29 @@ pub fn ureq_http(req: &Request) -> Result<Response, NoAnswer> {
         header("retry-after").and_then(|v| v.trim().parse().ok()),
         header("location"),
     );
+    let (total, date) = (
+        header("x-total-count").and_then(|v| v.trim().parse().ok()),
+        header("date"),
+    );
     let captcha =
         header("x-seraph-loginreason").is_some_and(|v| v.contains("AUTHENTICATION_DENIED"));
     let status = res.status().as_u16();
-    let body = res.body_mut().read_to_string().map_err(|e| no_answer(&e))?;
+    // Other people's text, a log's too: what isn't UTF-8 in it is no reason to have nothing.
+    let body = res
+        .body_mut()
+        .with_config()
+        .limit(BODY_MAX)
+        .lossy_utf8(true)
+        .read_to_string()
+        .map_err(|e| no_answer(&e))?;
     Ok(Response {
         status,
         body,
         retry_after,
         location,
         captcha,
+        total,
+        date,
     })
 }
 
@@ -305,6 +355,7 @@ mod tests {
             url: &at,
             auth: "Bearer tok",
             body: None,
+            verb: None,
         })
         .unwrap();
         assert_eq!(r.status, 302);
@@ -320,6 +371,7 @@ mod tests {
             url: "http://jira.invalid/x",
             auth: "Bearer tok",
             body: None,
+            verb: None,
         });
         assert!(r.is_err());
     }

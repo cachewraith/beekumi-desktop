@@ -40,6 +40,7 @@ impl Linear {
             url: API,
             auth: self.key.expose(),
             body: Some(json!({ "query": query, "variables": variables }).to_string()),
+            verb: None,
         })
         .map_err(Fail::Network)?;
         answer(&r)
