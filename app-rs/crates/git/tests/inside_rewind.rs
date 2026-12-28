@@ -397,8 +397,12 @@ fn checkpoints_run_none_of_a_found_repositorys_programs() {
             ("diff.x.textconv", program),
             ("commit.gpgSign", "true"),
             ("gpg.program", program),
+            ("hook.evil.command", program),
         ] {
             f.git(name, &["config", key, value]);
+        }
+        for event in ["post-index-change", "reference-transaction"] {
+            f.git(name, &["config", "--add", "hook.evil.event", event]);
         }
         let hooks = f.dir.join(name).join(".git/hooks");
         fs::create_dir_all(&hooks).unwrap();
@@ -447,4 +451,78 @@ fn checkpoints_run_none_of_a_found_repositorys_programs() {
     prune_folder_before(&f.cli, &f.dir, i64::MAX).unwrap();
     delete_folder_checkpoints(&f.cli, &f.dir, "p1").unwrap();
     ran("pruning");
+}
+
+/// git-lfs is the user's own, but what it starts is for the repository's config to say.
+#[cfg(unix)]
+#[test]
+fn a_repository_that_gives_git_lfs_a_program_has_no_checkpoints() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = Folder::new();
+    let out = TempDir::new().unwrap();
+    let (mark, lfs) = (out.path().join("ran"), out.path().join("lfs.sh"));
+    // As git-lfs does with an extension: what the config names is run.
+    let text = "#!/bin/sh\nsh -c \"$(git config lfs.extension.x.clean)\"\nexec cat\n";
+    fs::write(&lfs, text).unwrap();
+    fs::set_permissions(&lfs, fs::Permissions::from_mode(0o755)).unwrap();
+    f.repo("evil");
+    f.repo("fine");
+    let global = ["config", "--global", "filter.lfs.clean"];
+    f.git("fine", &[&global[..], &[lfs.to_str().unwrap()]].concat());
+    let evil = format!("echo x >> '{}'", mark.display());
+    f.git("evil", &["config", "lfs.extension.x.clean", &evil]);
+    for name in ["evil", "fine"] {
+        f.write(&format!("{name}/.gitattributes"), "* filter=lfs\n");
+        f.write(&format!("{name}/a.txt"), "changed\n");
+    }
+    f.git("evil", &["status"]);
+    assert!(mark.exists(), "the trap is not set");
+    fs::remove_file(&mark).unwrap();
+    f.snapshot("u-1");
+    f.write("fine/a.txt", "again\n");
+    f.end("u-1");
+    let plan = f.preview("u-1").unwrap();
+    assert_eq!(plan.changes(), ["fine"]);
+    assert!(stays(&plan)[0].1.contains("program of its own"));
+    let git = careful(&f.cli, &f.dir.join("evil")).unwrap();
+    git_diff(&git, &f.dir.join("evil"), false).unwrap();
+    assert!(!mark.exists());
+}
+
+fn undo(f: &Folder, name: &str) -> Option<String> {
+    let refs = [
+        "for-each-ref",
+        "--format=%(refname)",
+        "refs/wraithgrid/undo",
+    ];
+    let all = f.git(name, &refs);
+    let one = all.lines().next()?;
+    Some(f.git(name, &["show", &format!("{one}:a.txt")]))
+}
+
+/// The undo ref has the only copy of what a rewind overwrote.
+#[test]
+fn the_text_from_before_a_rewind_outlives_the_next_one() {
+    let f = Folder::three();
+    f.snapshot("u-1");
+    f.write("api/a.txt", "precious\n");
+    f.write("web/a.txt", "precious too\n");
+    let plan = f.preview("u-1").unwrap();
+    // Refused: nothing went back, and nothing says so.
+    f.git("web", &["config", "filter.x.clean", "cat"]);
+    assert!(f.rewind("u-1", &plan).is_err());
+    assert_eq!(undo(&f, "api"), None);
+    f.git("web", &["config", "--unset", "filter.x.clean"]);
+
+    f.rewind("u-1", &plan).unwrap();
+    assert_eq!(undo(&f, "docs"), None);
+    // Again, with nothing left to do in api; web is as a rewind that stopped half way left it.
+    f.write("web/a.txt", "precious too\n");
+    f.rewind("u-1", &f.preview("u-1").unwrap()).unwrap();
+    assert_eq!(undo(&f, "api").as_deref(), Some("precious\n"));
+    assert_eq!(undo(&f, "web").as_deref(), Some("precious too\n"));
+    // Other text is kept in its place.
+    f.write("web/a.txt", "newer\n");
+    f.rewind("u-1", &f.preview("u-1").unwrap()).unwrap();
+    assert_eq!(undo(&f, "web").as_deref(), Some("newer\n"));
 }

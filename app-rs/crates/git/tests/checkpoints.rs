@@ -398,6 +398,7 @@ fn old_checkpoints_are_pruned_and_a_deleted_chat_takes_its_own() {
     // A new checkpoint by an old name drops that name's stale end.
     saved(snapshot(&r.git.cli, &r.dir, "p1", "u-5").unwrap());
     assert!(!r.refs(&ns).contains(&format!("{ns}/u-5.end")));
+    r.write("a.txt", b"to keep for an undo\n");
     rewind_files(&r.git.cli, &r.dir, "p1", "u-4").unwrap();
     assert_eq!(delete_checkpoints(&r.git.cli, &r.dir, "p1").unwrap(), 4);
     assert_eq!(
@@ -457,4 +458,23 @@ fn same_size_edits_right_after_a_commit_are_seen() {
         rewind_files(&git.cli, &dir, "p1", "u-1").unwrap();
         assert_eq!(fs::read(dir.join("f.txt")).unwrap(), b"bbbb", "round {i}");
     }
+}
+
+#[test]
+fn a_rewind_stopped_half_way_keeps_the_text_from_before() {
+    let r = repo();
+    snapshot(&r.git.cli, &r.dir, "p1", "u-1").unwrap();
+    r.write("a.txt", b"precious\n");
+    r.write("b.txt", b"precious too\n");
+    let undo = |file: &str| r.git(&["show", &format!("{UNDO_NS}/p1:{file}")]);
+    rewind_files(&r.git.cli, &r.dir, "p1", "u-1").unwrap();
+    // As if only a.txt had gone back: the second one finishes, the first one's copy stays.
+    r.write("b.txt", b"precious too\n");
+    rewind_files(&r.git.cli, &r.dir, "p1", "u-1").unwrap();
+    // And with nothing left to do.
+    rewind_files(&r.git.cli, &r.dir, "p1", "u-1").unwrap();
+    assert_eq!(
+        (undo("a.txt"), undo("b.txt")),
+        ("precious\n".into(), "precious too\n".into())
+    );
 }

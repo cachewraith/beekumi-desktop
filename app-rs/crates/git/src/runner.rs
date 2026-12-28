@@ -111,6 +111,9 @@ pub struct GitCli {
     /// For a repository only looked at (`found.rs`, which fills it): what keeps its own config
     /// from starting programs, put before every command. Empty for the user's git as it is.
     pub careful: Vec<String>,
+    /// Of a whole piece of work: no run goes past it, whatever its own limit, and none starts
+    /// after it.
+    pub deadline: Option<Instant>,
 }
 
 impl Default for GitCli {
@@ -122,6 +125,7 @@ impl Default for GitCli {
             max_buffer: 8 * 1024 * 1024,
             env: Vec::new(),
             careful: Vec::new(),
+            deadline: None,
         }
     }
 }
@@ -134,6 +138,27 @@ type Buf = Arc<Mutex<Vec<u8>>>;
 
 impl GitRunner for GitCli {
     fn run(&self, args: &[&str], cwd: &Path, slow: bool) -> Result<String, GitError> {
+        let limit = if slow {
+            self.slow_timeout
+        } else {
+            self.timeout
+        };
+        let left = |d: Instant| d.saturating_duration_since(Instant::now());
+        let limit = self.deadline.map_or(limit, |d| limit.min(left(d)));
+        let late = || {
+            t!(
+                "{program} {arg} timed out after {secs}s",
+                program = self.program,
+                arg = args.first().unwrap_or(&""),
+                secs = limit.as_secs()
+            )
+        };
+        if limit.is_zero() {
+            return Err(GitError {
+                timed_out: true,
+                ..GitError::new(late())
+            });
+        }
         let mut cmd = Command::new(&self.program);
         if self.careful.is_empty() {
             cmd.args(args);
@@ -171,11 +196,6 @@ impl GitRunner for GitCli {
         read_into(child.stderr.take(), &err, self.max_buffer, None, &done);
         drop(done);
 
-        let limit = if slow {
-            self.slow_timeout
-        } else {
-            self.timeout
-        };
         let deadline = Instant::now() + limit;
         let mut nap = Duration::from_millis(1);
         let status = loop {
@@ -220,12 +240,7 @@ impl GitRunner for GitCli {
                 self.program,
                 args.join(" ")
             ),
-            None => t!(
-                "{program} {arg} timed out after {secs}s",
-                program = self.program,
-                arg = args.first().unwrap_or(&""),
-                secs = limit.as_secs()
-            ),
+            None => late(),
         };
         Err(GitError {
             message,

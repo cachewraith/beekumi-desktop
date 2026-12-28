@@ -18,8 +18,20 @@ use super::*;
 use crate::folder::{all_repos_in, few_at_once, repos_in, Found, FOLDER_REPOS_MAX};
 use crate::found::{careful, unfiltered};
 
-/// A message waits for its checkpoints: repositories not begun by then get none.
+/// A message waits for its checkpoints, and every chat's go through one thread: a round of them
+/// takes no longer than this in all, the turn's end neither. Repositories not done by then get
+/// none.
 const BUDGET: Duration = Duration::from_secs(10);
+/// The same for a plan, which the user looks at.
+const PLAN_BUDGET: Duration = Duration::from_secs(30);
+
+/// `git` for a piece of work that ends within `budget`.
+fn within(git: &GitCli, budget: Duration) -> GitCli {
+    GitCli {
+        deadline: Some(Instant::now() + budget),
+        ..git.clone()
+    }
+}
 
 /// What the checkpoints of one round say of it: a name used again by a later conversation, or
 /// a repository gone since, is told by it.
@@ -141,6 +153,17 @@ fn of_each<T: Send, U: Send>(items: Vec<T>, f: impl Fn(T) -> U + Sync) -> Vec<U>
 /// [`snapshot`] of the folder, or of each repository inside it. One that can't be saved, or not
 /// in time, has no checkpoint; the plan of a rewind says so.
 pub fn snapshot_folder(git: &GitCli, cwd: &Path, pane: &str, turn: &str) -> Result<(), String> {
+    snapshot_all(git, cwd, pane, turn, BUDGET)
+}
+
+fn snapshot_all(
+    git: &GitCli,
+    cwd: &Path,
+    pane: &str,
+    turn: &str,
+    budget: Duration,
+) -> Result<(), String> {
+    let quick = within(git, budget);
     let Some(repos) = homes(git, cwd)? else {
         return snapshot(git, cwd, pane, turn).map(drop);
     };
@@ -151,28 +174,31 @@ pub fn snapshot_folder(git: &GitCli, cwd: &Path, pane: &str, turn: &str) -> Resu
     };
     let said = serde_json::to_string(&round).map_err(|e| e.to_string())?;
     let more = format!("{ROUND}{said}\n");
-    let git = GitCli {
-        timeout: git.timeout.min(BUDGET),
-        slow_timeout: git.slow_timeout.min(BUDGET),
-        ..git.clone()
-    };
-    let start = Instant::now();
     few_at_once(repos, |at| {
-        if start.elapsed() < BUDGET {
-            let _ = git_for(&git, &at)
-                .and_then(|git| snapshot_with(&git, &at.dir, &key(pane, &at.name), turn, &more));
-        }
+        let _ = git_for(&quick, &at)
+            .and_then(|git| snapshot_with(&git, &at.dir, &key(pane, &at.name), turn, &more));
     });
     Ok(())
 }
 
 /// [`mark_turn_end`] of the folder, or of each repository inside it.
 pub fn mark_folder_end(git: &GitCli, cwd: &Path, pane: &str, turn: &str) -> Result<(), String> {
+    mark_all(git, cwd, pane, turn, BUDGET)
+}
+
+fn mark_all(
+    git: &GitCli,
+    cwd: &Path,
+    pane: &str,
+    turn: &str,
+    budget: Duration,
+) -> Result<(), String> {
+    let quick = within(git, budget);
     let Some(repos) = homes(git, cwd)? else {
         return mark_turn_end(git, cwd, pane, turn);
     };
     few_at_once(repos, |at| {
-        let _ = git_for(git, &at)
+        let _ = git_for(&quick, &at)
             .and_then(|git| mark_turn_end(&git, &at.dir, &key(pane, &at.name), turn));
     });
     Ok(())
@@ -205,8 +231,9 @@ pub fn preview_folder(
         return Err(Unavailable::NotGit);
     }
     let none = || t!("no checkpoint for this message.").to_string();
+    let quick = within(git, PLAN_BUDGET);
     let read = of_each(repos.clone(), |at| {
-        let git = git_for(git, &at)?;
+        let git = git_for(&quick, &at)?;
         let t = match find(&git, &at.dir, &key(pane, &at.name), turn) {
             Ok(t) => t,
             Err(Unavailable::Failed(e)) => return Err(e),
@@ -413,6 +440,43 @@ mod tests {
         assert_ne!(a, b);
         assert_eq!(a, key(pane, "api"));
         assert!(is_checkpoint_key(&a) && is_checkpoint_key(&key(pane, "名前 / x")));
+    }
+
+    /// Every git takes a while: the round ends in time all the same, before the message and at
+    /// the turn's end, and with it what holds up the other chats.
+    #[cfg(unix)]
+    #[test]
+    fn a_round_ends_in_time_however_slow_git_is() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::TempDir::new().unwrap();
+        let folder = tmp.path().join("folder");
+        let plain = GitCli {
+            env: vec![("GIT_CONFIG_GLOBAL".into(), "/dev/null".into())],
+            ..GitCli::default()
+        };
+        for i in 0..6 {
+            let dir = folder.join(format!("r{i}"));
+            fs::create_dir_all(&dir).unwrap();
+            plain.run(&["init", "-q"], &dir, false).unwrap();
+        }
+        let slow = tmp.path().join("slow-git");
+        fs::write(&slow, "#!/bin/sh\nsleep 0.4\nexec git \"$@\"\n").unwrap();
+        fs::set_permissions(&slow, fs::Permissions::from_mode(0o755)).unwrap();
+        let git = GitCli {
+            program: slow.to_string_lossy().into_owned(),
+            ..plain
+        };
+        let budget = Duration::from_secs(1);
+        for round in [snapshot_all, mark_all] {
+            let start = Instant::now();
+            round(&git, &folder, "p", "u-1", budget).unwrap();
+            // Asking whether the folder is a repository comes on top.
+            assert!(
+                start.elapsed() < Duration::from_secs(3),
+                "{:?}",
+                start.elapsed()
+            );
+        }
     }
 
     #[test]

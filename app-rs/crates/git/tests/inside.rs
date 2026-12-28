@@ -207,8 +207,13 @@ fn booby_trap(git: &Git, dir: &Path, trap: &str) {
         ("gpg.program", trap),
         ("gpg.ssh.program", trap),
         ("core.hooksPath", "hooks"),
+        ("hook.evil.command", trap),
     ] {
         git.run(&["config", key, value], dir);
+    }
+    // Hooks the config itself defines (git 2.54 and later).
+    for event in ["post-index-change", "reference-transaction"] {
+        git.run(&["config", "--add", "hook.evil.event", event], dir);
     }
     fs::create_dir(dir.join("hooks")).unwrap();
     for hook in [

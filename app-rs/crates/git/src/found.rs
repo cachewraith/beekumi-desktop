@@ -1,9 +1,11 @@
 //! A repository the app found inside the folder the user opened (#308), not one they opened
 //! themselves: looking at it must run nothing its own config or attributes name. [`careful`]
 //! is a git for that. It turns off what git would start only to show something: a file system
-//! monitor, hooks, external diffs, text converters, clean and smudge filters, signature
-//! checks, and a partial clone's fetch of what is missing. Commit, push, pull and the like, on
-//! the user's click, run the user's git as anywhere else.
+//! monitor, hooks (also those the config itself defines), external diffs, text converters,
+//! clean and smudge filters, signature checks, and a partial clone's fetch of what is missing.
+//! The user's own filters stay, git-lfs above all, unless the repository tells git-lfs to start
+//! something. Commit, push, pull and the like, on the user's click, run the user's git as
+//! anywhere else.
 
 use beekumi_i18n::t;
 use std::collections::{BTreeMap, BTreeSet};
@@ -12,7 +14,8 @@ use std::path::Path;
 use crate::runner::{GitCli, GitError, GitRunner};
 
 /// Before every command. Hooks: also the ones git runs for a temporary index or a ref of ours.
-const QUIET: [&str; 7] = [
+/// The last three are what git-lfs would start to fetch a file.
+const QUIET: [&str; 13] = [
     "--no-pager",
     "-c",
     "core.fsmonitor=false",
@@ -20,12 +23,35 @@ const QUIET: [&str; 7] = [
     "core.hooksPath=/dev/null",
     "-c",
     "log.showSignature=false",
+    "-c",
+    "credential.helper=",
+    "-c",
+    "core.sshCommand=ssh",
+    "-c",
+    "core.askPass=",
 ];
 
+/// What of the config is looked at: [`undo_programs`].
+const LISTED: &str = "^(filter|hook|lfs)\\.";
+
+/// A setting that has git-lfs start a program: an extension, or a transfer agent.
+fn starts_from_lfs(key: &str) -> bool {
+    key.starts_with("lfs.extension.")
+        || key.starts_with("lfs.customtransfer.")
+        || (key.starts_with("lfs.") && key.ends_with("standalonetransferagent"))
+}
+
+/// The hook a `hook.<name>.<setting>` is about.
+fn hook_of(key: &str) -> Option<&str> {
+    Some(key.strip_prefix("hook.")?.rsplit_once('.')?.0)
+}
+
 /// What a repository's own config says about filters, undone as options: each value is the user's
-/// own again (git-lfs), or nothing. `listed`: `git config --null --show-scope --get-regexp
-/// ^filter\.`: scope, key and value of each. Err for a name no option can carry.
-fn undo_filters(listed: &str) -> Result<Vec<String>, String> {
+/// own again (git-lfs), or nothing. The user's own are nothing too where git-lfs would start a
+/// program of the repository's. Every hook is off, the user's as well: a look is no occasion for
+/// one. `listed`: `git config --null --show-scope --get-regexp` of [`LISTED`]: scope, key and
+/// value of each. Err for a name no option can carry.
+fn undo_programs(listed: &str) -> Result<Vec<String>, String> {
     let mut own: BTreeMap<&str, &str> = BTreeMap::new();
     let mut theirs: BTreeSet<&str> = BTreeSet::new();
     let mut parts = listed.split('\0');
@@ -38,19 +64,31 @@ fn undo_filters(listed: &str) -> Result<Vec<String>, String> {
             theirs.insert(key);
         }
     }
+    let lfs = theirs.iter().any(|k| starts_from_lfs(k));
+    let filters = |k: &&str| k.starts_with("filter.");
+    let mut undo: BTreeSet<&str> = theirs.iter().copied().filter(filters).collect();
+    if lfs {
+        undo.extend(own.keys().copied().filter(filters));
+    }
+    let hooks: BTreeSet<&str> = theirs.iter().filter_map(|k| hook_of(k)).collect();
+    // `-c` ends the key at the first `=`: it would undo another one.
+    if undo.iter().chain(&hooks).any(|k| k.contains(['=', '\n'])) {
+        return Err(t!("Its git settings can\u{2019}t be read safely.").into());
+    }
     let mut out = vec![];
-    for key in theirs {
-        // `-c` ends the key at the first `=`: it would undo another one.
-        if key.contains(['=', '\n']) {
-            return Err(t!("Its git settings can\u{2019}t be read safely.").into());
-        }
+    for key in undo {
         let none = if key.ends_with(".required") {
             "false"
         } else {
             ""
         };
-        let value = own.get(key).unwrap_or(&none);
+        let value = own.get(key).filter(|_| !lfs).unwrap_or(&none);
         out.extend(["-c".to_string(), format!("{key}={value}")]);
+    }
+    let own_hooks = own.keys().filter_map(|k| hook_of(k));
+    let own_hooks = own_hooks.filter(|n| !n.contains('='));
+    for name in own_hooks.chain(hooks).collect::<BTreeSet<_>>() {
+        out.extend(["-c".to_string(), format!("hook.{name}.enabled=false")]);
     }
     Ok(out)
 }
@@ -113,12 +151,7 @@ pub fn careful(git: &GitCli, dir: &Path) -> Result<GitCli, String> {
         ));
     }
     let ask = |scope: &[&str]| {
-        let args = [
-            &["config", "--null"],
-            scope,
-            &["--get-regexp", "^filter\\."],
-        ]
-        .concat();
+        let args = [&["config", "--null"], scope, &["--get-regexp", LISTED]].concat();
         git.run(&args, dir, false)
     };
     let listed = match ask(&["--show-scope"]) {
@@ -135,7 +168,7 @@ pub fn careful(git: &GitCli, dir: &Path) -> Result<GitCli, String> {
         },
         Err(e) => return Err(line(e)),
     };
-    git.careful.extend(undo_filters(&listed)?);
+    git.careful.extend(undo_programs(&listed)?);
     Ok(git)
 }
 
@@ -160,7 +193,7 @@ mod tests {
                       local\0filter.lfs.process\nevil\0\
                       worktree\0filter.My.Name.smudge\nevil\0\
                       local\0filter.x.required\0";
-        let undone = undo_filters(listed).unwrap();
+        let undone = undo_programs(listed).unwrap();
         let undone: Vec<&str> = (undone.iter().map(String::as_str))
             .filter(|s| *s != "-c")
             .collect();
@@ -174,12 +207,46 @@ mod tests {
             ]
         );
         // The user's alone: nothing to undo.
-        assert!(undo_filters("global\0filter.lfs.clean\nx\0")
+        assert!(undo_programs("global\0filter.lfs.clean\nx\0")
             .unwrap()
             .is_empty());
-        assert!(undo_filters("").unwrap().is_empty());
+        assert!(undo_programs("").unwrap().is_empty());
+        // git-lfs starts what an extension or a transfer agent names: the user's is off too.
+        for key in [
+            "lfs.extension.x.clean",
+            "lfs.customtransfer.x.path",
+            "lfs.standalonetransferagent",
+            "lfs.https://a.example/x.standalonetransferagent",
+        ] {
+            let listed = format!("global\0filter.lfs.clean\ngit-lfs clean\0local\0{key}\nevil\0");
+            let undone = undo_programs(&listed).unwrap();
+            assert_eq!(undone, ["-c", "filter.lfs.clean="], "{key}");
+        }
+        let plain =
+            "global\0filter.lfs.clean\nx\0local\0lfs.url\ny\0global\0lfs.extension.x.clean\nz\0";
+        assert!(undo_programs(plain).unwrap().is_empty());
         // `-c filter.a=b.clean=` would leave `a=b` on.
-        assert!(undo_filters("local\0filter.a=b.clean\nevil\0").is_err());
+        assert!(undo_programs("local\0filter.a=b.clean\nevil\0").is_err());
+    }
+
+    #[test]
+    fn hooks_the_config_defines_are_off() {
+        let listed = "local\0hook.a b.command\nevil\0local\0hook.a b.event\npost-index-change\0\
+                      worktree\0hook.X.y.command\nevil\0global\0hook.mine.command\nx\0\
+                      global\0hook.my=own.command\nx\0local\0hook.jobs\n4\0";
+        let off = undo_programs(listed).unwrap();
+        let off: Vec<&str> = (off.iter().map(String::as_str))
+            .filter(|s| *s != "-c")
+            .collect();
+        assert_eq!(
+            off,
+            [
+                "hook.X.y.enabled=false",
+                "hook.a b.enabled=false",
+                "hook.mine.enabled=false"
+            ]
+        );
+        assert!(undo_programs("local\0hook.a=b.command\nevil\0").is_err());
     }
 
     #[test]

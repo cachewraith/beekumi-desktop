@@ -782,20 +782,15 @@ struct Ready {
     changes: Vec<(char, String)>,
     /// Holds the checkpoint's tree, for the files to write from; None when there are none.
     index: Option<TempIndex>,
+    /// The undo ref and the commit it is to be, set once files are about to change.
+    undo: Option<(String, String)>,
 }
 
-/// Keeps the tree as it is now for the undo ref, and reads what the rewind will do.
+/// Saves the tree as it is now for the undo ref, and reads what the rewind will do.
 fn prepare(git: &GitCli, t: Target, pane: &str) -> Result<Ready, Unavailable> {
     let top = t.repo.top.clone();
     let Entry { turn, commit, .. } = &t.entries[t.at];
     let (now_tree, _) = tree_of_work_tree(git, &t.repo)?;
-    let undo = commit_tree(
-        git,
-        &top,
-        &now_tree,
-        &format!("Beekumi: before rewinding to {turn}\n\npane: {pane}\n"),
-    )?;
-    set_ref(git, &top, &format!("{UNDO_NS}/{pane}"), &undo)?;
     let target_tree = tree_of(git, &top, commit)?;
     let changes = diff_trees(git, &top, &now_tree, &target_tree)?;
     if let Some((_, p)) = changes.iter().find(|(_, p)| inside(&top, p).is_none()) {
@@ -812,15 +807,49 @@ fn prepare(git: &GitCli, t: Target, pane: &str) -> Result<Ready, Unavailable> {
             .map_err(git_err)?;
         index = Some(tmp);
     }
+    let name = format!("{UNDO_NS}/{pane}");
+    let title = format!("Beekumi: before rewinding to {turn}");
+    let kept = has_all(git, &top, &name, &title, &now_tree, &changes);
+    let undo = if changes.is_empty() || kept {
+        None
+    } else {
+        let message = format!("{title}\n\npane: {pane}\n");
+        Some((name, commit_tree(git, &top, &now_tree, &message)?))
+    };
     Ok(Ready {
         top,
         changes,
         index,
+        undo,
+    })
+}
+
+/// Whether the undo ref is of a rewind to the same turn, begun and not finished, and has all
+/// that this one overwrites: it is then the tree from before, and the one now is half way.
+fn has_all(
+    git: &GitCli,
+    top: &Path,
+    name: &str,
+    title: &str,
+    now_tree: &str,
+    changes: &[(char, String)],
+) -> bool {
+    let said = git.run(&["log", "-1", "--format=%s", name, "--"], top, false);
+    if said.map_or(true, |s| s.trim() != title) {
+        return false;
+    }
+    let since = tree_of(git, top, name).and_then(|old| diff_trees(git, top, &old, now_tree));
+    since.is_ok_and(|since| {
+        let since: BTreeSet<&str> = since.iter().map(|(_, p)| p.as_str()).collect();
+        changes.iter().all(|(_, p)| !since.contains(p.as_str()))
     })
 }
 
 impl Ready {
     fn write(&self, git: &GitCli) -> Result<(), String> {
+        if let Some((name, commit)) = &self.undo {
+            set_ref(git, &self.top, name, commit)?;
+        }
         // Deletions first: a file may give way to a folder of the same name, or the reverse.
         for (status, path) in &self.changes {
             if *status == 'D' || *status == 'T' {
