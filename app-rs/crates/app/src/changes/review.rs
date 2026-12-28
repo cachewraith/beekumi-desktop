@@ -187,13 +187,14 @@ fn pr_slot(p: &mut ChangesPanel) -> &mut Option<Load<Result<PrLookup, String>>> 
 impl ChangesPanel {
     pub(super) fn ensure_review(&mut self, cx: &mut Context<Self>) {
         self.ensure_place(cx);
-        let cwd = self.cwd.clone();
+        let (cwd, reader) = (self.cwd.clone(), self.reader());
         let made = super::place::connected(cx);
         let base = format!("{}:{}:{made}", cwd.display(), self.nonce);
         match self.tab {
             super::Tab::Pr => {
                 let key = format!("{base}:{:?}:{}", self.status.branch, self.review.pr_nonce);
-                fetch(self, key, pr_slot, move || super::merge::read_pr(&cwd), cx);
+                let job = move || super::merge::read_pr(&reader, &cwd);
+                fetch(self, key, pr_slot, job, cx);
                 self.ensure_work(cx);
             }
             super::Tab::Tasks => self.ensure_tasks(cx),

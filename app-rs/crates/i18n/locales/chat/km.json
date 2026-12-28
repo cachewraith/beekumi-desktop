@@ -423,5 +423,11 @@
   "chats for “{words}”": "ការជជែករក «{words}»",
   "Open chat {title}": "បើកការជជែក {title}",
   "Chats this message names": "ការជជែកដែលសារនេះហៅឈ្មោះ",
-  "Files and chats": "ឯកសារ និងការជជែក"
+  "Files and chats": "ឯកសារ និងការជជែក",
+  "The rewind is not finished.": "ការត្រឡប់ថយមិនទាន់ចប់ទេ។",
+  "Rewound: {repos}": "បានត្រឡប់ថយ៖ {repos}",
+  "Not finished in {failed}": "មិនទាន់ចប់នៅក្នុង {failed}",
+  "Rewind again to go on there. The conversation is as it was.": "សូមត្រឡប់ថយម្តងទៀត ដើម្បីបន្តនៅទីនោះ។ ការសន្ទនានៅដដែល។",
+  "These stay as they are.\n{stays}": "ទាំងនេះនៅដដែល។\n{stays}",
+  "Only files in the repositories go back, not those directly in the folder.": "មានតែឯកសារក្នុង repository ប៉ុណ្ណោះដែលត្រឡប់ថយ មិនមែនឯកសារដែលនៅក្នុងថតផ្ទាល់ទេ។"
 }

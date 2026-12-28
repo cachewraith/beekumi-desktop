@@ -224,6 +224,8 @@ pub struct AppState {
     pub(super) update: Shared<UpdateState>,
     /// Each shown pane folder's branch and changed count, polled.
     pub(super) git_heads: ById<beekumi_git::GitStatus>,
+    /// The repositories inside a folder that is none itself, by the pane's folder (#308).
+    pub(super) git_inside: ById<Vec<super::git_inside::Inside>>,
     /// usage.json, shared with the poll; and the latest limits per account.
     pub(super) usage: Arc<Mutex<UsageStore>>,
     pub(super) limits: Shared<BTreeMap<String, beekumi_usage::model::AccountLimits>>,
@@ -335,6 +337,7 @@ impl AppState {
             gui_task: empty!(),
             update: Shared::new(c, UpdateState::Idle),
             git_heads: empty!(),
+            git_inside: empty!(),
             usage: Arc::new(Mutex::new(usage)),
             limits: empty!(),
             owners,

@@ -35,16 +35,27 @@ fn open_label(place: Option<&Place>) -> SharedString {
 
 impl ChangesPanel {
     pub(super) fn ensure_place(&mut self, cx: &mut Context<Self>) {
+        // Each repository has a place of its own, the folder around them none.
+        if self.repos.all() {
+            return;
+        }
         let key = format!("{}:{}:{}", self.cwd.display(), self.nonce, connected(cx));
         if self.review.place.key == key {
             return;
         }
         self.review.place.key = key.clone();
-        let cwd = self.cwd.clone();
+        let (cwd, reader) = (self.cwd.clone(), self.reader());
         cx.spawn(async move |this, cx| {
             let found = cx
-                .background_spawn(async move { crate::forge::place(&cwd) })
+                .background_spawn(
+                    async move { Some(crate::forge::place(&reader.git().ok()?, &cwd)) },
+                )
                 .await;
+            // Its git can't be run with care: what is asked next says why.
+            let found = found.unwrap_or(Place {
+                name: "GitHub".into(),
+                source: TaskSource::Github,
+            });
             let _ = this.update(cx, |this, cx| {
                 let at = &mut this.review.place;
                 if at.key == key && at.place.as_ref() != Some(&found) {

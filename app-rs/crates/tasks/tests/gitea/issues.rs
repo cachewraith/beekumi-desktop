@@ -30,7 +30,7 @@ fn of(i: &Integrations, url: &str) -> Box<dyn Tracker> {
     all
 }
 
-fn issue(n: u64, who: &str) -> Value {
+pub fn issue(n: u64, who: &str) -> Value {
     json!({
         "number": n, "title": "Crash\non start", "body": "It\u{0} breaks", "state": "open",
         "user": {"login": who}, "labels": [{"name": "bug"}], "comments": 2,

@@ -1,17 +1,23 @@
 //! What a new chat's first screen says about the pane's folder (#176): its changes and last
 //! commits, or the repositories directly inside it. Read only (port of `src/main/git-folder.ts`).
 //! Anything that fails or takes too long is left out, the screen never waits.
+//!
+//! Also those repositories for the right panel (#308): [`repos_in`] names them from the disk
+//! alone, [`repo_now`] asks one how it is, and [`few_at_once`] keeps a folder of fifty from
+//! starting fifty gits.
 
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use beekumi_i18n::t;
 use serde::{Deserialize, Serialize};
 
 use crate::files::parse_name_status;
-use crate::git::parse_status;
+use crate::found::careful;
+use crate::git::{git_status, parse_status, GitStatus};
 use crate::race::parse_numstat;
-use crate::runner::GitRunner;
+use crate::runner::{GitCli, GitRunner};
 
 pub const FOLDER_REPOS_MAX: usize = 50;
 const FILES_MAX: usize = 50;
@@ -194,27 +200,116 @@ fn repo_facts(run: &dyn GitRunner, cwd: &Path) -> Option<FolderFacts> {
     })
 }
 
-/// A repository the user hasn't opened: nothing its own config names is run.
-fn nested_repo(run: &dyn GitRunner, dir: &Path) -> Option<FolderRepo> {
-    let quiet = |args: &[&str]| {
-        let args: Vec<&str> = ["-c", "core.fsmonitor=false"]
-            .iter()
-            .chain(args)
-            .copied()
-            .collect();
-        run.run(&args, dir, false)
+/// A repository directly inside a folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Found {
+    /// Its folder's name: how it is named, and what its paths start with seen from the folder.
+    pub name: String,
+    pub dir: PathBuf,
+}
+
+impl Found {
+    /// A path of this repository, seen from the folder around it.
+    pub fn outer(&self, path: &str) -> String {
+        format!("{}/{path}", self.name)
+    }
+
+    /// The same back; None for a path of another repository.
+    pub fn inner<'a>(&self, path: &'a str) -> Option<&'a str> {
+        path.strip_prefix(self.name.as_str())?.strip_prefix('/')
+    }
+}
+
+/// The repositories directly inside `folder`, by name, [`FOLDER_REPOS_MAX`] at most: a `.git`
+/// folder, or the file a worktree has. Links to elsewhere are not inside it. No git is run.
+pub fn repos_in(folder: &Path) -> Vec<Found> {
+    let mut found = all_repos_in(folder);
+    found.truncate(FOLDER_REPOS_MAX);
+    found
+}
+
+pub(crate) fn all_repos_in(folder: &Path) -> Vec<Found> {
+    let Ok(read) = std::fs::read_dir(folder) else {
+        return vec![];
     };
-    let status = parse_status(&quiet(&STATUS).ok()?);
-    let (added, removed) = if status.changed > 0 {
-        let out = quiet(&NUMSTAT).unwrap_or_default().replace('\0', "\n");
-        sums(parse_numstat(&out).iter().map(|f| (f.added, f.removed)))
-    } else {
-        (0, 0)
-    };
-    let last = commits(&quiet(&LOG).unwrap_or_default()).into_iter().next();
+    let mut found: Vec<Found> = read
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .filter(|e| e.path().join(".git").exists())
+        // A name that isn't text can't be written in a path.
+        .filter_map(|e| {
+            Some(Found {
+                name: e.file_name().into_string().ok()?,
+                dir: e.path(),
+            })
+        })
+        .collect();
+    found.sort_by_cached_key(|f| (f.name.to_lowercase(), f.name.clone()));
+    found
+}
+
+/// Runs `f` on each, [`AT_ONCE`] at a time: a slow one holds up a quarter of the others at most.
+pub fn few_at_once<T: Send>(items: Vec<T>, f: impl Fn(T) + Sync) {
+    let queue = Mutex::new(VecDeque::from(items));
+    std::thread::scope(|s| {
+        for _ in 0..AT_ONCE {
+            s.spawn(|| loop {
+                // Not in the `let`: the lock would be held while `f` runs.
+                let next = queue.lock().unwrap().pop_front();
+                let Some(item) = next else { break };
+                f(item);
+            });
+        }
+    });
+}
+
+/// How a repository found is now.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RepoNow {
+    pub status: GitStatus,
+    /// Lines, of the files git knows.
+    pub added: usize,
+    pub removed: usize,
+}
+
+/// Err: why it can't be read, for its own line. `git` as [`careful`] gives it.
+pub fn repo_now(git: &GitCli, dir: &Path) -> Result<RepoNow, String> {
+    let status = git_status(git, dir);
+    if !status.repo {
+        let e = git.run(&["rev-parse", "--show-toplevel"], dir, false).err();
+        return Err(e.map_or_else(|| slow(git), |e| e.first_line()));
+    }
+    let (added, removed) = lines_changed(git, dir, status.changed);
+    Ok(RepoNow {
+        status,
+        added: added as usize,
+        removed: removed as usize,
+    })
+}
+
+fn slow(git: &GitCli) -> String {
+    let secs = git.timeout.as_secs();
+    t!("git took longer than {secs} seconds.", secs = secs)
+}
+
+fn lines_changed(run: &dyn GitRunner, dir: &Path, changed: usize) -> (i64, i64) {
+    if changed == 0 {
+        return (0, 0);
+    }
+    let out = run.run(&NUMSTAT, dir, false).unwrap_or_default();
+    let files = parse_numstat(&out.replace('\0', "\n"));
+    sums(files.iter().map(|f| (f.added, f.removed)))
+}
+
+fn nested_repo(git: &GitCli, repo: &Found) -> Option<FolderRepo> {
+    let git = careful(git, &repo.dir).ok()?;
+    let status = parse_status(&git.run(&STATUS, &repo.dir, false).ok()?);
+    let (added, removed) = lines_changed(&git, &repo.dir, status.changed);
+    let log = git.run(&LOG, &repo.dir, false).unwrap_or_default();
+    let last = commits(&log).into_iter().next();
     let (subject, time) = last.map_or((String::new(), 0), |c| (c.subject, c.time));
     Some(FolderRepo {
-        name: dir.file_name()?.to_string_lossy().into_owned(),
+        name: repo.name.clone(),
         branch: status.branch,
         changed: status.changed,
         added,
@@ -225,44 +320,20 @@ fn nested_repo(run: &dyn GitRunner, dir: &Path) -> Option<FolderRepo> {
 }
 
 /// `quick` runs the nested repositories' git: the same one with a short timeout.
-pub fn folder_facts<G: GitRunner + Sync>(
-    run: &dyn GitRunner,
-    quick: &G,
-    cwd: &Path,
-) -> FolderFacts {
+pub fn folder_facts(run: &dyn GitRunner, quick: &GitCli, cwd: &Path) -> FolderFacts {
     if let Some(facts) = repo_facts(run, cwd) {
         return facts;
     }
-    let Ok(read) = std::fs::read_dir(cwd) else {
+    let Ok(mut read) = std::fs::read_dir(cwd) else {
         return FolderFacts::of("none", cwd);
     };
-    let mut paths: Vec<PathBuf> = read
-        .flatten()
-        .filter(|e| e.file_name() != ".DS_Store")
-        .map(|e| e.path())
-        .collect();
-    if paths.is_empty() {
+    if !read.any(|e| e.is_ok_and(|e| e.file_name() != ".DS_Store")) {
         return FolderFacts::of("empty", cwd);
     }
-    paths.sort();
-    let queue: Mutex<VecDeque<PathBuf>> = Mutex::new(
-        paths
-            .into_iter()
-            .filter(|p| p.join(".git").exists())
-            .take(FOLDER_REPOS_MAX)
-            .collect(),
-    );
     let found: Mutex<Vec<FolderRepo>> = Mutex::default();
-    std::thread::scope(|s| {
-        for _ in 0..AT_ONCE {
-            s.spawn(|| loop {
-                let Some(dir) = queue.lock().unwrap().pop_front() else {
-                    break;
-                };
-                if let Some(r) = nested_repo(quick, &dir) {
-                    found.lock().unwrap().push(r);
-                }
-            });
+    few_at_once(repos_in(cwd), |repo| {
+        if let Some(r) = nested_repo(quick, &repo) {
+            found.lock().unwrap().push(r);
         }
     });
     let mut repos = found.into_inner().unwrap();
@@ -354,6 +425,32 @@ mod tests {
         assert_eq!((f.repos[0].changed, f.repos[0].removed), (1, 1));
         assert_eq!(f.repos[1].subject, "first commit");
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_path_is_one_repositorys_seen_from_the_folder() {
+        let r = Found {
+            name: "api".into(),
+            dir: "/a/api".into(),
+        };
+        assert_eq!(r.outer("src/a.rs"), "api/src/a.rs");
+        assert_eq!(r.inner("api/src/a.rs"), Some("src/a.rs"));
+        assert_eq!(r.inner("api2/src/a.rs"), None);
+        assert_eq!(r.inner("api"), None);
+    }
+
+    #[test]
+    fn a_slow_one_does_not_hold_up_the_others() {
+        let done = Mutex::new(vec![]);
+        few_at_once((0..20).collect(), |i: u32| {
+            if i == 0 {
+                std::thread::sleep(std::time::Duration::from_millis(400));
+            }
+            done.lock().unwrap().push(i);
+        });
+        let done = done.into_inner().unwrap();
+        assert_eq!(done.len(), 20);
+        assert_eq!(done.last(), Some(&0));
     }
 
     #[test]

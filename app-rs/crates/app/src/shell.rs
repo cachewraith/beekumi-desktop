@@ -78,6 +78,7 @@ mod files;
 mod first;
 mod fork;
 mod git_button;
+mod git_inside;
 mod grid_boxes;
 pub(crate) mod hand_over;
 mod handoff;
@@ -2438,6 +2439,11 @@ impl Shell {
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
+                // Repositories inside a folder are asked less often.
+                let folders: Vec<String> = heads.keys().cloned().collect();
+                if round % 3 == 1 {
+                    this.read_inside(&folders, cx);
+                }
                 if git_button::merge_heads(&mut this.git_heads.write(), heads, this.config()) {
                     this.refresh_chat_later(cx);
                     cx.notify();

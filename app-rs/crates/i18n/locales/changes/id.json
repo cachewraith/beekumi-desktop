@@ -322,6 +322,35 @@
   "{done} of {all} done": "{done} dari {all} selesai",
   "This repository has issues turned off on GitHub.": "Issue dimatikan untuk repositori ini di GitHub.",
   "No chat yet": "Belum ada chat",
+  "All repositories": "Semua repositori",
+  "Which repository?": "Repositori yang mana?",
+  "can’t be read": "tidak bisa dibaca",
+  "{branch} in {repo}": "{branch} di {repo}",
+  "Commit to {repo}": "Commit ke {repo}",
+  "Commit to {repo} ({n})": "Commit ke {repo} ({n})",
+  "Create in {repo}": "Buat di {repo}",
+  "What to do in {repo}": "Yang bisa dilakukan di {repo}",
+  "Create pull request…": "Buat pull request…",
+  "Show only this one": "Tampilkan yang ini saja",
+  "Show only {repo}": "Tampilkan {repo} saja",
+  "{n} repository with no changes | {n} repositories with no changes": {
+    "other": "{n} repositori tanpa perubahan"
+  },
+  "Find or create a branch in {repo}…": "Cari atau buat branch di {repo}…",
+  "Show {n} more": "Tampilkan {n} lagi",
+  "{n} repository with no open issues | {n} repositories with no open issues": {
+    "other": "{n} repositori tanpa issue terbuka"
+  },
+  "{n} repository with nothing in progress | {n} repositories with nothing in progress": {
+    "other": "{n} repositori tanpa yang sedang dikerjakan"
+  },
+  "{n} repository with nothing done | {n} repositories with nothing done": {
+    "other": "{n} repositori tanpa yang selesai"
+  },
+  "{n} repository with nothing assigned to you | {n} repositories with nothing assigned to you": {
+    "other": "{n} repositori tanpa tugas untuk Anda"
+  },
+  "No checkpoint of this turn, so its changes can’t be told.": "Tidak ada titik pulih untuk giliran ini, jadi perubahannya tidak bisa diketahui.",
   "This Gitea server isn’t connected, so this opens its compare page instead. Connect it in Settings → Integrations to make pull requests here.": "Server Gitea ini belum terhubung, jadi ini membuka halaman perbandingannya. Hubungkan di Pengaturan → Integrasi untuk membuat pull request di sini.",
   "This repository is on a Gitea server that isn’t connected. Connect it in Settings → Integrations to see {issues} here.": "Repositori ini ada di server Gitea yang belum terhubung. Hubungkan di Pengaturan → Integrasi untuk melihat {issues} di sini.",
   "This repository isn’t on GitHub or a connected server. If its server is a Gitea, connect it in Settings → Integrations to see {issues} here.": "Repositori ini tidak ada di GitHub atau server yang terhubung. Jika servernya Gitea, hubungkan di Pengaturan → Integrasi untuk melihat {issues} di sini.",
@@ -329,5 +358,6 @@
   "Asking {name} about threads and merging…": "Menanyakan utas dan merge ke {name}…",
   "{label} has no “In progress”": "{label} tidak punya “Dikerjakan”",
   "{more_threads} more threads are on {label}.": "{more_threads} utas lagi ada di {label}.",
-  "{more} more comments are on {label}.": "{more} komentar lagi ada di {label}."
+  "{more} more comments are on {label}.": "{more} komentar lagi ada di {label}.",
+  "Repositories": "Repositori"
 }

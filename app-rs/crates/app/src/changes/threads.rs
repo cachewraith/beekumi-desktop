@@ -92,11 +92,12 @@ impl ChangesPanel {
             t.sending.insert(id.clone());
         }
         let (epoch, cwd) = (self.review.merge.epoch(), self.cwd.clone());
+        let reader = self.reader();
         cx.spawn(async move |this, cx| {
             let r = {
                 let id = id.clone();
                 cx.background_spawn(async move {
-                    let forge = crate::forge::of(&cwd)?;
+                    let forge = crate::forge::of(reader.git()?, &cwd)?;
                     match act {
                         Act::Reply => forge.reply(&cwd, &id, &body),
                         Act::Resolve => forge.resolve(&cwd, &id, resolve).map(|()| false),

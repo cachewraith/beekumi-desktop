@@ -4,7 +4,7 @@
 //! and its pull request / issues reading through `gh` (review.rs), a failed check's message for an agent (checks.rs), its review threads (threads.rs) and merge
 //! (merge.rs), checkpoints to rewind a chat
 //! turn (and its Last turn diff), what a new worktree is set up
-//! with, the one interface the screens ask them through (forge.rs, #307), races across worktrees (#168) and a team's merges (#282), comments on diff lines (comments.rs, #272), what an agent drafts a commit message from (draft.rs, #275), plus the pure parsing the Changes panel draws from. No UI here;
+//! with, a careful git for repositories found inside a folder (found.rs, #308), the one interface the screens ask them through (forge.rs, #307), races across worktrees (#168) and a team's merges (#282), comments on diff lines (comments.rs, #272), what an agent drafts a commit message from (draft.rs, #275), plus the pure parsing the Changes panel draws from. No UI here;
 //! every git call is blocking, so callers run it off the UI thread.
 
 pub mod checkpoint;
@@ -19,6 +19,7 @@ mod events;
 mod files;
 mod folder;
 mod forge;
+mod found;
 mod git;
 mod history;
 mod merge;
@@ -31,9 +32,11 @@ mod team;
 mod threads;
 
 pub use checkpoint::{
-    checkpoint_ref, delete_checkpoints, mark_turn_end, prune_checkpoints, prune_checkpoints_before,
-    rewind_files, rewind_preview, snapshot, turn_diff, FileChange, RewindFile, RewindPlan,
-    Snapshot, Unavailable, CHECKPOINTS_KEPT,
+    checkpoint_ref, delete_checkpoints, delete_folder_checkpoints, mark_folder_end, mark_turn_end,
+    preview_folder, prune_checkpoints, prune_checkpoints_before, prune_folder_before, rewind_files,
+    rewind_folder, rewind_preview, snapshot, snapshot_folder, stays_text, turn_diff, turn_diff_in,
+    FileChange, FolderPlan, FolderRewound, Part, RewindFile, RewindPlan, Snapshot, Stays,
+    Unavailable, CHECKPOINTS_KEPT,
 };
 pub use checks::{
     about_pr, actions_job, failed_checks_message, fix_checks, fix_message, plain_log_end,
@@ -51,9 +54,11 @@ pub use events::{
 };
 pub use files::{commit_files, discard_file, parse_name_status, GitChange};
 pub use folder::{
-    folder_facts, FolderCommit, FolderFacts, FolderFile, FolderRepo, FOLDER_REPOS_MAX,
+    few_at_once, folder_facts, repo_now, repos_in, FolderCommit, FolderFacts, FolderFile,
+    FolderRepo, Found, RepoNow, FOLDER_REPOS_MAX,
 };
 pub use forge::{Forge, GhForge, Look};
+pub use found::careful;
 pub use git::*;
 pub use history::{git_log, git_show, parse_log, GitCommit, GitLog, GitShow, LOG_PAGE};
 pub use merge::{

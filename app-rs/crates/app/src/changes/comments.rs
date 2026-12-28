@@ -14,10 +14,10 @@ use gpui_kit::*;
 
 use beekumi_core::paths::{current_user_data_dir, home_dir};
 use beekumi_git::comments::{
-    lines_label, load, message, on_side, pick, place_of, plain_path, save, spot, track, widen, At,
-    Comment, Side, State, Track, View,
+    lines_label, load, message, on_side, pick, place_of, plain_path, save, spot, At, Comment, Side,
+    State, Track, View,
 };
-use beekumi_git::{DiffLineKind, GitCli};
+use beekumi_git::{DiffLineKind, Found};
 
 use super::diff::{push_card, FileView, Row, RowKind, SplitRow, Src};
 use super::ui::{self, z, Btn, Pal};
@@ -49,6 +49,8 @@ struct Draft {
 pub struct Comments {
     /// The folder they are kept under.
     folder: String,
+    /// Only one of its repositories is shown: the comments on the others wait (#308).
+    only: Option<Found>,
     list: Vec<Comment>,
     tracks: HashMap<String, Track>,
     sel: Option<Sel>,
@@ -74,6 +76,7 @@ impl Comments {
     pub fn new(cwd: &std::path::Path, cx: &mut Context<ChangesPanel>) -> Comments {
         let mut c = Comments {
             folder: String::new(),
+            only: None,
             list: vec![],
             tracks: HashMap::new(),
             sel: None,
@@ -86,7 +89,7 @@ impl Comments {
             error: None,
             unsaved: false,
         };
-        c.open(cwd, cx);
+        c.open(cwd, None, cx);
         // Closing the panel keeps what was being typed.
         cx.on_release(|this: &mut ChangesPanel, cx| {
             this.comments.keep_draft(cx);
@@ -99,12 +102,17 @@ impl Comments {
         window.focus(&self.focus, cx);
     }
 
-    /// The panel shows `cwd` now: its comments, unless they are open already.
-    pub fn open(&mut self, cwd: &std::path::Path, cx: &App) {
+    /// The panel shows `cwd` now, or `only` one repository in it: its comments, unless they
+    /// are open already.
+    pub fn open(&mut self, cwd: &std::path::Path, only: Option<Found>, cx: &App) {
         let folder = cwd.to_string_lossy().into_owned();
         self.sel = None;
         self.dragging = false;
         self.choose = None;
+        if only != self.only {
+            self.keep_draft(cx);
+        }
+        self.only = only;
         if folder == self.folder {
             return;
         }
@@ -177,14 +185,27 @@ impl Comments {
         self.save();
     }
 
+    /// The comments on what the panel shows, each with its place in the list.
+    fn here(&self) -> impl Iterator<Item = (usize, &Comment)> {
+        let only = self.only.as_ref();
+        (self.list.iter().enumerate())
+            .filter(move |(_, c)| only.is_none_or(|at| at.inner(&c.path).is_some()))
+    }
+
     fn open_count(&self) -> usize {
-        let open = |c: &&Comment| c.state == State::Open;
-        self.list.iter().filter(open).count()
+        self.here().filter(|(_, c)| c.state == State::Open).count()
+    }
+
+    /// Those shown that are sent or resolved go.
+    fn clear_done(&mut self) {
+        let only = self.only.clone();
+        let here = |c: &Comment| only.as_ref().is_none_or(|at| at.inner(&c.path).is_some());
+        self.list.retain(|c| c.state == State::Open || !here(c));
     }
 
     /// There is something of ours to show even when the diff is empty.
     pub fn any(&self) -> bool {
-        !self.list.is_empty() || self.draft.is_some()
+        self.here().next().is_some() || self.draft.is_some()
     }
 
     fn spot(&self, c: &Comment, view: &View, files: &[FileView]) -> Option<(usize, usize)> {
@@ -213,7 +234,7 @@ impl Comments {
             Some(_) if kind != RowKind::CommentBox => {}
             _ => rest.push(kind),
         };
-        for (i, c) in self.list.iter().enumerate() {
+        for (i, c) in self.here() {
             put(
                 c,
                 if editing == Some(c.id.as_str()) {
@@ -614,11 +635,12 @@ impl ChangesPanel {
             head: None,
         };
         // The file around the lines, read while the comment is typed.
-        let (cwd, mut c) = (self.cwd.clone(), comment.clone());
+        let mut c = comment.clone();
+        let homes = self.homes();
         cx.spawn(async move |this, cx| {
             let c = cx
                 .background_spawn(async move {
-                    widen(&GitCli::default(), &cwd, &mut c);
+                    homes.widen(&mut c);
                     c
                 })
                 .await;
@@ -777,7 +799,7 @@ impl ChangesPanel {
         self.touch();
         let folder = match &self.pane {
             Some(p) => p.cwd.clone(),
-            None => self.cwd.display().to_string(),
+            None => self.folder.display().to_string(),
         };
         let panel = cx.entity().downgrade();
         let shown = self.pane.as_ref().map(|p| p.id.clone());
@@ -808,19 +830,21 @@ impl ChangesPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let open = |c: &&Comment| c.state == State::Open;
-        let list: Vec<Comment> = self.comments.list.iter().filter(open).cloned().collect();
+        let list: Vec<Comment> = (self.comments.here())
+            .filter(|(_, c)| c.state == State::Open)
+            .map(|(_, c)| c.clone())
+            .collect();
         self.comments.choose = None;
         cx.notify();
         if list.is_empty() {
             return;
         }
         self.comments.busy = true;
-        let cwd = self.cwd.clone();
+        let homes = self.homes();
         cx.spawn_in(window, async move |this, cx| {
             let (list, tracks) = cx
                 .background_spawn(async move {
-                    let t = track(&GitCli::default(), &cwd, &list);
+                    let t = homes.track(&list);
                     (list, t)
                 })
                 .await;
@@ -869,11 +893,12 @@ impl ChangesPanel {
     /// The bar over the footer: how many go out, which chat, and clearing the ones done.
     pub(super) fn comments_bar(&self, p: &Pal, cx: &mut Context<Self>) -> Option<Div> {
         let c = &self.comments;
-        if self.tab != Tab::Changes || (c.list.is_empty() && c.error.is_none()) {
+        let count = c.here().count();
+        if self.tab != Tab::Changes || (count == 0 && c.error.is_none()) {
             return None;
         }
         let (open, ring) = (c.open_count(), p.tx.opacity(0.5));
-        let done = c.list.len() - open;
+        let done = count - open;
         let bar = div()
             .flex_none()
             .flex()
@@ -972,7 +997,7 @@ impl ChangesPanel {
                                 .tab_ring(ring)
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.comments.reread();
-                                    this.comments.list.retain(|c| c.state == State::Open);
+                                    this.comments.clear_done();
                                     this.comments.save();
                                     this.touch();
                                     cx.notify();

@@ -93,7 +93,12 @@ pub(super) struct MenuNav {
     take_focus: bool,
     /// A menu just closed: the keyboard goes back to the focused pane.
     give_back: bool,
+    /// A long menu follows the lit row.
+    scroll: ScrollHandle,
 }
+
+/// More rows than this and the menu scrolls.
+const LONG: usize = 10;
 
 /// What a row does, once picked.
 pub(super) type MenuRun<A> = fn(&mut Shell, A, &mut Window, &mut Context<Shell>);
@@ -105,6 +110,7 @@ impl Shell {
         self.menu_nav.take_focus = true;
         self.menu_nav.lit = None;
         self.menu_nav.keys = keys;
+        self.menu_nav.scroll = ScrollHandle::new();
     }
 
     pub(super) fn menus_open(&self) -> bool {
@@ -273,6 +279,9 @@ impl Shell {
         // `.acct-menu` (polish.css): one-line rows sit at 11px with a 15px gap, and the menu
         // scrolls past min(520px, the window less 80px).
         let acct = label == t!("Accounts");
+        // The repositories in a folder can be fifty.
+        let scrolls = acct || items.len() > LONG;
+        let scroll = self.menu_nav.scroll.clone();
         let max_h =
             (window.viewport_size().height - cpx(80.)).min(z(520.).to_pixels(window.rem_size()));
         let icons = items.iter().any(|it| it.icon.is_some());
@@ -416,7 +425,9 @@ impl Shell {
             .occlude()
             .min_w(z(210.))
             .when_some(width, |d, w| d.w(z(w)))
-            .when(acct, |d| d.max_h(max_h).overflow_y_scroll())
+            .when(scrolls, |d| {
+                d.max_h(max_h).overflow_y_scroll().track_scroll(&scroll)
+            })
             .p(z(6.))
             .flex()
             .flex_col()
@@ -449,6 +460,7 @@ impl Shell {
                             (None, false) => n - 1,
                         };
                         this.menu_nav.lit = Some(enabled[next]);
+                        this.menu_nav.scroll.scroll_to_item(enabled[next]);
                         this.menu_nav.keys = true;
                         cx.notify();
                     }

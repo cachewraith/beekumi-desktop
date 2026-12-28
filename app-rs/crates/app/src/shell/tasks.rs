@@ -9,6 +9,7 @@ use beekumi_git::{add_worktree, GitCli, WorktreeFrom};
 use beekumi_i18n::t;
 use beekumi_tasks::{ChatState, IssueChat};
 use gpui_kit::*;
+use std::path::PathBuf;
 
 use super::Shell;
 
@@ -19,8 +20,10 @@ pub(crate) struct TaskChat {
     pub prompt: String,
     /// What the chat shows of the issue from then on.
     pub link: Option<TaskLink>,
-    /// A worktree on this branch; None: the pane's own folder.
+    /// A worktree on this branch; None: the folder itself.
     pub branch: Option<String>,
+    /// The issue's repository, inside the pane's folder (#308); None: the pane's own folder.
+    pub dir: Option<PathBuf>,
 }
 
 /// `name`, then `name-2`, `name-3`…: an issue may be started more than once.
@@ -68,6 +71,20 @@ impl Shell {
             .collect()
     }
 
+    /// The folders chats are at work in now.
+    pub(super) fn working_dirs(&self) -> Vec<PathBuf> {
+        let home = home_dir();
+        (self
+            .config()
+            .workspaces
+            .iter()
+            .filter(|w| w.machine_id.is_none()))
+        .flat_map(|w| &w.panes)
+        .filter(|p| chat_state(self.pane_status(&p.id)) == ChatState::Working)
+        .map(|p| resolve_user_path(&p.cwd, &home))
+        .collect()
+    }
+
     /// Goes to a chat of an issue, in whichever project and window it is.
     pub(crate) fn open_issue_chat(
         &mut self,
@@ -109,12 +126,14 @@ impl Shell {
             Ok((_, _, cwd)) => cwd,
             Err(e) => return done(Some(e), cx),
         };
+        let home = home_dir();
+        let own = (chat.dir.as_ref())
+            .map(|d| contract_home(&d.to_string_lossy(), &home.to_string_lossy()));
         let Some(name) = chat.branch.as_ref().map(|b| self.task_branch(b)) else {
-            let err = self.open_task_chat(pane_id, None, &chat, window, cx);
+            let err = self.open_task_chat(pane_id, own, &chat, window, cx);
             return done(err, cx);
         };
-        let home = home_dir();
-        let dir = resolve_user_path(&cwd, &home);
+        let dir = (chat.dir.clone()).unwrap_or_else(|| resolve_user_path(&cwd, &home));
         let (chosen, pane_id) = (self.worktree_folder(), pane_id.to_string());
         let this = self.lead().at(&self.id);
         cx.spawn(async move |_, cx| {

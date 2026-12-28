@@ -74,6 +74,19 @@ How to use the app, one part at a time. New here? Start with [First steps](#firs
    branches, newest first, and remote ones you don't have yet, or type a new name to create it.
    Uncommitted changes come along; git refuses if they would be overwritten and says why.
    Every pane on that folder sees the new branch.
+   **A folder with several repositories inside** (`shop/` with `shop/api` and `shop/web`): Beekumi
+   finds them by itself, one level down, 50 at most. The line at the top of the panel chooses
+   **All repositories** or one of them, and the project remembers it. On All, Changes and Tasks
+   show a group for each; click a heading, or use the arrow keys, to fold it. Commit, pull, push,
+   switch branch and pull request are in the heading's **…** menu and always act on that one
+   repository; discard is on each file. History and Pull request ask which one you mean, and
+   **Start chat** on an issue opens in that issue's repository. **Last turn** shows what the chat
+   changed in each. **Rewind to here** puts all of them back together: it lists the files by
+   repository first, says which ones stay as they are and why, and changes nothing if one of
+   those listed can't go back. If one fails on the way it says so, and rewinding again goes on
+   there. Files directly in the folder, in no repository, don't go back. A repository whose own git settings
+   run its files through a program (a filter such as git-crypt's) has no checkpoints here; open
+   its own folder to rewind it.
 10. **Account folders.** On the Accounts page (the account button at the bottom of the sidebar →
     **Manage accounts**), **+** creates a folder (double-click to rename). Drag an account onto a
     folder to move it in, or onto the list to take it out.

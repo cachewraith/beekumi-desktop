@@ -9,6 +9,8 @@ mod fake;
 mod issues;
 #[path = "gitea/live.rs"]
 mod live;
+#[path = "gitea/mixed.rs"]
+mod mixed;
 #[path = "gitea/pulls.rs"]
 mod pulls;
 #[path = "gitea/threads.rs"]

@@ -16,6 +16,7 @@ use beekumi_git::{
     PrStep, PrView, PrWork,
 };
 
+use super::repos::Reader;
 use super::review::{fetch, section};
 use super::ui::{self, z, Btn, Pal};
 use super::{ChangesPanel, Load};
@@ -71,16 +72,16 @@ fn work_slot(p: &mut ChangesPanel) -> &mut Option<Work> {
 }
 
 /// The branch's pull request, remembered for the sidebar's cards (#266).
-pub(super) fn read_pr(cwd: &Path) -> Result<PrLookup, String> {
-    let found = crate::forge::of(cwd).and_then(|f| f.pr_view(cwd));
+pub(super) fn read_pr(reader: &Reader, cwd: &Path) -> Result<PrLookup, String> {
+    let found = crate::forge::of(reader.git()?, cwd).and_then(|f| f.pr_view(cwd));
     if let Ok(PrLookup { pr: Some(pr), .. }) = &found {
         super::footer::remember_pr(cwd, &pr.head, pr.number, pr.state);
     }
     found
 }
 
-fn read_work(cwd: &Path, pr: &PrView) -> Result<PrWork, String> {
-    crate::forge::of(cwd)?.pr_work(cwd, pr)
+fn read_work(reader: &Reader, cwd: &Path, pr: &PrView) -> Result<PrWork, String> {
+    crate::forge::of(reader.git()?, cwd)?.pr_work(cwd, pr)
 }
 
 fn method_label(m: MergeMethod) -> &'static str {
@@ -117,11 +118,18 @@ impl ChangesPanel {
             return;
         };
         let (key, pr, cwd) = (format!("{key}:{}", pr.number), pr.clone(), self.cwd.clone());
+        let reader = self.reader();
         let m = &mut self.review.merge;
         if m.work.as_ref().is_none_or(|w| w.key != key) {
             m.checks = 0;
         }
-        fetch(self, key, work_slot, move || read_work(&cwd, &pr), cx);
+        fetch(
+            self,
+            key,
+            work_slot,
+            move || read_work(&reader, &cwd, &pr),
+            cx,
+        );
         self.check_again(cx);
     }
 
@@ -155,13 +163,15 @@ impl ChangesPanel {
         let key = key.to_string();
         self.review.merge.reload += 1;
         let reload = self.review.merge.reload;
-        let cwd = self.cwd.clone();
+        let (cwd, reader) = (self.cwd.clone(), self.reader());
         cx.spawn(async move |this, cx| {
             let (pr, work) = cx
                 .background_spawn(async move {
-                    let pr = read_pr(&cwd);
+                    let pr = read_pr(&reader, &cwd);
                     let work = match &pr {
-                        Ok(PrLookup { pr: Some(pr), .. }) => Some((pr.number, read_work(&cwd, pr))),
+                        Ok(PrLookup { pr: Some(pr), .. }) => {
+                            Some((pr.number, read_work(&reader, &cwd, pr)))
+                        }
                         _ => None,
                     };
                     (pr, work)
@@ -211,11 +221,11 @@ impl ChangesPanel {
         m.asking = None;
         m.error = None;
         m.busy = Some(step.clone());
-        let (epoch, cwd) = (m.epoch, self.cwd.clone());
+        let (epoch, cwd, reader) = (m.epoch, self.cwd.clone(), self.reader());
         cx.spawn(async move |this, cx| {
             let r = cx
                 .background_spawn(async move {
-                    crate::forge::of(&cwd)?.pr_step(&cwd, &f.repo, f.number, &step)
+                    crate::forge::of(reader.git()?, &cwd)?.pr_step(&cwd, &f.repo, f.number, &step)
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {

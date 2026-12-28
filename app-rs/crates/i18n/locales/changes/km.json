@@ -322,6 +322,35 @@
   "{done} of {all} done": "រួច {done} ក្នុង {all}",
   "This repository has issues turned off on GitHub.": "ឃ្លាំងនេះបានបិទ issue នៅលើ GitHub។",
   "No chat yet": "មិនទាន់មានការជជែក",
+  "All repositories": "repository ទាំងអស់",
+  "Which repository?": "repository មួយណា?",
+  "can’t be read": "អានមិនបាន",
+  "{branch} in {repo}": "{branch} ក្នុង {repo}",
+  "Commit to {repo}": "Commit ទៅ {repo}",
+  "Commit to {repo} ({n})": "Commit ទៅ {repo} ({n})",
+  "Create in {repo}": "បង្កើតក្នុង {repo}",
+  "What to do in {repo}": "អ្វីដែលត្រូវធ្វើក្នុង {repo}",
+  "Create pull request…": "បង្កើត pull request…",
+  "Show only this one": "បង្ហាញតែមួយនេះ",
+  "Show only {repo}": "បង្ហាញតែ {repo}",
+  "{n} repository with no changes | {n} repositories with no changes": {
+    "other": "repository {n} គ្មានការផ្លាស់ប្ដូរ"
+  },
+  "Find or create a branch in {repo}…": "រក ឬបង្កើត branch ក្នុង {repo}…",
+  "Show {n} more": "បង្ហាញ {n} ទៀត",
+  "{n} repository with no open issues | {n} repositories with no open issues": {
+    "other": "repository {n} គ្មាន issue បើកទេ"
+  },
+  "{n} repository with nothing in progress | {n} repositories with nothing in progress": {
+    "other": "repository {n} គ្មានអ្វីកំពុងធ្វើទេ"
+  },
+  "{n} repository with nothing done | {n} repositories with nothing done": {
+    "other": "repository {n} គ្មានអ្វីធ្វើរួចទេ"
+  },
+  "{n} repository with nothing assigned to you | {n} repositories with nothing assigned to you": {
+    "other": "repository {n} គ្មានអ្វីចាត់ឱ្យអ្នកទេ"
+  },
+  "No checkpoint of this turn, so its changes can’t be told.": "គ្មានចំណុចរក្សាទុកនៃវេននេះទេ ដូច្នេះមិនអាចដឹងការផ្លាស់ប្តូររបស់វាបានទេ។",
   "This Gitea server isn’t connected, so this opens its compare page instead. Connect it in Settings → Integrations to make pull requests here.": "server Gitea នេះមិនទាន់ភ្ជាប់ទេ ដូច្នេះវាបើកទំព័រប្រៀបធៀបជំនួស។ ភ្ជាប់វាក្នុង «ការកំណត់» → «សមាហរណកម្ម» ដើម្បីបង្កើត pull request នៅទីនេះ។",
   "This repository is on a Gitea server that isn’t connected. Connect it in Settings → Integrations to see {issues} here.": "repository នេះនៅលើ server Gitea ដែលមិនទាន់ភ្ជាប់។ ភ្ជាប់វាក្នុង «ការកំណត់» → «សមាហរណកម្ម» ដើម្បីមើល {issues} នៅទីនេះ។",
   "This repository isn’t on GitHub or a connected server. If its server is a Gitea, connect it in Settings → Integrations to see {issues} here.": "repository នេះមិននៅលើ GitHub ឬ server ដែលបានភ្ជាប់ទេ។ បើ server របស់វាជា Gitea ភ្ជាប់វាក្នុង «ការកំណត់» → «សមាហរណកម្ម» ដើម្បីមើល {issues} នៅទីនេះ។",
@@ -329,5 +358,6 @@
   "Asking {name} about threads and merging…": "កំពុងសួរ {name} អំពីការពិភាក្សា និងការ merge…",
   "{label} has no “In progress”": "{label} គ្មាន “កំពុងធ្វើ” ទេ",
   "{more_threads} more threads are on {label}.": "មានការពិភាក្សា {more_threads} ទៀតនៅលើ {label}។",
-  "{more} more comments are on {label}.": "មានមតិ {more} ទៀតនៅលើ {label}។"
+  "{more} more comments are on {label}.": "មានមតិ {more} ទៀតនៅលើ {label}។",
+  "Repositories": "repository"
 }

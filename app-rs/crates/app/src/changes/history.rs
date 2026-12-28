@@ -8,11 +8,12 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use beekumi_git::{
-    git_log, git_show, layout_graph, parse_patch, ref_labels, GitCli, GitCommit, GraphCommit,
-    GraphRow, RefKind,
+    git_log, git_show, layout_graph, parse_patch, ref_labels, GitCommit, GraphCommit, GraphRow,
+    RefKind,
 };
 
 use super::diff::{file_card, file_views, FileView, ListKind, Row, Src};
+use super::repos::from_outside;
 use super::ui::{self, z, Btn, Pal};
 use super::{now_ms, ChangesPanel};
 
@@ -134,10 +135,10 @@ impl ChangesPanel {
             return;
         }
         self.hist.key = key.clone();
-        let cwd = self.cwd.clone();
+        let (cwd, reader) = (self.cwd.clone(), self.reader());
         cx.spawn(async move |this, cx| {
             let log = cx
-                .background_spawn(async move { git_log(&GitCli::default(), &cwd, 0) })
+                .background_spawn(async move { git_log(&reader.git()?, &cwd, 0) })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if this.hist.key != key {
@@ -170,9 +171,10 @@ impl ChangesPanel {
             self.hist.commits.len(),
             self.hist.key.clone(),
         );
+        let reader = self.reader();
         cx.spawn(async move |this, cx| {
             let log = cx
-                .background_spawn(async move { git_log(&GitCli::default(), &cwd, skip) })
+                .background_spawn(async move { git_log(&reader.git()?, &cwd, skip) })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 let h = &mut this.hist;
@@ -207,13 +209,14 @@ impl ChangesPanel {
         self.hist.open = Some(sha.clone());
         self.hist.files = None;
         let (cwd, collapsed) = (self.cwd.clone(), self.prefs.collapsed);
+        let (reader, at) = (self.reader(), self.found().cloned());
         let want = sha.clone();
         cx.spawn(async move |this, cx| {
             let r = cx
                 .background_spawn(async move {
-                    git_show(&GitCli::default(), &cwd, &sha).map(|s| {
-                        let files = parse_patch(&s.patch);
-                        (file_views(files, ListKind::Commit, collapsed), s.truncated)
+                    git_show(&reader.git()?, &cwd, &sha).map(|s| {
+                        let files = file_views(parse_patch(&s.patch), ListKind::Commit, collapsed);
+                        (from_outside(at.as_ref(), files), s.truncated)
                     })
                 })
                 .await;

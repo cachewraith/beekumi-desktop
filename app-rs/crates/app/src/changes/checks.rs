@@ -51,7 +51,7 @@ impl ChangesPanel {
         cx: &mut Context<Self>,
     ) {
         let h = HandOver {
-            folder: self.cwd.display().to_string(),
+            folder: self.folder.display().to_string(),
             pane: None,
             text,
         };
@@ -82,13 +82,13 @@ impl ChangesPanel {
         fix.reset();
         fix.busy = Some(which);
         let ask = fix.ask;
-        let cwd = self.cwd.clone();
+        let (cwd, reader) = (self.cwd.clone(), self.reader());
         let handle = window.window_handle();
         cx.spawn(async move |this, cx| {
             let r = cx
-                .background_spawn(
-                    async move { crate::forge::of(&cwd)?.fix_checks(&cwd, &pr, &checks) },
-                )
+                .background_spawn(async move {
+                    crate::forge::of(reader.git()?, &cwd)?.fix_checks(&cwd, &pr, &checks)
+                })
                 .await;
             let _ = handle.update(cx, |_, window, cx| {
                 let _ = this.update(cx, |this, cx| {

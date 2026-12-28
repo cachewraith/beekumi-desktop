@@ -58,11 +58,11 @@ impl ChangesPanel {
             ));
         }
         // One place for a folder's open files: the window in front has them (#280).
-        if !window.is_window_active() && files_view::in_other_window(&self.cwd, window, cx) {
+        if !window.is_window_active() && files_view::in_other_window(&self.folder, window, cx) {
             self.files = None;
             return note(t!("These files are open in another window."));
         }
-        let view = files_view::for_folder(&self.cwd, window, cx);
+        let view = files_view::for_folder(&self.folder, window, cx);
         if self.files.as_ref().is_none_or(|(v, _)| *v != view) {
             let sub = cx.subscribe_in(&view, window, |this, view, e: &FilesEvent, window, cx| {
                 let path = match e {
@@ -83,7 +83,7 @@ impl ChangesPanel {
                         });
                     }
                 };
-                let (path, folder) = (path.clone(), this.cwd.display().to_string());
+                let (path, folder) = (path.clone(), this.folder.display().to_string());
                 let view = view.clone();
                 this.with_shell_window(window, cx, move |s, window, cx| {
                     if let Err(why) = s.mention_file(&folder, &path, window, cx) {
@@ -116,7 +116,7 @@ impl ChangesPanel {
                 s.open_git_file_tab(cwd, target, window, cx)
             });
         }
-        let view = files_view::for_folder(&self.cwd, window, cx);
+        let view = files_view::for_folder(&self.folder, window, cx);
         view.update(cx, |v, cx| v.open_by_git(&target, window, cx));
         self.show_files(cx);
     }
