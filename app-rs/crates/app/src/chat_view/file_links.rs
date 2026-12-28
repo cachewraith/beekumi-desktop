@@ -5,6 +5,7 @@ use beekumi_i18n::t;
 use std::borrow::Cow;
 use std::path::Path;
 
+use beekumi_chat::tables::align_numbers;
 use beekumi_chat::thread::ToolItem;
 use beekumi_chat::types::{ToolKind, ToolPreview};
 use beekumi_files::link::{self, Target};
@@ -16,13 +17,18 @@ use super::cards::CardHost;
 use super::first::{add_to_draft, file_mention};
 use super::ChatView;
 
-/// An answer's Markdown with the files it names made links, once all of it is there: while it
-/// streams it is only ever added to, so each word stays cheap to draw.
+/// An answer's Markdown with its columns of numbers on the right and the files it names made
+/// links, once all of it is there: while it streams it is only ever added to, so each word stays
+/// cheap to draw.
 pub(super) fn with_links<'a>(shown: &'a str, whole: &str, streaming: bool) -> Cow<'a, str> {
-    if streaming || shown.len() != whole.len() || !shown.contains('`') {
+    if streaming || shown.len() != whole.len() {
         return Cow::Borrowed(shown);
     }
-    Cow::Owned(link::link_files(shown))
+    let shown = align_numbers(shown);
+    if !shown.contains('`') {
+        return shown;
+    }
+    Cow::Owned(link::link_files(&shown))
 }
 
 /// A link to a file opens it here; any other goes to the browser, as before.

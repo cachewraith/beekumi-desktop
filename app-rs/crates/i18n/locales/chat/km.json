@@ -423,5 +423,9 @@
   "chats for “{words}”": "ការជជែករក «{words}»",
   "Open chat {title}": "បើកការជជែក {title}",
   "Chats this message names": "ការជជែកដែលសារនេះហៅឈ្មោះ",
-  "Files and chats": "ឯកសារ និងការជជែក"
+  "Files and chats": "ឯកសារ និងការជជែក",
+  "Note": "កំណត់ចំណាំ",
+  "Tip": "គន្លឹះ",
+  "Important": "សំខាន់",
+  "Caution": "ប្រយ័ត្ន"
 }

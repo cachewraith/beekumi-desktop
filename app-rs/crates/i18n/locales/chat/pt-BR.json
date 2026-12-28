@@ -444,5 +444,9 @@
   "chats for “{words}”": "os chats por “{words}”",
   "Open chat {title}": "Abrir o chat {title}",
   "Chats this message names": "Chats citados nesta mensagem",
-  "Files and chats": "Arquivos e chats"
+  "Files and chats": "Arquivos e chats",
+  "Note": "Nota",
+  "Tip": "Dica",
+  "Important": "Importante",
+  "Caution": "Cuidado"
 }

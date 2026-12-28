@@ -423,5 +423,9 @@
   "chats for “{words}”": "chat untuk “{words}”",
   "Open chat {title}": "Buka chat {title}",
   "Chats this message names": "Chat yang disebut pesan ini",
-  "Files and chats": "File dan chat"
+  "Files and chats": "File dan chat",
+  "Note": "Catatan",
+  "Tip": "Tips",
+  "Important": "Penting",
+  "Caution": "Hati-hati"
 }

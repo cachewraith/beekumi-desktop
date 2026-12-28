@@ -37,6 +37,7 @@ pub mod search;
 pub mod sent;
 pub mod session;
 pub mod slash;
+pub mod tables;
 mod text;
 pub mod thread;
 pub mod transcript;

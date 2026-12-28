@@ -110,7 +110,8 @@ pub(super) fn md(
         .pl(cpx(14.))
         .py(cpx(2.))
         .text_color(theme.muted_foreground);
-    view.style(md_style(has_diagram(text), cx))
+    view.style(super::md_look::over(md_style(has_diagram(text), cx), cx))
+        .markdown_extensions(super::md_look::notes(Default::default()))
         .inline_code_style(inline)
         .blockquote_style(quote)
 }
@@ -123,7 +124,7 @@ pub(super) fn md_chips(
     cx: &App,
 ) -> gpui_kit::component::text::TextView {
     use gpui_kit::component::ActiveTheme as _;
-    let mut style = md_style(has_diagram(text), cx);
+    let mut style = super::md_look::over(md_style(has_diagram(text), cx), cx);
     style.inline_code.background_color = Some(cx.theme().foreground.opacity(0.105));
     md(view, text, cx)
         .style(style)

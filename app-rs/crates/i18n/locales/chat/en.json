@@ -381,5 +381,9 @@
   "chats for “{words}”": "A step of an agent, after the word Searched: what it looked for in the chats",
   "Open chat {title}": "A step that read another chat: what a click does (screen readers)",
   "Chats this message names": "Message box: name read by screen readers",
-  "Files and chats": "The @ menu: name read by screen readers"
+  "Files and chats": "The @ menu: name read by screen readers",
+  "Note": "Chat: title of a note in an answer (> [!NOTE])",
+  "Tip": "Chat: title of a tip in an answer (> [!TIP])",
+  "Important": "Chat: title of an important note in an answer",
+  "Caution": "Chat: title of a note about a danger in an answer"
 }
