@@ -22,7 +22,7 @@ use url::Url;
 use super::pulls::Gitea;
 use super::{enc, is_repo, shown, Version};
 use crate::connect::{on_this_computer, Connection, Integrations};
-use crate::http::{Http, Request};
+use crate::http::{Fail, Http, Request, JSON_MAX};
 
 /// A remote's address, taken apart.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -126,69 +126,122 @@ pub(super) enum Here {
     Other(Remote),
 }
 
-/// The connection an SSH remote belongs to. More than one server can say an address is theirs
-/// (two on one computer), and one may not know its own: those are asked for the repository.
-fn over_ssh(i: &Integrations, servers: &[Connection], remote: &Remote) -> Option<Connection> {
-    let (Remote::Ssh(host, _, path), at) = (remote, remote.at()?) else {
-        return None;
-    };
-    let repo = repo(path)?;
-    let claim: Vec<&Connection> = servers.iter().filter(|c| c.ssh.contains(&at)).collect();
-    if let [one] = claim[..] {
-        return Some(one.clone());
-    }
-    let same_host =
-        |c: &Connection| Url::parse(&c.base).is_ok_and(|u| u.host_str().is_some_and(|h| h == host));
-    let near: Vec<&Connection> = if claim.is_empty() {
-        // One that had no repository to show when it was connected hasn't named its address yet.
-        let maybe = |c: &&Connection| c.ssh.is_empty() || same_host(c);
-        servers.iter().filter(maybe).collect()
-    } else {
-        claim
-    };
-    let mut has = vec![];
-    for c in &near {
-        let found = i.server(c).and_then(|s| s.get(&format!("/repos/{repo}")));
-        if let Ok(v) = found {
-            let sure = v["ssh_url"].as_str().and_then(ssh_at).as_ref() == Some(&at);
-            // Elsewhere the same name says nothing.
-            if sure || same_host(c) {
-                has.push((*c, sure));
-            }
-        }
-    }
-    let sure: Vec<&Connection> = has.iter().filter(|(_, s)| *s).map(|(c, _)| *c).collect();
-    let one = match (&sure[..], &has[..]) {
-        ([one], _) => *one,
-        // It is on that host, and only there: the server doesn't know its own address.
-        ([], [(one, _)]) => *one,
-        _ => return None,
-    };
-    if near.len() == 1 || sure.len() == 1 {
-        i.learn_ssh(&one.base, &at);
-    }
-    Some(one.clone())
+/// A server that may have the repository and couldn't say so.
+type Away = Box<(Connection, Fail)>;
+
+/// A server that has a repository of an SSH remote's name.
+struct Has<'a> {
+    c: &'a Connection,
+    /// Its web address is on the remote's host.
+    own: bool,
+    /// It names the remote's address as the repository's.
+    sure: bool,
+    /// It names another host, or none: it may not know its own address.
+    vague: bool,
 }
 
-pub(super) fn here(i: &Integrations, git: &dyn GitRunner, cwd: &Path) -> Here {
+/// The connection an SSH remote belongs to. What a server says of its SSH address is its own
+/// word only: one on the remote's host is believed before one elsewhere, and is asked too when
+/// only another says the address is theirs. Where one of those that count doesn't answer nothing
+/// is chosen: a pull request made on another server would tell it all about this repository.
+fn over_ssh(
+    i: &Integrations,
+    servers: &[Connection],
+    remote: &Remote,
+) -> Result<Option<Connection>, Away> {
+    let (Remote::Ssh(host, _, path), Some(at)) = (remote, remote.at()) else {
+        return Ok(None);
+    };
+    let Some(repo) = repo(path) else {
+        return Ok(None);
+    };
+    let own =
+        |c: &Connection| Url::parse(&c.base).is_ok_and(|u| u.host_str().is_some_and(|h| h == host));
+    let claims = |c: &Connection| c.ssh.contains(&at);
+    let near: Vec<&Connection> = if servers.iter().any(|c| own(c) && claims(c)) {
+        servers.iter().filter(|c| own(c) && claims(c)).collect()
+    } else if servers.iter().any(claims) {
+        servers.iter().filter(|c| own(c) || claims(c)).collect()
+    } else {
+        // One that had no repository to show when it was connected hasn't named its address yet.
+        let maybe = |c: &&Connection| c.ssh.is_empty() || own(c);
+        servers.iter().filter(maybe).collect()
+    };
+    if let [one] = near[..] {
+        if claims(one) {
+            return Ok(Some(one.clone()));
+        }
+    }
+    let (mut has, mut away) = (vec![], vec![]);
+    for c in &near {
+        let v = match i.server(c).and_then(|s| s.get(&format!("/repos/{repo}"))) {
+            Ok(v) => v,
+            Err(Fail::NotFound) => continue,
+            Err(f) => {
+                away.push(Box::new(((*c).clone(), f)));
+                continue;
+            }
+        };
+        let says = v["ssh_url"].as_str().and_then(Remote::parse);
+        let h = Has {
+            c,
+            own: own(c),
+            sure: says.as_ref().and_then(Remote::at).as_ref() == Some(&at),
+            vague: says.is_none_or(|r| r.host() != host),
+        };
+        // Elsewhere the same name says nothing.
+        if h.sure || h.own {
+            has.push(h);
+        }
+    }
+    let settled = has.iter().any(|h| h.own && h.sure);
+    if let Some(f) = away.into_iter().find(|a| own(&a.0) || !settled) {
+        return Err(f);
+    }
+    if settled {
+        has.retain(|h| h.own && h.sure);
+    } else if has.iter().any(|h| h.sure) {
+        // One on the host that has it too and can't say its address: not to be told apart.
+        has.retain(|h| h.sure || h.vague);
+    }
+    // With none sure: it is on that host, and only there.
+    let [one] = &has[..] else {
+        return Ok(None);
+    };
+    if one.sure || near.len() == 1 {
+        i.learn_ssh(&one.c.base, &at);
+    }
+    Ok(Some(one.c.clone()))
+}
+
+/// `f` of one server as a line for the user.
+pub(super) fn say(c: &Connection, f: Fail) -> String {
+    f.say_as(TaskSource::Gitea, &shown(&c.base))
+}
+
+pub(super) fn away((c, f): (Connection, Fail)) -> String {
+    say(&c, f)
+}
+
+pub(super) fn here(i: &Integrations, git: &dyn GitRunner, cwd: &Path) -> Result<Here, Away> {
     let Ok(Some(url)) = remote_url(git, cwd) else {
-        return Here::Github;
+        return Ok(Here::Github);
     };
     let remote = match Remote::parse(&url) {
         Some(r) if beekumi_git::remote_host(&url).is_none() => r,
-        _ => return Here::Github,
+        _ => return Ok(Here::Github),
     };
     let servers = i.giteas();
     let found = match &remote {
         Remote::Web(u) => on_web(&servers, u),
         Remote::Ssh(.., path) => {
-            over_ssh(i, &servers, &remote).and_then(|c| Some((c, repo(path)?)))
+            over_ssh(i, &servers, &remote)?.and_then(|c| Some((c, repo(path)?)))
         }
     };
-    match found {
+    Ok(match found {
         Some((c, repo)) => Here::Gitea(Box::new(c), repo),
         None => Here::Other(remote),
-    }
+    })
 }
 
 /// Where a folder's pull requests and issues are, for the screens' words.
@@ -222,12 +275,10 @@ pub fn forge_of<'a>(
     gh: impl Forge + 'a,
     cwd: &Path,
 ) -> Result<Box<dyn Forge + 'a>, String> {
-    Ok(match here(i, &git, cwd) {
+    Ok(match here(i, &git, cwd).map_err(|a| away(*a))? {
         Here::Github => Box::new(gh),
         Here::Gitea(c, repo) => {
-            let server = i
-                .server(&c)
-                .map_err(|f| f.say_as(TaskSource::Gitea, &shown(&c.base)))?;
+            let server = i.server(&c).map_err(|f| say(&c, f))?;
             Box::new(Gitea::new(git, server, repo))
         }
         Here::Other(remote) => Box::new(Unconnected {
@@ -259,24 +310,24 @@ pub fn job_forge<'a>(
             on_web(&i.giteas(), &u).ok_or_else(not_connected)?
         }
         None => return Ok(None),
-        Some(cwd) => match here(i, &git, cwd) {
+        Some(cwd) => match here(i, &git, cwd).map_err(|a| away(*a))? {
             Here::Github => return Ok(None),
             Here::Gitea(c, name) => (*c, name),
             Here::Other(_) => return Err(not_connected().into()),
         },
     };
-    let server = i
-        .server(&c)
-        .map_err(|f| f.say_as(TaskSource::Gitea, &shown(&c.base)))?;
+    let server = i.server(&c).map_err(|f| say(&c, f))?;
     let address = format!("{}/{name}", c.base);
     Ok(Some((address, Box::new(Gitea::new(git, server, name)))))
 }
 
 /// The same question for the screens' words alone. It reads files, and asks a server only about
-/// an SSH remote nobody has claimed yet.
+/// an SSH remote nobody on its host has claimed yet. One that didn't answer is named: what is
+/// asked next says why.
 pub fn new_place(i: &Integrations, git: &dyn GitRunner, cwd: &Path) -> Place {
     match here(i, git, cwd) {
-        Here::Gitea(c, _) => Place::gitea(&c),
+        Ok(Here::Gitea(c, _)) => Place::gitea(&c),
+        Err(a) => Place::gitea(&a.0),
         _ => Place::github(),
     }
 }
@@ -296,7 +347,7 @@ pub(super) fn compare_page(
     Ok(format!("{base}/{repo}/compare/{what}"))
 }
 
-/// Servers a click has found to be a Gitea, by host, with their web address.
+/// Servers a click has found to be a Gitea, by [`Unconnected::key`], with their web address.
 fn known() -> &'static Mutex<HashMap<String, String>> {
     static KNOWN: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
     KNOWN.get_or_init(|| {
@@ -313,11 +364,11 @@ struct Unconnected<'a> {
 }
 
 impl Unconnected<'_> {
-    /// Another port of the same host can be another server.
+    /// Another port of the same host can be another server, and so can another path.
     fn key(&self) -> String {
         match &self.remote {
-            Remote::Web(u) => match u.port() {
-                Some(port) => format!("{}:{port}", self.remote.host()),
+            Remote::Web(_) => match self.web() {
+                Some((base, _)) => shown(&base),
                 None => self.remote.host().into(),
             },
             Remote::Ssh(..) => self.remote.host().into(),
@@ -370,6 +421,7 @@ impl Unconnected<'_> {
             auth: "",
             body: None,
             verb: None,
+            max: JSON_MAX,
         })
         .ok()?;
         let v: Value = serde_json::from_str(&r.body).ok()?;

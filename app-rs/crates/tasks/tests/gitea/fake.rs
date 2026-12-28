@@ -10,6 +10,9 @@ use serde_json::{json, Value};
 
 pub const TOKEN: &str = "4f1c0ffee0123456789abcdef0123456789abcde";
 
+/// What the lists in objects are called.
+const LISTS: [&str; 3] = ["statuses", "jobs", "workflow_runs"];
+
 #[derive(Clone, Debug)]
 pub struct Asked {
     pub verb: String,
@@ -197,6 +200,29 @@ impl Fake {
                 };
                 let more = format!("x-total-count: {all}\r\n");
                 http(*status, &more, &page.to_string())
+            }
+            // A commit's checks, a run's jobs: the list in an object whose own count is the page's.
+            Value::Object(o) if query.contains("page=") => {
+                let mut o = o.clone();
+                let mut more = String::new();
+                if let Some(Value::Array(rows)) = LISTS.iter().find_map(|k| o.get(*k)) {
+                    let limit = of("limit").unwrap_or(30).min(20);
+                    let from = of("page").unwrap_or(1).saturating_sub(1) * limit;
+                    more = format!("x-total-count: {}\r\n", rows.len());
+                    let all = rows.iter().enumerate().map(|(n, row)| {
+                        let mut row = row.clone();
+                        // Every commit counts its own checks from 1.
+                        if path.ends_with("/status") {
+                            row["id"] = json!(n + 1);
+                        }
+                        row
+                    });
+                    let page: Vec<Value> = all.skip(from).take(limit).collect();
+                    o.insert("total_count".into(), json!(page.len()));
+                    let key = LISTS.iter().find(|k| o.contains_key(**k)).unwrap();
+                    o.insert((*key).into(), json!(page));
+                }
+                http(*status, &more, &Value::Object(o).to_string())
             }
             Value::Null => http(*status, "", ""),
             body => http(*status, "", &body.to_string()),

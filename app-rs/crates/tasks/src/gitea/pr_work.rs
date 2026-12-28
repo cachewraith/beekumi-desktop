@@ -98,10 +98,16 @@ fn facts(
     rules: &Rules,
     reviews: &[Value],
     checks: &[(String, CheckState)],
+    unread: bool,
 ) -> Result<MergeFacts, Fail> {
     let open = pr["state"] == "open";
     let draft = is_draft(pr);
-    let (required_failed, required_running) = required(rules, checks);
+    let (required_failed, mut required_running) = required(rules, checks);
+    // A required one can be among those that weren't read.
+    let rest = super::pulls::unread();
+    if unread && rules.checks.is_some() && !required_running.contains(&rest) {
+        required_running.push(rest);
+    }
     let methods: Vec<MergeMethod> = METHODS
         .iter()
         .filter(|(.., key)| flag(&repo[key]))
@@ -186,14 +192,10 @@ pub(super) fn read(g: &Gitea, view: &PrView) -> Result<PrWork, Fail> {
     let branch = g.server.find(&g.at(&format!("/branches/{}", enc(base))))?;
     let reviews = g.reviews(number)?;
     let sha = super::checks::sha(&pr["head"]["sha"]).ok_or(Fail::NotIt)?;
-    let checks: Vec<(String, CheckState)> = g
-        .statuses(&sha)?
-        .iter()
-        .map(|s| g.check(s))
-        .map(|c| (c.name, c.state))
-        .collect();
+    let (checks, unread) = g.checks(&sha)?;
+    let checks: Vec<(String, CheckState)> = checks.into_iter().map(|c| (c.name, c.state)).collect();
     let rules = rules(&repo, branch.as_ref());
-    let mut facts = facts(g, &pr, &repo, &rules, &reviews, &checks)?;
+    let mut facts = facts(g, &pr, &repo, &rules, &reviews, &checks, unread)?;
     if facts.open && waits(g, number)? {
         facts.auto = Some(MergeMethod::Chosen);
     }

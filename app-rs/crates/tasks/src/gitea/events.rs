@@ -178,7 +178,9 @@ pub(super) fn labelled(g: &Gitea, since: &str) -> Result<Polled, Fail> {
 
 /// The failed checks of one commit, each as `of` with the check in it.
 fn failed(g: &Gitea, sha: &str, of: &RepoEvent, out: &mut Polled) -> Result<(), Fail> {
-    for s in g.statuses(sha)? {
+    let (all, more) = g.statuses(sha)?;
+    out.cut |= more;
+    for s in all {
         let at = match utc(&s["updated_at"]) {
             at if at.is_empty() => utc(&s["created_at"]),
             at => at,
@@ -191,8 +193,8 @@ fn failed(g: &Gitea, sha: &str, of: &RepoEvent, out: &mut Polled) -> Result<(), 
             continue;
         }
         let key = match s["id"].as_u64() {
-            // A rerun has a new id: it failed again.
-            Some(id) => format!("status:{id}"),
+            // A rerun has a new id: it failed again. Each commit counts its own from 1.
+            Some(id) => format!("status:{sha}:{id}"),
             None => format!("status:{sha}:{}", check.name),
         };
         // A commit can be in several lists: its check counts once.

@@ -5,7 +5,7 @@ use beekumi_core::task_link::{TaskLink, TaskScope, TaskSource};
 use beekumi_git::GitRunner;
 use serde_json::{json, Value};
 
-use super::remote::{here, Here, Place};
+use super::remote::{away, here, say, Here, Place};
 use super::{enc_value, is_repo, list, name, Server};
 use crate::connect::{Connection, Integrations};
 use crate::github::{moves_from, note, number, status};
@@ -160,13 +160,13 @@ pub fn issues_of<'a>(
     gh: impl Tracker + 'a,
     cwd: &std::path::Path,
 ) -> Result<(Place, Box<dyn Tracker + 'a>), String> {
-    match here(i, git, cwd) {
+    match here(i, git, cwd).map_err(|a| away(*a))? {
         Here::Github => Ok((Place::github(), Box::new(gh))),
         Here::Gitea(c, repo) => {
             let place = Place::gitea(&c);
             match i.server(&c) {
                 Ok(s) => Ok((place, Box::new(Issues::new(s, repo)))),
-                Err(f) => Err(f.say_as(place.source, &place.name)),
+                Err(f) => Err(say(&c, f)),
             }
         }
         Here::Other(_) => Err(note(beekumi_git::GhState::OtherHost)

@@ -16,7 +16,7 @@ use beekumi_i18n::t;
 use beekumi_secrets::Secret;
 use serde_json::Value;
 
-use crate::http::{common, Fail, Http, Request, Response};
+use crate::http::{common, Fail, Http, Request, Response, JSON_MAX, LOG_MAX};
 use crate::line;
 
 mod checks;
@@ -97,11 +97,22 @@ impl Server {
         path: &str,
         body: Option<&Value>,
     ) -> Result<Response, Fail> {
+        self.send_max(verb, path, body, JSON_MAX)
+    }
+
+    fn send_max(
+        &self,
+        verb: Option<&'static str>,
+        path: &str,
+        body: Option<&Value>,
+        max: u64,
+    ) -> Result<Response, Fail> {
         let r = (self.http)(&Request {
             url: &format!("{}/api/v1{path}", self.base),
             auth: &format!("token {}", self.token.expose()),
             body: body.map(Value::to_string),
             verb,
+            max,
         })
         .map_err(Fail::Network)?;
         match self.refused(&r) {
@@ -145,12 +156,34 @@ impl Server {
         &self,
         path: &str,
         pages: usize,
+        more: impl FnMut(&Value) -> bool,
+    ) -> Result<bool, Fail> {
+        self.walk(path, pages, |v| v, more)
+    }
+
+    /// The same for a list that is the `key` of an object. The object's own count can be of the
+    /// page alone, so only the header's is believed.
+    fn rows_in(
+        &self,
+        path: &str,
+        key: &str,
+        pages: usize,
+        more: impl FnMut(&Value) -> bool,
+    ) -> Result<bool, Fail> {
+        self.walk(path, pages, |v| &v[key], more)
+    }
+
+    fn walk(
+        &self,
+        path: &str,
+        pages: usize,
+        of: impl Fn(&Value) -> &Value,
         mut more: impl FnMut(&Value) -> bool,
     ) -> Result<bool, Fail> {
         let mut read = 0;
         for page in 1..=pages {
             let p = self.page(path, page)?;
-            let rows = match &p.rows {
+            let rows = match of(&p.rows) {
                 Value::Array(rows) => rows.as_slice(),
                 Value::Null => &[],
                 _ => return Err(Fail::NotIt),
@@ -175,7 +208,7 @@ impl Server {
 
     /// An answer that is no JSON: a log.
     fn text(&self, path: &str) -> Result<String, Fail> {
-        Ok(self.send(None, path, None)?.body)
+        Ok(self.send_max(None, path, None, LOG_MAX)?.body)
     }
 
     /// The server's time now: its events are compared with it, never with this computer's.

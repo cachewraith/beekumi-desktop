@@ -16,6 +16,8 @@ use crate::http::Fail;
 const JOBS: Version = Version(1, 25);
 /// Pages of runs looked through for one the check's link names by its number.
 const RUN_PAGES: usize = 3;
+/// Pages of one run's jobs: a matrix can have 256.
+const JOB_PAGES: usize = 15;
 /// Failed steps taken of one job.
 const STEPS_MAX: usize = 10;
 
@@ -51,11 +53,18 @@ fn is_job(g: &Gitea, c: &PrCheck) -> Option<u64> {
 /// runs.
 fn job(g: &Gitea, run: u64, page: &str) -> Result<Option<Value>, Fail> {
     let in_run = |id: u64| -> Result<Option<Value>, Fail> {
-        let path = g.at(&format!("/actions/runs/{id}/jobs?limit=50"));
-        let v = g.server.find(&path)?.unwrap_or(Value::Null);
-        let mut jobs = list(&v["jobs"]).iter();
-        let ours = |j: &&Value| tail(j["html_url"].as_str().unwrap_or("")) == tail(page);
-        Ok(jobs.find(ours).cloned())
+        let path = g.at(&format!("/actions/runs/{id}/jobs?"));
+        let mut found = None;
+        let read = g.server.rows_in(&path, "jobs", JOB_PAGES, |j| {
+            if tail(j["html_url"].as_str().unwrap_or("")) == tail(page) {
+                found = Some(j.clone());
+            }
+            found.is_none()
+        });
+        match read {
+            Ok(_) | Err(Fail::NotFound) => Ok(found),
+            Err(f) => Err(f),
+        }
     };
     if let Some(job) = in_run(run)? {
         return Ok(Some(job));

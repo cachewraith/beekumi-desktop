@@ -150,14 +150,13 @@ fn failed_checks_of_pull_requests_and_branches() {
         s["updated_at"] = at.into();
         s
     };
-    let mut stopped = status(4, "slow", "failure", "");
+    let mut stopped = status("slow", "failure", "");
     stopped["description"] = "Has been cancelled".into();
     checks(
         &f,
         json!([
             at_time(
                 status(
-                    3,
                     "ci.yml / test (push)",
                     "failure",
                     "/acme/app/actions/runs/1/jobs/2"
@@ -165,7 +164,7 @@ fn failed_checks_of_pull_requests_and_branches() {
                 "2026-12-28T03:10:00Z"
             ),
             stopped,
-            status(5, "lint", "success", ""),
+            status("lint", "success", ""),
         ]),
     );
     let commit = |sha: &str| json!({"sha": sha, "commit": {"message": "Break it\n\nreally"}, "author": {"login": "bo"}});
@@ -175,11 +174,11 @@ fn failed_checks_of_pull_requests_and_branches() {
     );
     f.json(
         &format!("GET /repos/acme/app/commits/{new}/status"),
-        json!({"total_count": 1, "statuses": [at_time(status(7, "deploy", "error", ""), "2026-12-28T03:20:00Z")]}),
+        json!({"statuses": [at_time(status("deploy", "error", ""), "2026-12-28T03:20:00Z")]}),
     );
     f.json(
         &format!("GET /repos/acme/app/commits/{old}/status"),
-        json!({"total_count": 0, "statuses": null}),
+        json!({"statuses": null}),
     );
     f.json(
         "GET /repos/acme/app/branches",
@@ -193,7 +192,8 @@ fn failed_checks_of_pull_requests_and_branches() {
         .unwrap();
     let keys: Vec<&str> = p.events.iter().map(|e| e.key.as_str()).collect();
     // The pull request's commit is on the branch too: its check counts once.
-    assert_eq!(keys, ["status:7", "status:3"]);
+    // Both are the first of their commit: the commit tells them apart.
+    assert_eq!(keys, [format!("status:{new}:1"), format!("status:{SHA}:1")]);
     assert_eq!(p.newest, "2026-12-28T03:20:00Z");
     let (deploy, test) = (&p.events[0], &p.events[1]);
     assert_eq!(
@@ -248,6 +248,57 @@ fn who_can_write_is_the_servers_word_or_an_error() {
         json!({"message": "Only admins can query all permissions"}),
     );
     assert!(may("dee").unwrap_err().contains("admin’s token"));
+}
+
+#[test]
+fn a_later_commits_failure_starts_the_job_though_its_number_was_seen() {
+    let (dir, i, f) = server("");
+    let mut t = EventTrigger::new(EventKind::CheckFailed);
+    t.repo = format!("{}/acme/app", f.base);
+    let job = job(ScheduleWhen::Event(Box::new(t)));
+    let engine = Engine::open(
+        dir.path().join("e.json"),
+        std::slice::from_ref(&job),
+        0,
+        Box::new(|_| {}),
+    );
+    let here = [JobHere {
+        job: job.clone(),
+        folder: None,
+    }];
+    let mut now = 1_800_000_000_000;
+    let mut step = || {
+        now += 10 * 60_000;
+        engine.step(&here, &Window(&i), now);
+        let e = engine.ready(&job, now);
+        if let Some(e) = &e {
+            assert!(engine.take(&job.id, &e.key, now));
+            engine.started(&job.id, true);
+        }
+        e
+    };
+    f.json(
+        "GET /repos/acme/app/collaborators/ann/permission",
+        json!({"permission": "write"}),
+    );
+    let fails = |sha: &str, at: &str| {
+        let mut s = status("test", "failure", "");
+        s["updated_at"] = at.into();
+        f.json(
+            &format!("GET /repos/acme/app/commits/{sha}/status"),
+            json!({ "statuses": [s] }),
+        );
+        let mut on = pr();
+        on["head"]["sha"] = sha.into();
+        f.json("GET /repos/acme/app/pulls", json!([on]));
+    };
+    fails(SHA, "2026-12-28T04:05:00Z");
+    assert!(step().is_none(), "the first look only looks");
+    let next = "c".repeat(40);
+    fails(&next, "2026-12-28T04:15:00Z");
+    let e = step().expect("its number was used by another commit");
+    assert_eq!(e.key, format!("status:{next}:1"));
+    assert!(step().is_none(), "once");
 }
 
 struct Window<'a>(&'a Integrations);

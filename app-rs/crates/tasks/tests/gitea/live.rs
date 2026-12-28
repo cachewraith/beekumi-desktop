@@ -6,7 +6,7 @@
 //! `GITEA_URL=http://127.0.0.1:3000 GITEA_TOKEN=… cargo test -p beekumi-tasks live -- --ignored`
 
 use beekumi_git::{Look, MergeAsk, MergeMethod, PrRequest, PrState, PrStep};
-use beekumi_tasks::{issues_of, job_forge, Filter, Github, Query, Request, Stage};
+use beekumi_tasks::{issues_of, job_forge, Filter, Github, Query, Request, Stage, JSON_MAX};
 
 use super::*;
 
@@ -23,6 +23,7 @@ impl Real {
             auth: &format!("token {}", self.token),
             body: Some(body.to_string()),
             verb: None,
+            max: JSON_MAX,
         })
         .unwrap();
         assert!(
@@ -132,6 +133,24 @@ fn a_real_server_does_what_the_fake_one_does() {
     assert_eq!(poll(Look::Pulls, "").events.len(), 1);
     assert_eq!(poll(Look::Checks(""), "").events.len(), 1);
     assert_eq!(poll(Look::Checks("feat/*"), "").events.len(), 1);
+    // Another commit's first check, with the number the first one's has too.
+    let file = json!({"content": "b25lCg==", "message": "More", "branch": "main"});
+    let other = real.make(&format!("{repo}/contents/b.txt"), file)["commit"]["sha"].clone();
+    let fails = json!({"context": "ci", "state": "failure"});
+    real.make(
+        &format!("{repo}/statuses/{}", other.as_str().unwrap()),
+        fails,
+    );
+    assert_eq!(poll(Look::Checks(""), "").events.len(), 2);
+    // More checks than come at once, the failed one after the others.
+    for n in 0..60 {
+        let passes = json!({"context": format!("a-{n}"), "state": "success"});
+        real.make(&format!("{repo}/statuses/{sha}"), passes);
+    }
+    let (pr, w) = look();
+    assert_eq!(pr.checks.len(), 61);
+    assert_eq!(w.facts.status, "UNSTABLE");
+    assert_eq!(poll(Look::Checks(""), "").events.len(), 2);
     assert!(job.has_write(here(), &address, &c.who).unwrap());
     let before = poll(Look::Labelled, "").newest;
     let label = real.make(

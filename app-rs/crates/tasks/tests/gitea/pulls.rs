@@ -21,8 +21,9 @@ pub fn pr() -> Value {
     })
 }
 
-pub fn status(id: u64, context: &str, state: &str, url: &str) -> Value {
-    json!({"id": id, "context": context, "status": state, "target_url": url})
+/// A check of a commit; the server numbers them.
+pub fn status(context: &str, state: &str, url: &str) -> Value {
+    json!({"context": context, "status": state, "target_url": url})
 }
 
 fn job_url(f: &Fake, run: u64, job: u64) -> String {
@@ -62,7 +63,7 @@ pub fn server(under: &str) -> (TempDir, Integrations, Fake) {
 pub fn checks(f: &Fake, all: Value) {
     f.json(
         &format!("GET /repos/acme/app/commits/{SHA}/status"),
-        json!({"state": "", "total_count": all.as_array().unwrap().len(), "statuses": all}),
+        json!({"state": "", "statuses": all}),
     );
 }
 
@@ -85,10 +86,10 @@ fn the_tab_shows_the_branchs_pull_request() {
     checks(
         &f,
         json!([
-            status(1, "ci.yml / test (push)", "failure", &job_url(&f, 3, 5)),
-            status(2, "lint", "success", "https://ci.acme.test/9"),
-            status(3, "build", "pending", "javascript:alert(1)"),
-            status(4, "docs", "skipped", ""),
+            status("ci.yml / test (push)", "failure", &job_url(&f, 3, 5)),
+            status("lint", "success", "https://ci.acme.test/9"),
+            status("build", "pending", "javascript:alert(1)"),
+            status("docs", "skipped", ""),
         ]),
     );
     let review = |who: &str, state: &str| json!({"user": {"login": who}, "state": state, "body": "Hm", "official": true, "submitted_at": "2026-12-28T10:14:51+07:00"});
@@ -133,6 +134,42 @@ fn the_tab_shows_the_branchs_pull_request() {
 }
 
 #[test]
+fn a_failed_check_on_a_later_page_is_seen() {
+    let (_dir, i, f) = server("");
+    let ok = |n: usize| status(&format!("ok-{n}"), "success", "");
+    let mut all: Vec<Value> = (0..60).map(ok).collect();
+    all.push(status("zz-fails", "failure", ""));
+    checks(&f, json!(all));
+    let (pr, w) = look(&i, &f);
+    assert_eq!(pr.checks.len(), 61);
+    assert_eq!(pr.checks[60].state, CheckState::Fail);
+    assert_eq!(w.facts.status, "UNSTABLE");
+
+    let requires = |on: bool| {
+        f.json(
+            "GET /repos/acme/app/branches/main",
+            json!({
+                "name": "main", "user_can_merge": true, "required_approvals": 0,
+                "enable_status_check": on, "status_check_contexts": ["ok-*"],
+            }),
+        );
+    };
+    // More than are read: never clean, and no merge where some are required.
+    checks(&f, json!((0..500).map(ok).collect::<Vec<_>>()));
+    let (pr, w) = look(&i, &f);
+    let last = pr.checks.last().unwrap();
+    assert_eq!((pr.checks.len(), last.state), (401, CheckState::Pending));
+    assert_eq!(w.facts.status, "UNSTABLE");
+    requires(true);
+    let w = look(&i, &f).1.facts;
+    assert_eq!(w.status, "BLOCKED");
+    assert!(merge_block(&w, 0).unwrap().contains("more checks than"));
+    // All of them read and passed.
+    checks(&f, json!((0..60).map(ok).collect::<Vec<_>>()));
+    assert_eq!(look(&i, &f).1.facts.status, "CLEAN");
+}
+
+#[test]
 fn a_branch_without_one_and_a_merged_one() {
     let (_dir, i, f) = server("");
     let mut merged = pr();
@@ -161,10 +198,7 @@ fn why_merge_is_off() {
         }
         f.json("GET /repos/acme/app/branches/main", b);
     };
-    checks(
-        &f,
-        json!([status(1, "ci.yml / test (push)", "failure", "")]),
-    );
+    checks(&f, json!([status("ci.yml / test (push)", "failure", "")]));
     base(json!({"enable_status_check": true, "status_check_contexts": ["ci.yml / *"]}));
     assert!(why(&i, &f).contains("A required check failed: ci.yml / test (push)"));
     base(json!({"enable_status_check": true, "status_check_contexts": ["deploy"]}));
@@ -313,8 +347,8 @@ fn a_failed_check_gives_the_agent_its_step_and_log() {
     checks(
         &f,
         json!([
-            status(1, "ci.yml / test (push)", "failure", &job_url(&f, 3, 5)),
-            status(2, "outside", "error", "https://ci.acme.test/9"),
+            status("ci.yml / test (push)", "failure", &job_url(&f, 3, 5)),
+            status("outside", "error", "https://ci.acme.test/9"),
         ]),
     );
     with_job(&f, 3, 3, 5);
@@ -328,6 +362,23 @@ fn a_failed_check_gives_the_agent_its_step_and_log() {
     );
     assert!(m.text.contains("not a Gitea Actions job"));
     assert_eq!(m.notes.len(), 1);
+
+    // One of many jobs: a matrix, more than come at once.
+    let mut jobs = vec![json!({"id": 1, "name": "other", "html_url": ""}); 70];
+    let ours = json!({"id": 5, "name": "test", "html_url": job_url(&f, 3, 5)});
+    jobs.push(ours);
+    f.json(
+        "GET /repos/acme/app/actions/runs/3/jobs",
+        json!({ "jobs": jobs }),
+    );
+    let text = g.failed_check_text(
+        here(),
+        REPO,
+        "main",
+        "test",
+        &pr.checks[0].url.clone().unwrap(),
+    );
+    assert!(text.contains("cleaning up"), "{text}");
 
     // Some versions call a run by its number and a job by its place.
     let old = Fake::new("");

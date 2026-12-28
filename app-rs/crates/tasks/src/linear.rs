@@ -7,7 +7,7 @@ use beekumi_i18n::t;
 use beekumi_secrets::Secret;
 use serde_json::{json, Value};
 
-use crate::http::{common, Fail, Http, Request, Response};
+use crate::http::{common, Fail, Http, Request, Response, JSON_MAX};
 use crate::{
     checked_key, issue_key, line, text, title, when, Comment, Filter, Move, Query, Row, Service,
     Stage, Status, Task, Tracker, BODY_MAX, COMMENTS_MAX, NAME_MAX, ROWS,
@@ -41,6 +41,7 @@ impl Linear {
             auth: self.key.expose(),
             body: Some(json!({ "query": query, "variables": variables }).to_string()),
             verb: None,
+            max: JSON_MAX,
         })
         .map_err(Fail::Network)?;
         answer(&r)

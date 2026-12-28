@@ -8,8 +8,10 @@ use std::time::Duration;
 use beekumi_core::task_link::TaskSource;
 
 const TIMEOUT: Duration = Duration::from_secs(25);
-/// The longest answer read: the whole log of a check.
-const BODY_MAX: u64 = 64 * 1024 * 1024;
+/// The longest answer read. JSON takes many times its size once it is parsed.
+pub const JSON_MAX: u64 = 10 * 1024 * 1024;
+/// The same for the whole log of a check, which stays the text it is.
+pub(crate) const LOG_MAX: u64 = 64 * 1024 * 1024;
 
 /// No `Debug`: a header holds the token.
 pub struct Request<'a> {
@@ -20,6 +22,8 @@ pub struct Request<'a> {
     pub body: Option<String>,
     /// Another method: `PATCH`, `DELETE`, or a `POST` without a body.
     pub verb: Option<&'static str>,
+    /// The longest answer to read, in bytes: [`JSON_MAX`] but for a log.
+    pub max: u64,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -44,6 +48,8 @@ pub enum NoAnswer {
     Unreachable,
     Slow,
     Certificate,
+    /// More than was asked to be read.
+    TooLarge,
 }
 
 /// The network, given to each client; tests answer from memory.
@@ -110,6 +116,7 @@ impl Fail {
                 t!("{name} took too long to answer. Check your internet connection, then Refresh.", name = name)
             }
             Fail::Network(NoAnswer::Certificate) => t!("{name}\u{2019}s certificate isn\u{2019}t trusted by this computer. Add your company\u{2019}s certificate authority to the system, then Refresh.", name = name),
+            Fail::Network(NoAnswer::TooLarge) => t!("{name} sent more than Beekumi reads at once. Open it there instead.", name = name),
             Fail::Busy(after) => t!("{name} has had too many requests from you. Wait {time}, then Refresh.", name = name, time = match after {
                     Some(s) if *s < 90 => tn!((*s).max(1), "{n} second", "{n} seconds"),
                     Some(s) => tn!(s.div_ceil(60), "{n} minute", "{n} minutes"),
@@ -155,6 +162,7 @@ fn no_answer(e: &ureq::Error) -> NoAnswer {
     match e {
         ureq::Error::Timeout(_) => NoAnswer::Slow,
         ureq::Error::Tls(_) | ureq::Error::Rustls(_) => NoAnswer::Certificate,
+        ureq::Error::BodyExceedsLimit(_) => NoAnswer::TooLarge,
         // A refused certificate also comes wrapped in an I/O error.
         ureq::Error::Io(e) if e.to_string().contains("certificate") => NoAnswer::Certificate,
         _ => NoAnswer::Unreachable,
@@ -229,7 +237,7 @@ pub fn ureq_http(req: &Request) -> Result<Response, NoAnswer> {
     let body = res
         .body_mut()
         .with_config()
-        .limit(BODY_MAX)
+        .limit(req.max)
         .lossy_utf8(true)
         .read_to_string()
         .map_err(|e| no_answer(&e))?;
@@ -356,6 +364,7 @@ mod tests {
             auth: "Bearer tok",
             body: None,
             verb: None,
+            max: JSON_MAX,
         })
         .unwrap();
         assert_eq!(r.status, 302);
@@ -372,8 +381,35 @@ mod tests {
             auth: "Bearer tok",
             body: None,
             verb: None,
+            max: JSON_MAX,
         });
         assert!(r.is_err());
+    }
+
+    #[test]
+    fn an_answer_over_the_limit_is_too_large_and_not_away() {
+        let ask = |len: usize| {
+            let (at, got) = serve(format!(
+                "HTTP/1.1 200 OK\r\ncontent-length: {len}\r\nconnection: close\r\n\r\n{}",
+                "x".repeat(len)
+            ));
+            let r = ureq_http(&Request {
+                url: &at,
+                auth: "",
+                body: None,
+                verb: None,
+                max: 100,
+            });
+            got.join().unwrap();
+            r.map(|r| r.body.len())
+        };
+        assert_eq!(ask(99), Ok(99));
+        assert_eq!(ask(101), Err(NoAnswer::TooLarge));
+        let said = Fail::Network(NoAnswer::TooLarge).say(TaskSource::Gitea);
+        assert!(
+            said.contains("more than") && !said.contains("reached"),
+            "{said}"
+        );
     }
 
     #[test]

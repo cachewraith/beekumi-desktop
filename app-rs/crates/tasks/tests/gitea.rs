@@ -20,7 +20,7 @@ use std::sync::Arc;
 use beekumi_core::task_link::TaskSource;
 use beekumi_git::{Forge, GhForge, GhState, GitError, GitRunner};
 use beekumi_secrets::Store;
-use beekumi_tasks::{forge_of, new_place, ureq_http, Integrations};
+use beekumi_tasks::{forge_of, job_forge, new_place, ureq_http, Integrations};
 use fake::{Fake, TOKEN};
 use serde_json::{json, Value};
 use tempfile::TempDir;
@@ -301,6 +301,101 @@ fn an_ssh_remote_belongs_to_the_server_that_says_so() {
     f.forget();
     assert_eq!(place(&i, other), name(&f));
     assert!(f.asked().is_empty());
+}
+
+/// A connected server's name when it says its SSH address is `at`.
+fn claims(i: &Integrations, f: &Fake, base: &str, at: &str) -> String {
+    let url = format!("ssh://git@{at}/boss/notes.git");
+    f.json(
+        "GET /repos/search",
+        json!({"ok": true, "data": [{ "ssh_url": url }]}),
+    );
+    i.connect(GITEA, base, "", TOKEN).unwrap();
+    base.replace("http://", "")
+}
+
+fn err(i: &Integrations, url: &str) -> String {
+    let e = forge_of(i, git(url), no_gh(), here()).err();
+    e.expect("a server was chosen")
+}
+
+#[test]
+fn a_server_that_cannot_answer_is_said_and_no_other_is_chosen() {
+    let (_dir, i) = app();
+    let (a, b) = (Fake::new(""), Fake::new(""));
+    // Both say the address is theirs; the repository is on the one that has a problem.
+    claims(&i, &a, &a.base, "ssh.example.com:22");
+    let name = claims(&i, &b, &b.base, "ssh.example.com:22");
+    let ssh = "git@ssh.example.com:acme/app.git";
+    a.json("GET /repos/acme/app", json!({ "ssh_url": ssh }));
+    b.answer("GET /repos/acme/app", 502, json!({}));
+    let e = err(&i, ssh);
+    assert!(e.contains(&name) && e.contains("502"), "{e}");
+    assert_eq!(place(&i, ssh), name);
+    b.answer("GET /repos/acme/app", 401, json!({}));
+    let e = err(&i, ssh);
+    assert!(e.contains("Make a new one"), "{e}");
+    let gh = beekumi_tasks::Github::here(git("unused"), git("unused"), here());
+    let e = beekumi_tasks::issues_of(&i, &git(ssh), gh, here()).err();
+    assert!(e.unwrap().contains("Make a new one"));
+    let e = job_forge(&i, git(ssh), "", Some(here())).err();
+    assert!(e.unwrap().contains("Make a new one"));
+    // Now it says that it hasn't got it.
+    b.answer("GET /repos/acme/app", 404, json!({}));
+    assert_eq!(place(&i, ssh), a.base.replace("http://", ""));
+}
+
+#[test]
+fn a_claim_on_another_servers_host_is_not_believed_unasked() {
+    let ssh = "ssh://git@127.0.0.1:2222/acme/app.git";
+    let app_at = |f: &Fake, url: &str| {
+        f.json("GET /repos/acme/app", json!({ "ssh_url": url }));
+    };
+    let both = || {
+        let (dir, i) = app();
+        let (liar, own) = (Fake::new(""), Fake::new(""));
+        let at = liar.base.replace("127.0.0.1", "localhost");
+        let liar_name = claims(&i, &liar, &at, "127.0.0.1:2222");
+        app_at(&liar, ssh);
+        i.connect(GITEA, &own.base, "", TOKEN).unwrap();
+        let own_name = own.base.replace("http://", "");
+        (dir, i, liar, own, liar_name, own_name)
+    };
+    // The one on that host has it, and is the only one asked from then on.
+    let (_dir, i, liar, own, _, name) = both();
+    app_at(&own, ssh);
+    assert_eq!(place(&i, ssh), name);
+    liar.forget();
+    own.forget();
+    assert_eq!(place(&i, ssh), name);
+    assert!(liar.asked().is_empty() && own.asked().is_empty());
+
+    // It has it but doesn't know its address, or doesn't answer: nothing is guessed.
+    let (_dir, i, _liar, own, liar_name, name) = both();
+    app_at(&own, "git@git.internal:acme/app.git");
+    assert_eq!(place(&i, ssh), "GitHub");
+    own.answer("GET /repos/acme/app", 500, json!({}));
+    assert!(err(&i, ssh).contains(&name));
+    // Its own SSH is on another port, or it hasn't got it: the claim is what is left.
+    app_at(&own, "ssh://git@127.0.0.1:22/acme/app.git");
+    assert_eq!(place(&i, ssh), liar_name);
+    own.answer("GET /repos/acme/app", 404, json!({}));
+    assert_eq!(place(&i, ssh), liar_name);
+}
+
+#[test]
+fn a_server_found_under_a_path_is_not_the_one_beside_it() {
+    let (_dir, i) = app();
+    let f = Fake::new("/a");
+    let under_a = forge(&i, &format!("{}/o/n.git", f.base));
+    under_a.pr_draft(here()).unwrap();
+    assert_eq!(
+        under_a.new_pr_page(here()).unwrap(),
+        format!("{}/o/n/compare/main...feat/x", f.base)
+    );
+    let beside = forge(&i, &format!("http://{}/b/o/n.git", f.at()));
+    assert_eq!(beside.pr_view(here()).unwrap().gh, GhState::OtherHost);
+    assert!(beside.new_pr_page(here()).is_err());
 }
 
 #[test]

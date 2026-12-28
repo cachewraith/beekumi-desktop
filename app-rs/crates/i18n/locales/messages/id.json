@@ -611,5 +611,7 @@
   "This repository isn’t on GitHub or a connected server. If its server is a Gitea, connect it in Settings → Integrations.": "Repositori ini tidak ada di GitHub atau server yang terhubung. Jika servernya Gitea, hubungkan di Pengaturan → Integrasi.",
   "the method chosen for it": "metode yang dipilih untuknya",
   "It has conflicts with {base}, or the server is still checking it.": "Ada konflik dengan {base}, atau server masih memeriksanya.",
-  "{name} tells only the repository’s admins who has write access. Connect it with an admin’s token, or let anyone’s events start the job.": "{name} hanya memberi tahu admin repositori siapa yang punya akses tulis. Hubungkan dengan token admin, atau biarkan peristiwa dari siapa pun memicu tugasnya."
+  "{name} tells only the repository’s admins who has write access. Connect it with an admin’s token, or let anyone’s events start the job.": "{name} hanya memberi tahu admin repositori siapa yang punya akses tulis. Hubungkan dengan token admin, atau biarkan peristiwa dari siapa pun memicu tugasnya.",
+  "{name} sent more than Beekumi reads at once. Open it there instead.": "{name} mengirim lebih banyak daripada yang dibaca Beekumi sekaligus. Buka di sana saja.",
+  "more checks than Beekumi reads": "lebih banyak pemeriksaan daripada yang dibaca Beekumi"
 }

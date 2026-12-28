@@ -20,7 +20,8 @@ use crate::{line, text};
 /// Pages of open and of closed pull requests looked through for the branch's.
 const OPEN_PAGES: usize = 10;
 const CLOSED_PAGES: usize = 2;
-const STATUS_PAGES: usize = 4;
+/// Checks of one commit: 1,000 on a server that gives 50 at once.
+const STATUS_PAGES: usize = 20;
 /// What marks a draft: Gitea's own words for it, unless a server's admin chose others.
 const WIP: &str = "WIP: ";
 const WIP_MARKS: [&str; 2] = ["wip:", "[wip]"];
@@ -30,6 +31,11 @@ pub(crate) struct Gitea<'a> {
     pub(super) server: Server,
     /// `owner/name`.
     pub(super) repo: String,
+}
+
+/// The name of the checks that weren't read.
+pub(super) fn unread() -> String {
+    t!("more checks than Beekumi reads").into()
 }
 
 /// The title without its draft mark, None when it has none.
@@ -169,21 +175,30 @@ impl<'a> Gitea<'a> {
         })
     }
 
-    /// The newest status of each check of a commit, as the server gives them.
-    pub(super) fn statuses(&self, sha: &str) -> Result<Vec<Value>, Fail> {
+    /// The newest status of each check of a commit, as the server gives them. True: there are
+    /// more than are read, so nobody may take these for all.
+    pub(super) fn statuses(&self, sha: &str) -> Result<(Vec<Value>, bool), Fail> {
         let mut out: Vec<Value> = vec![];
-        for page in 1..=STATUS_PAGES {
-            let p = self
-                .server
-                .get(&self.at(&format!("/commits/{sha}/status?limit=50&page={page}")))?;
-            let rows = list(&p["statuses"]);
-            out.extend(rows.iter().cloned());
-            let total = p["total_count"].as_u64().unwrap_or(0) as usize;
-            if rows.is_empty() || out.len() >= total {
-                break;
-            }
+        let path = self.at(&format!("/commits/{sha}/status?"));
+        let more = self.server.rows_in(&path, "statuses", STATUS_PAGES, |s| {
+            out.push(s.clone());
+            true
+        })?;
+        Ok((out, more))
+    }
+
+    /// The checks of a commit. One that never ends stands for those that weren't read.
+    pub(super) fn checks(&self, sha: &str) -> Result<(Vec<PrCheck>, bool), Fail> {
+        let (all, more) = self.statuses(sha)?;
+        let mut checks: Vec<PrCheck> = all.iter().map(|s| self.check(s)).collect();
+        if more {
+            checks.push(PrCheck {
+                name: unread(),
+                state: CheckState::Pending,
+                url: None,
+            });
         }
-        Ok(out)
+        Ok((checks, more))
     }
 
     pub(super) fn check(&self, s: &Value) -> PrCheck {
@@ -219,7 +234,7 @@ impl<'a> Gitea<'a> {
     fn view(&self, pr: &Value) -> Result<PrView, Fail> {
         let number = pr["number"].as_u64().ok_or(Fail::NotIt)?;
         let sha = checks::sha(&pr["head"]["sha"]).ok_or(Fail::NotIt)?;
-        let checks = self.statuses(&sha)?;
+        let (checks, _) = self.checks(&sha)?;
         let reviews = self.reviews(number)?;
         let said = self
             .server
@@ -244,7 +259,7 @@ impl<'a> Gitea<'a> {
             review_decision: decision(&reviews).map(String::from),
             // "Not mergeable" is also what a server says that hasn't worked it out yet.
             mergeable: (pr["mergeable"] == true).then(|| "mergeable".into()),
-            checks: checks.iter().map(|s| self.check(s)).collect(),
+            checks,
             reviews: newest(&reviews).iter().filter_map(review).collect(),
             comments: newest(list(&said))
                 .iter()

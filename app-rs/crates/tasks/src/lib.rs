@@ -20,7 +20,7 @@ pub use chats::{chats_of, checklist, grouped, ChatState, IssueChat};
 pub use connect::{jira_base, Connection, Connections, Integrations};
 pub use gitea::{forge_of, issues_of, job_forge, new_place, Place};
 pub use github::{note as gh_note, Github};
-pub use http::{ureq_http, Fail, Http, NoAnswer, Request, Response};
+pub use http::{ureq_http, Fail, Http, NoAnswer, Request, Response, JSON_MAX};
 pub use jira::Jira;
 pub use linear::Linear;
 
