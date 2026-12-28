@@ -969,7 +969,7 @@ impl Render for SideChat {
                                     super::ic::md(TextView::new(&state), text, cx),
                                     cx,
                                 )
-                                .markdown_extensions(super::pictures::known(live, cx))
+                                .markdown_extensions(super::pictures::known(text, live, cx))
                                 .code_block_actions(|block, _, cx| {
                                     super::transcript::code_copy(block.code(), block.lang(), None, cx)
                                 })

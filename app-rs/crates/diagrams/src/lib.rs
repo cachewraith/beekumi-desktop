@@ -24,7 +24,7 @@ mod tree;
 use serde::{Deserialize, Serialize};
 
 pub use child::{child_main, Painter, CHILD_ARG};
-pub use source::{kind_of, Kind};
+pub use source::{kind_of, unsaid, Kind};
 
 /// What a chat's agent is told at its start: which blocks are drawn. One short line, as it is
 /// paid for in every chat, and an argument of `claude.cmd` on Windows, so without the characters
@@ -220,6 +220,14 @@ pub enum Refusal {
     Stopped,
     /// The process that draws couldn't be started.
     NoPainter,
+}
+
+impl Refusal {
+    /// Whether the source is the reason. Otherwise the computer may only have been busy, and
+    /// another try can draw it.
+    pub fn lasts(self) -> bool {
+        matches!(self, Refusal::Wrong | Refusal::TooBig)
+    }
 }
 
 /// Draws what is asked for. Only for the process of its own: the app asks a [`Painter`].

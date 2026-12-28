@@ -88,7 +88,9 @@ pub(super) fn step_path<T: CardHost>(
 
 /// Markdown outside a chat (the Files tab), as the chat draws it.
 pub(crate) fn file_page(view: TextView, text: &str, cx: &App) -> TextView {
-    super::ic::md(view, text, cx)
+    super::ic::md(view, text, cx).code_block_actions(|block, _, cx| {
+        super::transcript::code_copy(block.code(), block.lang(), None, cx)
+    })
 }
 
 /// How a chat on `folder` names the file: from its folder, else by its whole path.

@@ -562,7 +562,7 @@ impl ChatView {
             .line_height(relative(1.6))
             .child(
                 super::file_links::on_links(super::ic::md(TextView::new(&state), text, cx), cx)
-                    .markdown_extensions(super::pictures::known(streaming, cx))
+                    .markdown_extensions(super::pictures::known(text, streaming, cx))
                     .selectable(true)
                     .code_block_actions({
                         let hover = group.clone();

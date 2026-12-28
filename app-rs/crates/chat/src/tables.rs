@@ -19,18 +19,17 @@ pub fn align_numbers(md: &str) -> Cow<'_, str> {
         })
         .collect();
     let mut out: Option<Vec<u8>> = None;
-    let mut fence: Option<&str> = None;
+    let mut fence: Option<(char, usize)> = None;
     let mut ix = 0;
     while ix < lines.len() {
         let line = lines[ix].1.trim();
-        let mark = ["```", "~~~"].into_iter().find(|m| line.starts_with(m));
-        if let Some(mark) = mark {
-            fence = match fence {
-                None => Some(mark),
-                Some(open) if open == mark => None,
-                open => open,
-            };
-        }
+        fence = match fence {
+            None => opens(line),
+            Some((mark, long)) => {
+                let closes = line.len() >= long && line.chars().all(|c| c == mark);
+                (!closes).then_some((mark, long))
+            }
+        };
         ix += 1;
         if fence.is_some() || ix < 2 || !lines[ix - 2].1.contains('|') {
             continue;
@@ -65,6 +64,17 @@ pub fn align_numbers(md: &str) -> Cow<'_, str> {
         Some(Ok(text)) => Cow::Owned(text),
         _ => Cow::Borrowed(md),
     }
+}
+
+/// The fence a line of code begins with, after the marks of a list: its character and how many.
+/// Only a line of as many of them, and nothing else, ends that code.
+fn opens(line: &str) -> Option<(char, usize)> {
+    let line = line.trim_start_matches(|c: char| c.is_ascii_digit() || "-+*.) \t".contains(c));
+    let mark = line.chars().next().filter(|c| matches!(c, '`' | '~'))?;
+    let long = line.chars().take_while(|c| *c == mark).count();
+    // Backticks later in the line: code within a sentence.
+    let words = mark == '`' && line[long..].contains('`');
+    (long >= 3 && !words).then_some((mark, long))
 }
 
 /// A row's cells, trimmed: split at each `|` that isn't escaped, the outer ones left out.
@@ -173,6 +183,11 @@ mod tests {
             // A row of dashes that isn't under a header of as many cells, and one in code.
             "| a |\n| --- | --- |\n| 3 | 3 |",
             "```\n| a |\n| --- |\n| 3 |\n```",
+            // Code that shows code: a shorter fence, or one with a language, doesn't end it.
+            "````md\n```\nx\n```\n| a |\n| --- |\n| 3 |\n````",
+            "~~~\n```\n| a |\n| --- |\n| 3 |\n~~~",
+            "```md\n```rust\n| a |\n| --- |\n| 3 |\n```",
+            "- ```\n  | a |\n  | --- |\n  | 3 |\n  ```",
         ] {
             assert!(matches!(align_numbers(md), Cow::Borrowed(_)), "{md}");
         }
@@ -196,6 +211,11 @@ mod tests {
         }
         let md = "a|b\n---|---\nx|1\ny|n/a\nz|";
         assert_eq!(align_numbers(md), "a|b\n---|--:\nx|1\ny|n/a\nz|");
+        // After code that ended, and after code within a sentence, tables are tables again.
+        for before in ["````\n```\n````\n", "```a``` b\n"] {
+            let md = format!("{before}\n| a |\n| --- |\n| 3 |");
+            assert_eq!(align_numbers(&md), md.replace("---", "--:"), "{md}");
+        }
         // An escaped bar is part of its cell; Khmer before a table moves no byte.
         let md = "ខ្មែរ\n\n| a\\|b | n |\n|---|---|\n| x | 1 |";
         assert_eq!(align_numbers(md), md.replace("|---|---|", "|---|--:|"));

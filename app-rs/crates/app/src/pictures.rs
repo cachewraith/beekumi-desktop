@@ -19,6 +19,9 @@ const PIXELS_MAX: usize = 48 << 20;
 const KNOWN_MAX: usize = 1_000;
 /// What was painted this lately is on screen, and stays however big it is.
 const ON_SCREEN: Duration = Duration::from_secs(2);
+/// How long after a try that failed, though not for its source, the next one is. After the last
+/// it isn't asked for any more, until it is to look otherwise.
+const AGAIN: [Duration; 2] = [Duration::from_secs(2), Duration::from_secs(8)];
 /// The smallest a text in a picture is shown, in CSS px.
 const TEXT_MIN: f32 = 11.;
 
@@ -78,7 +81,49 @@ struct Picture {
     bytes: usize,
     /// Asked for, and not here yet.
     asked: bool,
+    failed: Option<Failed>,
     painted: Option<Instant>,
+}
+
+/// Tries that brought no pixels, one after another.
+#[derive(Clone)]
+struct Failed {
+    sheet: Sheet,
+    tries: usize,
+    at: Instant,
+}
+
+impl Failed {
+    /// When the next try is due, after the last one; None: never.
+    fn again(&self) -> Option<Duration> {
+        AGAIN.get(self.tries - 1).copied()
+    }
+
+    /// Whether to ask for this sheet now.
+    fn may_ask(&self, sheet: &Sheet, now: Instant) -> bool {
+        self.sheet != *sheet || self.again().is_some_and(|after| now - self.at >= after)
+    }
+}
+
+impl Picture {
+    /// A try failed; gives when the next one is due, None when there is none.
+    fn fail(&mut self, sheet: Sheet, why: Refusal, now: Instant) -> Option<Duration> {
+        let before = self.failed.take().filter(|f| f.sheet == sheet);
+        let tries = if why.lasts() {
+            AGAIN.len() + 1
+        } else {
+            before.map_or(0, |f| f.tries) + 1
+        };
+        self.asked = false;
+        let failed = Failed {
+            sheet,
+            tries,
+            at: now,
+        };
+        let again = failed.again();
+        self.failed = Some(failed);
+        again
+    }
 }
 
 /// Every picture of the app. The painter is only there in the app itself, not in tests.
@@ -230,8 +275,17 @@ pub fn shape(key: &Key, cx: &App) -> Option<Shape> {
     })
 }
 
+/// Forgets that a picture couldn't be drawn, so that it is tried again.
+pub fn retry(key: &Key, cx: &mut App) {
+    if cx.has_global::<Pictures>() {
+        if let Some(picture) = cx.global_mut::<Pictures>().known.get_mut(key) {
+            picture.failed = None;
+        }
+    }
+}
+
 /// Its pixels to paint now, asking for better ones when these are for another look or scale.
-/// `refused` is told why there is none.
+/// `refused` is told why, once there is no picture of a source and won't be one.
 pub fn pixels(
     key: &Key,
     look: &Arc<Look>,
@@ -259,7 +313,11 @@ pub fn pixels(
     picture.painted = Some(Instant::now());
     let have = picture.pixels.as_ref();
     let image = have.or(before.as_ref()).map(|(_, image)| image.clone());
-    if picture.asked || have.is_some_and(|(s, _)| *s == sheet) {
+    let failed = picture.failed.as_ref();
+    if picture.asked
+        || have.is_some_and(|(s, _)| *s == sheet)
+        || failed.is_some_and(|f| !f.may_ask(&sheet, Instant::now()))
+    {
         return image;
     }
     picture.asked = true;
@@ -284,9 +342,11 @@ fn came(
 ) {
     let now = Instant::now();
     let mut gone = vec![];
+    let mut again = None;
     let Pictures { known, seen, .. } = cx.global_mut::<Pictures>();
-    match drawn.map(|d| (shape_of(&d), image_of(d))) {
-        Ok((shape, Some((image, bytes)))) => {
+    let drawn = drawn.and_then(|d| Ok((shape_of(&d), image_of(d).ok_or(Refusal::Wrong)?)));
+    match drawn {
+        Ok((shape, (image, bytes))) => {
             if !key.large {
                 let first = Seen {
                     since: now,
@@ -297,22 +357,23 @@ fn came(
             }
             let picture = known.entry(key).or_default();
             picture.asked = false;
+            picture.failed = None;
             picture.shape = Some(shape);
             picture.bytes = bytes;
             gone.extend(picture.pixels.replace((sheet, image)).map(|(_, old)| old));
         }
-        Ok((_, None)) => {
-            known.remove(&key);
-            refused(&key, Refusal::Wrong);
-        }
+        // The one before stays, be it for another theme or another room.
         Err(why) => {
-            gone.extend(
-                known
-                    .remove(&key)
-                    .and_then(|p| p.pixels)
-                    .map(|(_, old)| old),
-            );
-            refused(&key, why);
+            again = known.entry(key.clone()).or_default().fail(sheet, why, now);
+            let drawn = |k: &Key| known.get(k).is_some_and(|p| p.pixels.is_some());
+            let other = seen.get(&(key.kind, key.code.clone())).map(|s| Key {
+                room: s.room,
+                ..key.clone()
+            });
+            if again.is_none() && !key.large && !drawn(&key) && !other.is_some_and(|k| drawn(&k)) {
+                known.remove(&key);
+                refused(&key, why);
+            }
         }
     }
     if seen.len() > KNOWN_MAX * 2 {
@@ -332,6 +393,14 @@ fn came(
         cx.drop_image(old, None);
     }
     cx.refresh_windows();
+    if let Some(after) = again {
+        // Painted again it asks again, if it is still on screen.
+        cx.spawn(async move |cx| {
+            cx.background_executor().timer(after).await;
+            cx.update(|cx| cx.refresh_windows());
+        })
+        .detach();
+    }
     if full {
         // After the windows were drawn again, so that what is on screen is known.
         cx.spawn(async move |cx| {
@@ -371,6 +440,8 @@ fn over_budget(
         if let Some(p) = known.get_mut(&key) {
             kept -= p.bytes;
             p.bytes = 0;
+            // Nothing is left to show in its stead.
+            p.failed = None;
             gone.extend(p.pixels.take().map(|(_, image)| image));
         }
         if many > 0 {
@@ -410,6 +481,37 @@ mod tests {
             smallest,
             words: "".into(),
             spots: [].into(),
+        }
+    }
+
+    #[test]
+    fn a_try_that_failed_is_made_again_later_and_not_for_ever() {
+        let sheet = |scale| Sheet {
+            look: Arc::default(),
+            scale,
+        };
+        let now = Instant::now();
+        let mut p = Picture {
+            asked: true,
+            ..Default::default()
+        };
+        // Busy: again after a while, longer the second time, then no more.
+        for after in AGAIN {
+            assert_eq!(p.fail(sheet(1), Refusal::Stopped, now), Some(after));
+            assert!(!p.asked);
+            let failed = p.failed.as_ref().unwrap();
+            assert!(!failed.may_ask(&sheet(1), now));
+            assert!(failed.may_ask(&sheet(1), now + after));
+        }
+        assert_eq!(p.fail(sheet(1), Refusal::NoPainter, now), None);
+        let long = now + Duration::from_secs(3_600);
+        assert!(!p.failed.as_ref().unwrap().may_ask(&sheet(1), long));
+        // For another theme or size it is worth a try, with all its tries.
+        assert!(p.failed.as_ref().unwrap().may_ask(&sheet(2), now));
+        assert_eq!(p.fail(sheet(2), Refusal::Stopped, now), Some(AGAIN[0]));
+        // The source is wrong: no other try draws it.
+        for why in [Refusal::Wrong, Refusal::TooBig] {
+            assert_eq!(p.fail(sheet(3), why, now), None);
         }
     }
 

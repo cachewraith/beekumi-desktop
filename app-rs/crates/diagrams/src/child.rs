@@ -73,8 +73,10 @@ fn serve(kit: Kit) -> i32 {
     0
 }
 
-/// A ceiling on its own memory, and no core dump of a source that crashed it. Windows has
-/// neither here: there the limits on the source and the time hold it.
+/// A ceiling on its own memory, and no core dump of a source that crashed it. Only Linux holds
+/// it to the ceiling: macOS takes the call but counts little of what is allocated as data, and
+/// Windows has no such call. There it is the limits on the source, its nodes and the picture's
+/// size, and the 4 seconds after which the app ends it.
 fn limit_self() {
     #[cfg(unix)]
     {

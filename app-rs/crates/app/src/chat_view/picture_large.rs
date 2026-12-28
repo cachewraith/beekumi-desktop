@@ -54,6 +54,8 @@ pub(super) fn open(of: Of, window: &mut Window, cx: &mut App) {
         drag: None,
     });
     let focus = large.read(cx).focus.clone();
+    let key = large.read(cx).key();
+    pictures::retry(&key, cx);
     cx.set_global(Open(Some(large)));
     window.focus(&focus, cx);
     window.refresh();

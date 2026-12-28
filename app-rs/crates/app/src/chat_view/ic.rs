@@ -111,7 +111,7 @@ pub(super) fn md(
         .py(cpx(2.))
         .text_color(theme.muted_foreground);
     view.style(super::md_look::over(md_style(has_diagram(text), cx), cx))
-        .markdown_extensions(super::pictures::known(false, cx))
+        .markdown_extensions(super::pictures::known(text, false, cx))
         .inline_code_style(inline)
         .blockquote_style(quote)
 }

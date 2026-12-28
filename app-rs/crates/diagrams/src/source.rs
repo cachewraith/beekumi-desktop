@@ -66,29 +66,39 @@ pub fn kind_of(lang: &str, code: &str) -> Option<Kind> {
         }
         _ => return None,
     }
-    let first = body(code).find(|l| !l.is_empty() && !l.starts_with("%%"))?;
-    let word = first
+    let word = first_line(code)?
         .split(|c: char| c.is_whitespace() || c == ';' || c == ':')
         .next()?;
     MERMAID.iter().find(|(w, _)| *w == word).map(|(_, k)| *k)
 }
 
-/// The lines after the front matter (`---` … `---`), trimmed.
-fn body(code: &str) -> impl Iterator<Item = &str> {
-    let mut lines = code.lines().map(str::trim).peekable();
-    while lines.peek().is_some_and(|l| l.is_empty()) {
-        lines.next();
+/// Whether a Mermaid source still being written hasn't said what it is: its first line after
+/// settings and comments isn't complete.
+pub fn unsaid(lang: &str, code: &str) -> bool {
+    let complete = code.rfind('\n').map_or("", |end| &code[..end]);
+    matches!(lang.to_ascii_lowercase().as_str(), "mermaid" | "mmd")
+        && first_line(complete).is_none()
+}
+
+/// The first line that says something, trimmed: after the front matter (`---` … `---`), comments
+/// and `%%{init: …}%%`, which may take several lines.
+fn first_line(code: &str) -> Option<&str> {
+    let mut lines = code.lines().map(str::trim).filter(|l| !l.is_empty());
+    let mut line = lines.next()?;
+    if line == "---" {
+        lines.find(|l| *l == "---")?;
+        line = lines.next()?;
     }
-    let front = lines.peek() == Some(&"---");
-    if front {
-        lines.next();
-        for line in lines.by_ref() {
-            if line == "---" {
-                break;
+    loop {
+        if line.starts_with("%%{") {
+            while !line.contains("}%%") {
+                line = lines.next()?;
             }
+        } else if !line.starts_with("%%") {
+            return Some(line);
         }
+        line = lines.next()?;
     }
-    lines
 }
 
 /// The source with nothing in it that sets a style, a setting or a link, or [`Refusal::TooBig`].
@@ -209,6 +219,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_source_says_what_it_is_with_its_first_whole_line() {
+        for half in [
+            "",
+            "flowch",
+            "---",
+            "---\ntitle: x\n",
+            "---\ntitle: x\n---\n",
+            "%%{init: {\n 'theme': 'dark'\n}}%%\n",
+            "%% why\n\ngitGr",
+        ] {
+            assert!(unsaid("mermaid", half), "{half}");
+        }
+        for said in ["gitGraph\n", "---\ntitle: x\n---\ngitGraph\n commit"] {
+            assert!(!unsaid("mermaid", said), "{said}");
+        }
+        assert!(!unsaid("rust", ""));
+    }
+
+    #[test]
     fn a_mermaid_block_of_a_kind_that_is_drawn_is_a_picture() {
         for (code, kind) in [
             ("graph TD\n a-->b", Kind::Flowchart),
@@ -216,6 +245,7 @@ mod tests {
             ("%% why\nsequenceDiagram\n", Kind::Sequence),
             ("---\ntitle: x\n---\ngantt", Kind::Gantt),
             ("%%{init: {}}%%\nstateDiagram-v2", Kind::State),
+            ("%%{init: {\n 'theme': 'dark'\n}}%%\n\npie", Kind::Pie),
             ("xychart-beta horizontal\n", Kind::Chart),
             ("pie title Pets", Kind::Pie),
         ] {

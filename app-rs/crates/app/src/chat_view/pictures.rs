@@ -7,10 +7,9 @@ use std::cell::Cell;
 use std::collections::{HashMap, VecDeque};
 use std::hash::{Hash as _, Hasher as _};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 
-use beekumi_diagrams::{kind_of, Kind, Look, Refusal, Spot};
+use beekumi_diagrams::{kind_of, unsaid, Kind, Look, Refusal, Spot};
 use beekumi_i18n::t;
 use gpui_kit::component::text::{markdown_ast::Node, MarkdownExtensions, MarkdownNode};
 use gpui_kit::component::ActiveTheme as _;
@@ -30,6 +29,8 @@ const FADE_MS: u64 = 220;
 const TIP_ROWS: usize = 12;
 /// Sources remembered as shown in code.
 const AS_CODE_MAX: usize = 2_000;
+/// Changes remembered; each is looked for in what is on screen.
+const CHANGED_MAX: usize = 200;
 
 /// Why a source that could be a picture is shown as code.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -39,13 +40,20 @@ enum AsCode {
     Refused(Refusal),
 }
 
-/// By source, and the order they came in.
-type CodeSources = (HashMap<u64, AsCode>, VecDeque<u64>);
+/// The sources shown as code.
+#[derive(Default)]
+struct CodeSources {
+    why: HashMap<u64, AsCode>,
+    /// In the order they came in.
+    order: VecDeque<u64>,
+    /// The sources that became code or a picture again: when, which, and some of its lines. The
+    /// text views that hold these read their Markdown again, and no others.
+    changed: VecDeque<(u64, u64, Vec<String>)>,
+    changes: u64,
+}
 
-/// The sources shown as code. The Markdown is parsed off the window's thread, so not a global.
-static AS_CODE: Mutex<Option<CodeSources>> = Mutex::new(None);
-/// Goes up when that changes: every text view reads its Markdown again.
-static CHANGES: AtomicU64 = AtomicU64::new(0);
+/// The Markdown is parsed off the window's thread, so not a global.
+static AS_CODE: LazyLock<Mutex<CodeSources>> = LazyLock::new(Default::default);
 
 fn id_of(kind: Kind, code: &str) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -54,37 +62,60 @@ fn id_of(kind: Kind, code: &str) -> u64 {
 }
 
 fn as_code(id: u64) -> Option<AsCode> {
-    AS_CODE.lock().ok()?.as_ref()?.0.get(&id).copied()
+    AS_CODE.lock().ok()?.why.get(&id).copied()
 }
 
-fn set_as_code(id: u64, why: Option<AsCode>) {
-    if let Ok(mut kept) = AS_CODE.lock() {
-        let (known, order) = kept.get_or_insert_default();
-        match why {
-            Some(why) => {
-                if known.insert(id, why).is_none() {
-                    order.push_back(id);
-                }
-                if order.len() > AS_CODE_MAX {
-                    order.pop_front().map(|old| known.remove(&old));
-                }
+fn set_as_code(kind: Kind, code: &str, why: Option<AsCode>) {
+    let id = id_of(kind, code);
+    let Ok(mut kept) = AS_CODE.lock() else { return };
+    match why {
+        Some(why) => {
+            if kept.why.insert(id, why).is_none() {
+                kept.order.push_back(id);
             }
-            None => {
-                known.remove(&id);
-                order.retain(|k| *k != id);
+            if kept.order.len() > AS_CODE_MAX {
+                kept.order.pop_front().map(|old| kept.why.remove(&old));
             }
         }
+        None => {
+            kept.why.remove(&id);
+            kept.order.retain(|k| *k != id);
+        }
     }
-    CHANGES.fetch_add(1, Ordering::Relaxed);
+    kept.changes += 1;
+    let now = kept.changes;
+    kept.changed.retain(|(_, of, _)| *of != id);
+    kept.changed.push_back((now, id, telling(code)));
+    if kept.changed.len() > CHANGED_MAX {
+        kept.changed.pop_front();
+    }
+}
+
+/// The longest lines of a source, the longest first: what another one is least likely to have.
+fn telling(code: &str) -> Vec<String> {
+    let mut lines: Vec<&str> = code.lines().map(str::trim).collect();
+    lines.sort_by_key(|l| std::cmp::Reverse(l.len()));
+    lines.truncate(12);
+    lines.into_iter().map(String::from).collect()
+}
+
+/// The last change to a source in `text`. It is looked for by its lines: in a list or a quote
+/// they aren't one after another.
+fn changed_in(text: &str) -> u64 {
+    AS_CODE.lock().map_or(0, |kept| {
+        let mut last_first = kept.changed.iter().rev();
+        let found = last_first.find(|(_, _, lines)| lines.iter().all(|l| text.contains(l)));
+        found.map_or(0, |(change, _, _)| *change)
+    })
 }
 
 /// Show source: as code from now on, with a way back in its head.
 pub(super) fn show_source(kind: Kind, code: &str) {
-    set_as_code(id_of(kind, code), Some(AsCode::Asked));
+    set_as_code(kind, code, Some(AsCode::Asked));
 }
 
 pub(super) fn refused(key: &Key, why: Refusal) {
-    set_as_code(id_of(key.kind, &key.code), Some(AsCode::Refused(why)));
+    set_as_code(key.kind, &key.code, Some(AsCode::Refused(why)));
 }
 
 /// A code block that is, or is about to be, a picture.
@@ -101,7 +132,7 @@ fn block_of(lang: &str, code: &str, source: &str, streaming: bool) -> Option<Blo
     let whole = !streaming || closed(source);
     // A tree still being written is as good to read as code; it changes once, at its end.
     let kind = kind_of(lang, code).filter(|k| whole || *k != Kind::Tree);
-    let begun = !whole && lang == "mermaid" && !code.trim_end_matches(' ').contains('\n');
+    let begun = !whole && unsaid(lang, code);
     if kind.is_none() && !begun {
         return None;
     }
@@ -156,13 +187,14 @@ pub(super) fn name_of(kind: Option<Kind>) -> &'static str {
 }
 
 /// What the chat's text views know of Markdown: the notes, and the pictures unless Settings →
-/// Diagrams in answers is off. `streaming`: the answer is still being written.
-pub(super) fn known(streaming: bool, cx: &App) -> MarkdownExtensions {
+/// Diagrams in answers is off. `text`: all of the Markdown. `streaming`: it is still being
+/// written.
+pub(super) fn known(text: &str, streaming: bool, cx: &App) -> MarkdownExtensions {
     let known = super::md_look::notes(Default::default());
     if !super::prefs::get().diagrams || !pictures::ready(cx) {
         return known;
     }
-    let revision = CHANGES.load(Ordering::Relaxed) * 2 + 1 + u64::from(streaming);
+    let revision = changed_in(text) * 2 + 1 + u64::from(streaming);
     known
         .parser_revision(revision)
         .block_parser(move |node, cx| {
@@ -184,11 +216,11 @@ fn draw(node: &MarkdownNode, window: &mut Window, cx: &mut App) -> AnyElement {
         return div().into_any_element();
     };
     let name = SharedString::from(name_of(block.kind));
-    let Some(kind) = block.kind.filter(|_| block.whole) else {
-        return place(name, None, cx);
-    };
     // The same picture may be in an answer twice.
     let at = node.source_range().map_or(0, |r| r.start);
+    let Some(kind) = block.kind.filter(|_| block.whole) else {
+        return place(name, at, None, cx);
+    };
     let frame = Frame {
         kind,
         code: block.code.clone(),
@@ -197,7 +229,7 @@ fn draw(node: &MarkdownNode, window: &mut Window, cx: &mut App) -> AnyElement {
         place: (window.current_view().as_u64(), at),
     };
     let Some(since) = pictures::since(kind, &block.code, cx) else {
-        return place(name, Some(frame), cx);
+        return place(name, at, Some(frame), cx);
     };
     let id = SharedString::from(format!("pic-{at}"));
     let come = crate::motion::ms(FADE_MS).map_or(1., |ms| {
@@ -212,12 +244,14 @@ fn draw(node: &MarkdownNode, window: &mut Window, cx: &mut App) -> AnyElement {
     };
     let bar = bar(&id, &of, cx);
     div()
-        .group(id.clone())
+        // Its buttons' ids are only told from the next picture's by this one.
+        .id(id.clone())
+        .group(id)
         .relative()
         .w_full()
         .child(
             div()
-                .id(id)
+                .id("pic")
                 .role(Role::Image)
                 .aria_label(label)
                 .w_full()
@@ -255,9 +289,9 @@ pub(super) fn said(name: &str, key: &Key, cx: &App) -> String {
 }
 
 /// The quiet place of a picture still written or drawn.
-fn place(name: SharedString, frame: Option<Frame>, cx: &App) -> AnyElement {
+fn place(name: SharedString, at: usize, frame: Option<Frame>, cx: &App) -> AnyElement {
     div()
-        .id("pic-place")
+        .id(("pic-place", at))
         .role(Role::Image)
         .aria_label(name.clone())
         .relative()
@@ -277,33 +311,39 @@ fn place(name: SharedString, frame: Option<Frame>, cx: &App) -> AnyElement {
 
 /// In the head of a code block that could be a picture: why it isn't one, or the way back.
 pub(super) fn head_note(code: &str, lang: &str, cx: &App) -> Option<AnyElement> {
-    let id = id_of(kind_of(lang, code)?, code);
+    let kind = kind_of(lang, code)?;
+    let why = as_code(id_of(kind, code))?;
     let faint = crate::theme::faint(cx);
-    let said = match as_code(id)? {
-        AsCode::Asked => {
-            let button = div()
-                .id("pic-back")
-                .a11y_button(t!("Show picture"))
-                .cursor_pointer()
-                .px(cpx(6.))
-                .rounded(crate::tokens::r1())
-                .child(crate::motion::glow(
-                    None,
-                    cx.theme().secondary,
-                    crate::tokens::r1(),
-                ))
-                .child(t!("Show picture"))
-                .on_click(move |_, window, _| {
-                    set_as_code(id, None);
-                    window.refresh();
-                });
-            return Some(button.into_any_element());
-        }
-        AsCode::Refused(Refusal::TooBig) => t!("Too big to draw as a picture"),
-        AsCode::Refused(_) => t!("Couldn't be drawn as a picture"),
+    let said = match why {
+        AsCode::Asked => None,
+        AsCode::Refused(Refusal::TooBig) => Some(t!("Too big to draw as a picture")),
+        AsCode::Refused(_) => Some(t!("Couldn't be drawn as a picture")),
     };
-    let note = div().min_w_0().truncate().text_color(faint).child(said);
-    Some(note.into_any_element())
+    let said = said.map(|s| div().min_w_0().truncate().text_color(faint).child(s));
+    // No way back to a picture that can't be: only to one that wasn't tried, or not in peace.
+    let back = !matches!(why, AsCode::Refused(why) if why.lasts());
+    let button = back.then(|| {
+        let code = code.to_string();
+        div()
+            .id("pic-back")
+            .a11y_button(t!("Show picture"))
+            .flex_none()
+            .cursor_pointer()
+            .px(cpx(6.))
+            .rounded(crate::tokens::r1())
+            .child(crate::motion::glow(
+                None,
+                cx.theme().secondary,
+                crate::tokens::r1(),
+            ))
+            .child(t!("Show picture"))
+            .on_click(move |_, window, _| {
+                set_as_code(kind, &code, None);
+                window.refresh();
+            })
+    });
+    let note = div().min_w_0().flex().gap(cpx(4.));
+    Some(note.children(said).children(button).into_any_element())
 }
 
 thread_local! {
@@ -627,6 +667,12 @@ mod tests {
         let begun = of("", "```mermaid", true).unwrap();
         assert!(begun.kind.is_none() && !begun.whole);
         assert!(of("flowch", "```mermaid\nflowch", true).is_some());
+        // Settings and comments don't say what it is; a line that isn't one of these does.
+        for begun in ["---\ntitle: x\n---", "%%{init: {}}%%\n", "%% why\n\nseq"] {
+            let source = format!("```mermaid\n{begun}");
+            assert!(of(begun, &source, true).is_some(), "{begun}");
+            assert!(of(begun, &source, false).is_none(), "{begun}");
+        }
         // Half a tree reads as it is written.
         let tree = "src/\n├── a.rs\n└── b.rs";
         assert!(block_of("", tree, &format!("```\n{tree}"), true).is_none());
@@ -639,16 +685,25 @@ mod tests {
     #[test]
     fn one_that_was_refused_or_opened_is_code_until_asked_back() {
         let code = "flowchart TD\nOnly-->Here";
-        let id = id_of(Kind::Flowchart, code);
+        let set = |why| set_as_code(Kind::Flowchart, code, why);
+        // In a list, and in an answer that has nothing of it.
+        let (with, without) = (
+            "- ```mermaid\n  flowchart TD\n  Only-->Here\n  ```",
+            "flowchart TD",
+        );
         let is_code = || block_of("mermaid", code, "", false).is_none();
         assert!(!is_code());
         for why in [AsCode::Asked, AsCode::Refused(Refusal::Wrong)] {
-            let before = CHANGES.load(Ordering::Relaxed);
-            set_as_code(id, Some(why));
+            let before = changed_in(with);
+            set(Some(why));
             assert!(is_code());
-            assert_ne!(CHANGES.load(Ordering::Relaxed), before);
+            assert_ne!(changed_in(with), before);
         }
-        set_as_code(id, None);
+        let before = changed_in(with);
+        set(None);
         assert!(!is_code());
+        // Also when it is a picture again; the other answer never had to be read anew.
+        assert_ne!(changed_in(with), before);
+        assert_eq!(changed_in(without), 0);
     }
 }
