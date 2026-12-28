@@ -904,7 +904,7 @@ impl Render for SideChat {
                     let sent = known.map(|sent| {
                         let md = super::sent::tinted(&sent, cx);
                         let state = self.markdown(id, &md, cx);
-                        super::sent::sent_view(&state, &md, group.clone(), cx)
+                        super::sent::sent_view(&state, &md, group.clone())
                     });
                     let n = *images;
                     rows.push(

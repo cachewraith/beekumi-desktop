@@ -9,6 +9,7 @@
 - [docs] #306 filed: chat text smaller than the sidebar's by default (files: docs/TODO.md)
 - [chat] Markdown shows as it is typed in the message box, Shift+Enter goes on with a list or quote, sent headings are headings, and a code block's head fits its block in quotes and lists (#305) (files: chat_view/{md_box,code_head,transcript,sent,side,first,moved}.rs, chat/src/{sent,sent/typing}.rs)
 - [docs] #304 filed: pasted text is sent as a bubble one letter wide (files: docs/TODO.md)
+- [fix] A sent message with a link, bold text or paragraphs is as wide as its text again, not one letter; a bubble also widens again after its pane was narrow (#304) (files: chat_view/{sent,fitted,side,transcript}.rs)
 - [ci] `update-check.yml` updates and installs published releases on real Windows and Macs, from a `ci/update-check*` branch (files: .github/workflows/update-check.yml, core/examples/update_try.rs, docs/{CONTEXT,TODO}.md)
 - [fix] An update's download goes on after a broken or stalled connection instead of failing at the first one, and says so when it can't; the checksum message is only for a wrong file (files: core/src/update.rs, i18n/locales/messages/*.json)
 

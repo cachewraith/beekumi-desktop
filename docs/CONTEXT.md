@@ -141,6 +141,7 @@ Elsewhere:
   codex `developerInstructions` on `thread/start`, agy first message; user-triggered only.
 - Never `Xvfb -displayfd` (it took over a running Xwayland's socket): `xvfb-run -a`, or `-n <own number>` when several run at once (`-a` can share one). There, first `xrandr --output screen --off` (else the pointer
   stops at x=1279) and unset `DBUS_SESSION_BUS_ADDRESS` (else file dialogs open on the real screen).
+- GPUI answers "how wide do you want to be" with a text's last layout: in a box as wide as its text, no `min_w_0` right around a text view (it is tried at 0 first), and draw it through `chat_view/fitted.rs` (#304).
 - `beekumi icon-render` stays first in `main()`. Parse agents' Markdown with `chat::sent::tree` (the crate can panic or overflow the stack).
 - Sidebar motion reads `beat::phase()`: never `with_animation` there (60 fps for the whole window). State `motion` keeps is the app's: two
   windows with one key fight over it and draw non-stop, so key it with `motion::in_view`. `in_window` brings the window to the front.

@@ -46,12 +46,18 @@ pub(super) fn sent_view(
     state: &Entity<TextViewState>,
     text: &str,
     group: SharedString,
-    cx: &App,
 ) -> AnyElement {
-    super::ic::md_chips(TextView::new(state), text, cx)
-        .selectable(true)
-        .code_block_actions(move |block, _, cx| {
-            super::transcript::code_copy(block.code(), block.lang(), Some(group.clone()), cx)
-        })
-        .into_any_element()
+    let (state, text) = (state.clone(), text.to_string());
+    // No `min_w_0` here: asked for the row's least width, the bubble tries the text at that
+    // minimum, 0, and GPUI then takes 0 for the width it wants (`fitted.rs`): one letter a line
+    // (#304). The bubble's own `min_w_0` lets it shrink.
+    super::fitted::Fitted(move |cx: &App| {
+        let group = group.clone();
+        super::ic::md_chips(TextView::new(&state), &text, cx)
+            .selectable(true)
+            .code_block_actions(move |block, _, cx| {
+                super::transcript::code_copy(block.code(), block.lang(), Some(group.clone()), cx)
+            })
+    })
+    .into_any_element()
 }
