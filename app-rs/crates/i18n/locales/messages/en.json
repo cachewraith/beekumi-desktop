@@ -153,6 +153,7 @@
   "This release has no {asset}. Download the new version instead.": "App messages: error or notice",
   "Could not reach GitHub to fetch the update.": "App messages: error or notice",
   "The download failed or did not match its checksum.": "App messages: error or notice",
+  "The download stopped before it was done. Check your connection and try again.": "App messages: error or notice",
   "Move Beekumi to Applications, then update.": "App messages",
   "The update could not be installed. Beekumi is unchanged; download the new version instead.": "App messages",
   "Beekumi needs your password to replace itself in this folder. Download the new version instead.": "App messages",

@@ -5,9 +5,9 @@
 //! macOS builds are ad-hoc signed, so there the release page opens instead, as today.
 
 use beekumi_i18n::{mark, t};
-use std::io::Read;
+use std::io::{Read, Seek};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -411,27 +411,39 @@ pub struct DownloadProgress {
     pub total: Option<u64>,
 }
 
-/// Copies `reader` into `writer`, reporting after every chunk; a `cancel` that returns true
-/// stops it with "cancelled".
+/// Why a copy ended early.
+#[derive(Debug, PartialEq)]
+enum Stop {
+    Cancelled,
+    /// The connection broke or went quiet: worth going on from where it was.
+    Dropped,
+    /// This side failed (a full disk): trying again would not help.
+    Failed(String),
+}
+
+/// Copies `reader` into `writer`, which already holds `done` bytes, reporting after every
+/// chunk; a `cancel` that returns true stops it.
 fn copy_with_progress(
     reader: &mut dyn Read,
     writer: &mut dyn std::io::Write,
+    mut done: u64,
     total: Option<u64>,
     on_progress: &mut dyn FnMut(DownloadProgress),
     cancel: &dyn Fn() -> bool,
-) -> Result<(), String> {
+) -> Result<(), Stop> {
     let total = total.filter(|t| *t > 0);
     let mut buf = vec![0u8; 1 << 16];
-    let mut done: u64 = 0;
     loop {
         if cancel() {
-            return Err("cancelled".into());
+            return Err(Stop::Cancelled);
         }
-        let n = reader.read(&mut buf).map_err(|e| e.to_string())?;
+        let n = reader.read(&mut buf).map_err(|_| Stop::Dropped)?;
         if n == 0 {
             break;
         }
-        writer.write_all(&buf[..n]).map_err(|e| e.to_string())?;
+        writer
+            .write_all(&buf[..n])
+            .map_err(|e| Stop::Failed(e.to_string()))?;
         done += n as u64;
         on_progress(DownloadProgress {
             percent: total.map_or(0, |t| (done * 100 / t).min(100) as u8),
@@ -439,28 +451,109 @@ fn copy_with_progress(
             total,
         });
     }
-    Ok(())
+    match total {
+        Some(t) if done < t => Err(Stop::Dropped),
+        _ => Ok(()),
+    }
 }
 
-/// Downloads `url` to `dest`, reporting progress; a `cancel` that returns true stops it.
+/// How long a connection may stay quiet, and how long a download goes on without one new byte
+/// (long enough for a laptop that has just woken up to change networks).
+const QUIET: Duration = Duration::from_secs(15);
+const GIVE_UP: Duration = Duration::from_secs(120);
+
+/// Downloads `url` to `dest`, reporting progress; a `cancel` that returns true stops it. A
+/// connection that breaks or stalls is opened again and goes on after the bytes already here.
 pub fn download(
     url: &str,
     dest: &Path,
     on_progress: &mut dyn FnMut(DownloadProgress),
     cancel: &dyn Fn() -> bool,
 ) -> Result<(), String> {
+    download_within(url, dest, on_progress, cancel, QUIET, GIVE_UP)
+}
+
+fn download_within(
+    url: &str,
+    dest: &Path,
+    on_progress: &mut dyn FnMut(DownloadProgress),
+    cancel: &dyn Fn() -> bool,
+    quiet: Duration,
+    give_up: Duration,
+) -> Result<(), String> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(600)))
+        .timeout_resolve(Some(quiet))
+        .timeout_connect(Some(quiet))
+        .timeout_per_read(Some(quiet))
         .build()
         .into();
-    let response = agent.get(url).call().map_err(|e| e.to_string())?;
-    let total: Option<u64> = response
+    let mut file = std::fs::File::create(dest).map_err(|e| e.to_string())?;
+    let mut most = 0;
+    let mut last_byte = Instant::now();
+    let mut pause = Duration::from_millis(500);
+    loop {
+        match download_rest(&agent, url, &mut file, on_progress, cancel) {
+            Ok(()) => return Ok(()),
+            Err(Stop::Cancelled) => return Err("cancelled".into()),
+            Err(Stop::Failed(e)) => return Err(e),
+            Err(Stop::Dropped) => {}
+        }
+        let have = file.metadata().map_err(|e| e.to_string())?.len();
+        if have > most {
+            most = have;
+            last_byte = Instant::now();
+            pause = Duration::from_millis(500);
+        } else if last_byte.elapsed() >= give_up {
+            return Err(t!(
+                "The download stopped before it was done. Check your connection and try again."
+            )
+            .into());
+        }
+        let until = Instant::now() + pause;
+        while Instant::now() < until {
+            if cancel() {
+                return Err("cancelled".into());
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        pause = (pause * 2).min(Duration::from_secs(8));
+    }
+}
+
+/// One connection: asks for what `file` does not have yet and appends it.
+fn download_rest(
+    agent: &ureq::Agent,
+    url: &str,
+    file: &mut std::fs::File,
+    on_progress: &mut dyn FnMut(DownloadProgress),
+    cancel: &dyn Fn() -> bool,
+) -> Result<(), Stop> {
+    let failed = |e: std::io::Error| Stop::Failed(e.to_string());
+    let mut have = file.metadata().map_err(failed)?.len();
+    let mut request = agent.get(url);
+    if have > 0 {
+        request = request.header("Range", format!("bytes={have}-"));
+    }
+    let response = request.call().map_err(|e| match e {
+        // The server's own trouble passes; "not found" does not.
+        ureq::Error::StatusCode(code) if code < 500 && code != 408 && code != 429 => {
+            Stop::Failed(e.to_string())
+        }
+        _ => Stop::Dropped,
+    })?;
+    // A server that ignores the range sends the whole file again.
+    if have > 0 && response.status().as_u16() != 206 {
+        file.set_len(0).map_err(failed)?;
+        file.rewind().map_err(failed)?;
+        have = 0;
+    }
+    let total = response
         .headers()
         .get("content-length")
-        .and_then(|v| v.to_str().ok()?.parse().ok());
+        .and_then(|v| v.to_str().ok()?.parse::<u64>().ok())
+        .map(|rest| have + rest);
     let mut reader = response.into_body().into_reader();
-    let mut file = std::fs::File::create(dest).map_err(|e| e.to_string())?;
-    copy_with_progress(&mut reader, &mut file, total, on_progress, cancel)
+    copy_with_progress(&mut reader, file, have, total, on_progress, cancel)
 }
 
 /// Fetches a small text file (SHA256SUMS.txt) or the API answer.
@@ -525,14 +618,7 @@ pub fn fetch_update(
         &dest,
         on_progress,
         cancel,
-    )
-    .map_err(|e| {
-        if e == "cancelled" {
-            e
-        } else {
-            t!("The download failed or did not match its checksum.").into()
-        }
-    })?;
+    )?;
     let actual = sha256_file(&dest).map_err(|e| e.to_string())?;
     if actual != expected {
         let _ = std::fs::remove_file(&dest);
@@ -601,6 +687,7 @@ mod tests {
         copy_with_progress(
             &mut data.as_slice(),
             &mut out,
+            0,
             Some(150_000),
             &mut |p| seen.push(p),
             &|| false,
@@ -624,6 +711,7 @@ mod tests {
         copy_with_progress(
             &mut data.as_slice(),
             &mut Vec::new(),
+            0,
             None,
             &mut |p| seen.push(p),
             &|| false,
@@ -636,6 +724,7 @@ mod tests {
         copy_with_progress(
             &mut data.as_slice(),
             &mut Vec::new(),
+            0,
             Some(0),
             &mut |p| last = Some(p),
             &|| false,
@@ -652,6 +741,7 @@ mod tests {
         let err = copy_with_progress(
             &mut data.as_slice(),
             &mut out,
+            0,
             Some(200_000),
             &mut |_| {},
             &|| {
@@ -660,8 +750,127 @@ mod tests {
             },
         )
         .unwrap_err();
-        assert_eq!(err, "cancelled");
+        assert_eq!(err, Stop::Cancelled);
         assert_eq!(out.len(), 65_536);
+    }
+
+    /// Serves `data` once per entry of `sends`: that many bytes after the asked start, then the
+    /// connection closes. `ranges` false ignores the asked start. Returns the address and the
+    /// starts it was asked for.
+    fn flaky_server(
+        data: Vec<u8>,
+        sends: Vec<usize>,
+        ranges: bool,
+    ) -> (String, std::thread::JoinHandle<Vec<usize>>) {
+        use std::io::{BufRead, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/file", listener.local_addr().unwrap());
+        let job = std::thread::spawn(move || {
+            let mut asked = Vec::new();
+            for send in sends {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut start = 0;
+                for line in std::io::BufReader::new(stream.try_clone().unwrap()).lines() {
+                    let line = line.unwrap().to_lowercase();
+                    if let Some(r) = line.strip_prefix("range: bytes=") {
+                        start = r.trim_end_matches('-').parse().unwrap();
+                    }
+                    if line.is_empty() {
+                        break;
+                    }
+                }
+                asked.push(start);
+                let (status, from) = match start {
+                    s if s > 0 && ranges => ("206 Partial Content", s),
+                    _ => ("200 OK", 0),
+                };
+                let rest = &data[from..];
+                let head = format!(
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    rest.len()
+                );
+                stream.write_all(head.as_bytes()).unwrap();
+                stream.write_all(&rest[..send.min(rest.len())]).unwrap();
+            }
+            asked
+        });
+        (url, job)
+    }
+
+    /// A path for one test's download; the test removes the file.
+    fn scratch_file(name: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("wg-download-{name}-{}", std::process::id()))
+    }
+
+    fn bytes(n: usize) -> Vec<u8> {
+        (0..n).map(|i| (i % 251) as u8).collect()
+    }
+
+    #[test]
+    fn a_dropped_download_goes_on_where_it_stopped() {
+        let dest = scratch_file("goes-on");
+        let data = bytes(300_000);
+        let (url, server) = flaky_server(data.clone(), vec![100_000, 0, 50_000, 300_000], true);
+        let mut last = None;
+        download(&url, &dest, &mut |p| last = Some(p), &|| false).unwrap();
+        assert_eq!(std::fs::read(&dest).unwrap(), data);
+        let _ = std::fs::remove_file(&dest);
+        assert_eq!(server.join().unwrap(), [0, 100_000, 100_000, 150_000]);
+        let whole = DownloadProgress {
+            percent: 100,
+            done: 300_000,
+            total: Some(300_000),
+        };
+        assert_eq!(last, Some(whole));
+    }
+
+    #[test]
+    fn a_server_without_ranges_starts_the_download_again() {
+        let dest = scratch_file("no-ranges");
+        let data = bytes(200_000);
+        let (url, server) = flaky_server(data.clone(), vec![90_000, 200_000], false);
+        download(&url, &dest, &mut |_| {}, &|| false).unwrap();
+        assert_eq!(std::fs::read(&dest).unwrap(), data);
+        let _ = std::fs::remove_file(&dest);
+        assert_eq!(server.join().unwrap(), [0, 90_000]);
+    }
+
+    #[test]
+    fn a_download_that_stays_stuck_says_so_and_can_be_cancelled() {
+        let dest = scratch_file("stuck");
+        // Accepts the connection and never answers.
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/file", silent.local_addr().unwrap());
+        let quiet = Duration::from_millis(100);
+        let err = download_within(&url, &dest, &mut |_| {}, &|| false, quiet, quiet).unwrap_err();
+        assert!(
+            err.starts_with("The download stopped before it was done."),
+            "{err}"
+        );
+        // Cancelled while it waits to try again.
+        let start = Instant::now();
+        let cancel = || start.elapsed() > Duration::from_millis(200);
+        let err = download_within(&url, &dest, &mut |_| {}, &cancel, quiet, GIVE_UP).unwrap_err();
+        let _ = std::fs::remove_file(&dest);
+        assert_eq!(err, "cancelled");
+    }
+
+    #[test]
+    fn a_missing_file_is_not_asked_for_again() {
+        use std::io::Write;
+        let dest = scratch_file("missing");
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/file", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let _ = s.read(&mut [0; 2048]);
+            s.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n")
+                .unwrap();
+        });
+        let err = download(&url, &dest, &mut |_| {}, &|| false).unwrap_err();
+        assert!(err.contains("404"), "{err}");
+        let _ = std::fs::remove_file(&dest);
+        server.join().unwrap();
     }
 
     fn v(s: &str) -> Version {

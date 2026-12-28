@@ -153,6 +153,7 @@
   "This release has no {asset}. Download the new version instead.": "Rilis ini tidak punya {asset}. Unduh versi baru saja.",
   "Could not reach GitHub to fetch the update.": "Tidak bisa menjangkau GitHub untuk mengambil pembaruan.",
   "The download failed or did not match its checksum.": "Unduhan gagal atau tidak cocok dengan checksum-nya.",
+  "The download stopped before it was done. Check your connection and try again.": "Unduhan berhenti sebelum selesai. Periksa koneksi Anda lalu coba lagi.",
   "Move Beekumi to Applications, then update.": "Pindahkan Beekumi ke Applications, lalu perbarui.",
   "The update could not be installed. Beekumi is unchanged; download the new version instead.": "Pembaruan tidak bisa dipasang. Beekumi tidak berubah; unduh versi baru saja.",
   "Beekumi needs your password to replace itself in this folder. Download the new version instead.": "Beekumi butuh kata sandi Anda untuk mengganti dirinya di folder ini. Unduh versi baru saja.",

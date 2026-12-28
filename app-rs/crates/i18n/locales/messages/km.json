@@ -153,6 +153,7 @@
   "This release has no {asset}. Download the new version instead.": "កំណែនេះគ្មាន {asset} ទេ។ ទាញយកកំណែថ្មីជំនួសវិញ។",
   "Could not reach GitHub to fetch the update.": "ភ្ជាប់ទៅ GitHub ដើម្បីយកបច្ចុប្បន្នភាពមិនបាន។",
   "The download failed or did not match its checksum.": "ការទាញយកបរាជ័យ ឬមិនត្រូវនឹង checksum របស់វា។",
+  "The download stopped before it was done. Check your connection and try again.": "ការទាញយកបានឈប់មុនពេលចប់។ សូមពិនិត្យមើលការតភ្ជាប់របស់អ្នក រួចព្យាយាមម្តងទៀត។",
   "Move Beekumi to Applications, then update.": "ផ្លាស់ Beekumi ទៅ Applications រួចធ្វើបច្ចុប្បន្នភាព។",
   "The update could not be installed. Beekumi is unchanged; download the new version instead.": "ដំឡើងបច្ចុប្បន្នភាពមិនបាន។ Beekumi មិនបានប្តូរទេ; ទាញយកកំណែថ្មីជំនួសវិញ។",
   "Beekumi needs your password to replace itself in this folder. Download the new version instead.": "Beekumi ត្រូវការពាក្យសម្ងាត់របស់អ្នកដើម្បីជំនួសខ្លួនវាក្នុងថតនេះ។ ទាញយកកំណែថ្មីជំនួសវិញ។",

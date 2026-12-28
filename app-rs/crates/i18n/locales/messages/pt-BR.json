@@ -153,6 +153,7 @@
   "This release has no {asset}. Download the new version instead.": "Esta versão não tem {asset}. Baixe a nova versão manualmente.",
   "Could not reach GitHub to fetch the update.": "Não foi possível acessar o GitHub para buscar a atualização.",
   "The download failed or did not match its checksum.": "O download falhou ou não bateu com o checksum.",
+  "The download stopped before it was done. Check your connection and try again.": "O download parou antes de terminar. Verifique sua conexão e tente de novo.",
   "Move Beekumi to Applications, then update.": "Mova o Beekumi para Aplicativos e depois atualize.",
   "The update could not be installed. Beekumi is unchanged; download the new version instead.": "A atualização não pôde ser instalada. O Beekumi não mudou; baixe a nova versão.",
   "Beekumi needs your password to replace itself in this folder. Download the new version instead.": "O Beekumi precisa da sua senha para se substituir nesta pasta. Baixe a nova versão.",
