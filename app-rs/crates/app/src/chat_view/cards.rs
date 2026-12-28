@@ -259,7 +259,7 @@ pub(super) fn preview(key: &str, p: &ToolPreview, cx: &App) -> AnyElement {
             .overflow_y_scroll()
             .rounded(crate::tokens::r2())
             .font_family(mono.clone())
-            .text_size(cpx(super::ic::code_size(12.)))
+            .text_size(cpx(super::prefs::code_size(cx)))
     };
     match p {
         ToolPreview::Code { text } => boxed(format!("code-{key}"))
@@ -316,7 +316,7 @@ pub(super) fn preview(key: &str, p: &ToolPreview, cx: &App) -> AnyElement {
                 .pb(cpx(6.))
                 .flex()
                 .flex_col()
-                .text_size(cpx(13.))
+                .text_size(cpx(super::prefs::step_size(cx)))
                 .children(items.iter().map(|i| {
                     use beekumi_chat::TodoStatus as S;
                     div()
@@ -385,24 +385,41 @@ pub(crate) fn step_verb(kind: ToolKind, state: ToolState) -> &'static str {
 /// One tool call (`ToolCard`): a line (mark, verb, path, state, chevron) that opens to its
 /// input and output. Closed by default, except the task list.
 /// A step's row, how far its fill goes past its words, and its verb's column.
-pub(super) const STEP_H: f32 = 26.;
+const STEP_H: f32 = 26.;
 pub(super) const STEP_PAD: f32 = 6.;
-const VERB_W: f32 = 74.;
+/// A step's line height, times its size.
+pub(super) const STEP_LINE: f32 = 1.54;
+/// The verb's column, times the step's size.
+const VERB_W: f32 = 5.7;
+
+/// A step's row at the chosen density (CSS px), never less than its line.
+pub(super) fn step_h(cx: &App) -> f32 {
+    row_of(crate::theme::density(cx), super::prefs::step_size(cx))
+}
+
+fn row_of(density: f32, size: f32) -> f32 {
+    (STEP_H * density).max((size * STEP_LINE).ceil())
+}
 
 thread_local! {
-    static VERBS: std::cell::Cell<Option<(beekumi_i18n::Lang, f32)>> =
+    /// The language and size it was measured in, and the width.
+    static VERBS: std::cell::Cell<Option<(beekumi_i18n::Lang, f32, f32)>> =
         const { std::cell::Cell::new(None) };
 }
 
 /// The verb's column in the interface's language, as [`fit_verbs`] measured it.
-fn verb_w() -> f32 {
-    VERBS.get().map_or(VERB_W, |(_, w)| w)
+fn verb_w(cx: &App) -> f32 {
+    VERBS
+        .get()
+        .map_or(VERB_W * super::prefs::step_size(cx), |(.., w)| w)
 }
 
-/// Makes the verb's column wide enough for the language's longest one (once per language).
-pub(super) fn fit_verbs(window: &Window) {
+/// Makes the verb's column wide enough for the language's longest one (once per language and
+/// size).
+pub(super) fn fit_verbs(window: &Window, cx: &App) {
     let lang = beekumi_i18n::lang();
-    if VERBS.get().is_some_and(|(l, _)| l == lang) {
+    let size = super::prefs::step_size(cx);
+    if VERBS.get().is_some_and(|(l, s, _)| (l, s) == (lang, size)) {
         return;
     }
     use ToolKind as K;
@@ -410,9 +427,9 @@ pub(super) fn fit_verbs(window: &Window) {
     let w = [ToolState::Running, ToolState::Waiting, ToolState::Done]
         .into_iter()
         .flat_map(|s| kinds.map(|k| step_verb(k, s)))
-        .map(|v| crate::fonts::width(v, 13., FontWeight::NORMAL, window) + 10.)
-        .fold(VERB_W, f32::max);
-    VERBS.set(Some((lang, w)));
+        .map(|v| crate::fonts::width(v, size, FontWeight::NORMAL, window) + 10.)
+        .fold(VERB_W * size, f32::max);
+    VERBS.set(Some((lang, size, w)));
 }
 
 pub(super) fn tool_card<V: CardHost>(
@@ -442,13 +459,12 @@ pub(super) fn tool_card<V: CardHost>(
         };
         // `.ct-ask`: the usual row (4px × `--dens` 8px, 13px/20px `--mu`); the state word
         // 12px, 12px from the text, amber while it waits (`--fa` after).
-        let dens = crate::theme::density(cx);
         return div()
-            .min_h(cpx(STEP_H * dens))
+            .min_h(cpx(step_h(cx)))
             .flex()
             .items_center()
-            .text_size(cpx(13.))
-            .line_height(cpx(20.))
+            .text_size(cpx(super::prefs::step_size(cx)))
+            .line_height(relative(STEP_LINE))
             .text_color(theme.muted_foreground)
             .child(div().flex_1().min_w_0().truncate().child(if waiting {
                 tn!(
@@ -467,7 +483,7 @@ pub(super) fn tool_card<V: CardHost>(
                 div()
                     .flex_none()
                     .ml(cpx(12.))
-                    .text_size(cpx(12.))
+                    .text_size(cpx(super::prefs::note_size(cx)))
                     .text_color(if waiting {
                         theme.warning
                     } else {
@@ -502,7 +518,7 @@ pub(super) fn tool_card<V: CardHost>(
         && (t.tool_kind != ToolKind::Shell
             || words.full.contains(words.text.trim_end_matches('…')));
     let verb = step_verb(kind, state);
-    let verb_w = verb_w();
+    let verb_w = verb_w(cx);
     let name = verb.to_string();
     let _ = tool_verb;
     let fa = crate::theme::faint(cx);
@@ -536,7 +552,7 @@ pub(super) fn tool_card<V: CardHost>(
         div()
             .flex_none()
             .ml(cpx(12.))
-            .text_size(cpx(12.))
+            .text_size(cpx(super::prefs::note_size(cx)))
             .text_color(fa)
             .font_features(FontFeatures(Arc::new(vec![("tnum".into(), 1)])))
             .child(format_duration(took as f64))
@@ -561,7 +577,7 @@ pub(super) fn tool_card<V: CardHost>(
             .items_center()
             .gap_1()
             .when(!text.is_empty(), |d| d.ml(cpx(12.)))
-            .text_size(cpx(12.))
+            .text_size(cpx(super::prefs::note_size(cx)))
             .text_color(color)
             .child(text.to_string())
     };
@@ -579,14 +595,14 @@ pub(super) fn tool_card<V: CardHost>(
         .aria_label(format!("{name} {subtitle}"))
         .when(has_body, |d| d.aria_expanded(open))
         // The words start where the answers do; the fill goes past them.
-        .min_h(cpx(STEP_H * dens))
+        .min_h(cpx(step_h(cx)))
         .mx(cpx(-STEP_PAD))
         .px(cpx(STEP_PAD))
         .rounded(crate::tokens::radius(crate::tokens::R2))
         .flex()
         .items_center()
-        .text_size(cpx(13.))
-        .line_height(cpx(20.))
+        .text_size(cpx(super::prefs::step_size(cx)))
+        .line_height(relative(STEP_LINE))
         .tooltip(move |window, cx| crate::tooltip::tip(full.clone()).build(window, cx))
         .when(has_body, |d| {
             d.cursor_pointer()
@@ -636,7 +652,8 @@ pub(super) fn tool_card<V: CardHost>(
                         .truncate()
                         // `.ct-sub`: 12px mono in `--mu`; `--tx` while it runs or is open.
                         .when(code, |d| {
-                            d.font_family(crate::fonts::mono()).text_size(cpx(12.))
+                            d.font_family(crate::fonts::mono())
+                                .text_size(cpx(super::prefs::code_size(cx)))
                         })
                         .text_color(if open || running {
                             theme.foreground
@@ -659,7 +676,7 @@ pub(super) fn tool_card<V: CardHost>(
                             .min_w_0()
                             .max_w(relative(0.45))
                             .truncate()
-                            .text_size(cpx(12.))
+                            .text_size(cpx(super::prefs::note_size(cx)))
                             .text_color(fa)
                             .child(t!("in {dir}", dir = dir)),
                     )
@@ -689,7 +706,7 @@ pub(super) fn tool_card<V: CardHost>(
                     .ml(cpx(12.))
                     .flex()
                     .gap(cpx(6.))
-                    .text_size(cpx(12.))
+                    .text_size(cpx(super::prefs::note_size(cx)))
                     .when(add > 0, |d| {
                         d.child(div().text_color(ink.add).child(format!("+{add}")))
                     })
@@ -703,7 +720,7 @@ pub(super) fn tool_card<V: CardHost>(
                 div()
                     .flex_none()
                     .ml(cpx(12.))
-                    .text_size(cpx(12.))
+                    .text_size(cpx(super::prefs::note_size(cx)))
                     .text_color(fa)
                     .child(s),
             )
@@ -713,7 +730,8 @@ pub(super) fn tool_card<V: CardHost>(
     // `.ct-live` / `.ct-why`: under the verb column (8px + 68px), one line, while closed:
     // the running command (11.5px/18px mono `--fa`, fading in) and why a step failed
     // (12px/18px mono `--err`).
-    let under = |id: String, text: String, size: f32, color: Hsla| {
+    let code = super::prefs::code_size(cx);
+    let under = |id: String, text: String, color: Hsla| {
         div()
             .id(SharedString::from(id))
             .pl(cpx(verb_w))
@@ -721,14 +739,14 @@ pub(super) fn tool_card<V: CardHost>(
             .mt(cpx(-2.))
             .truncate()
             .font_family(crate::fonts::mono())
-            .text_size(cpx(size))
-            .line_height(cpx(18.))
+            .text_size(cpx(code))
+            .line_height(relative(1.5))
             .text_color(color)
             .child(text)
     };
     let live_line = tail.filter(|_| !open).map(|line| {
         crate::motion::fade_in(
-            under(format!("toollive-{}", t.id), format!("$ {line}"), 11.5, fa),
+            under(format!("toollive-{}", t.id), format!("$ {line}"), fa),
             SharedString::from(format!("toollive-in-{}", t.id)),
             300,
         )
@@ -737,7 +755,7 @@ pub(super) fn tool_card<V: CardHost>(
         .as_ref()
         .map(|f| f.1.clone())
         .filter(|w| !w.is_empty() && !open)
-        .map(|w| under(format!("toolwhy-{}", t.id), w, 12., theme.danger));
+        .map(|w| under(format!("toolwhy-{}", t.id), w, theme.danger));
     // A task's result, closed: its first line, which opens the card.
     let peek = t.result.as_ref().filter(|_| !open).map(|r| {
         let open_key = key.clone();
@@ -749,8 +767,8 @@ pub(super) fn tool_card<V: CardHost>(
             .pb(cpx(4.))
             .mt(cpx(-2.))
             .truncate()
-            .text_size(cpx(12.))
-            .line_height(cpx(18.))
+            .text_size(cpx(super::prefs::note_size(cx)))
+            .line_height(relative(1.5))
             .cursor_pointer()
             .text_color(if r.ok {
                 crate::theme::faint(cx)
@@ -795,7 +813,7 @@ pub(super) fn tool_card<V: CardHost>(
                     .rounded(crate::tokens::radius(crate::tokens::R2))
                     .bg(crate::theme::chat_colors(cx).code_block)
                     .font_family(crate::terminal::mono(cx))
-                    .text_size(cpx(super::ic::code_size(12.)))
+                    .text_size(cpx(super::prefs::code_size(cx)))
                     .when(t.is_error, |d| d.text_color(theme.danger))
                     .child(this.card_marked(ix, TOOL_OUTPUT, o.clone(), cx))
             });
@@ -803,7 +821,7 @@ pub(super) fn tool_card<V: CardHost>(
             let state = this.card_markdown(&format!("res:{}", t.id), &r.text, cx);
             div()
                 .relative()
-                .text_size(rems(0.8125))
+                .text_size(cpx(super::prefs::step_size(cx)))
                 .when(!r.ok, |d| d.text_color(theme.danger))
                 .child(
                     super::ic::md(TextView::new(&state), &r.text, cx)
@@ -931,7 +949,7 @@ pub(super) fn approval_bar<V: CardHost>(this: &V, cx: &mut Context<V>) -> Option
                     .flex()
                     .items_center()
                     .gap_2()
-                    .text_size(rems(0.8125))
+                    .text_size(cpx(super::prefs::step_size(cx)))
                     .child(div().flex_none().child(super::ic::ic(
                         if is_plan {
                             "List"
@@ -1184,6 +1202,7 @@ pub(super) fn question_card<V: CardHost>(
     let fa = p.mu.opacity(0.888);
     let (line, line2) = (p.hair, p.tx.opacity(0.13));
     let (hover, sel) = (p.fill, p.fill2);
+    let (step, note) = (super::prefs::step_size(cx), super::prefs::note_size(cx));
     let acct = cx.theme().link;
     // `@container pane (max-width: 520px)`: the pane less the footer's 20px sides.
     let narrow = {
@@ -1234,7 +1253,7 @@ pub(super) fn question_card<V: CardHost>(
             .border_1()
             .border_color(if on { line2 } else { line })
             .rounded(crate::tokens::r1())
-            .text_size(cpx(12.))
+            .text_size(cpx(note))
             .text_color(if on { p.tx } else { fa })
             .child(k.to_string())
     };
@@ -1246,7 +1265,7 @@ pub(super) fn question_card<V: CardHost>(
             .border_1()
             .border_color(line)
             .rounded(crate::tokens::r1())
-            .text_size(cpx(12.))
+            .text_size(cpx(note))
     };
     let tabs = q.questions.iter().enumerate().map(|(i, x)| {
         let label = if x.header.is_empty() {
@@ -1270,7 +1289,7 @@ pub(super) fn question_card<V: CardHost>(
             .px(cpx(8.))
             .py(cpx(3.))
             .rounded(crate::tokens::r2())
-            .text_size(cpx(12.))
+            .text_size(cpx(note))
             .text_color(if on { p.tx } else { fa })
             .cursor_pointer()
             .when(on, |d| d.bg(sel))
@@ -1322,14 +1341,14 @@ pub(super) fn question_card<V: CardHost>(
                             .flex()
                             .flex_wrap()
                             .items_baseline()
-                            .text_size(cpx(14.))
+                            .text_size(cpx(super::prefs::chat_size(cx)))
                             .font_weight(FontWeight::MEDIUM)
                             .child(text.to_string())
                             .when(recommended, |d| {
                                 d.child(
                                     div()
                                         .ml(cpx(8.))
-                                        .text_size(cpx(12.))
+                                        .text_size(cpx(note))
                                         .font_weight(FontWeight::NORMAL)
                                         .text_color(p.ok)
                                         .child(t!("recommended")),
@@ -1339,7 +1358,7 @@ pub(super) fn question_card<V: CardHost>(
                     .when(!o.description.is_empty(), |d| {
                         d.child(
                             div()
-                                .text_size(cpx(13.))
+                                .text_size(cpx(step))
                                 .line_height(relative(1.55))
                                 .text_color(fa)
                                 .child(o.description.clone()),
@@ -1371,7 +1390,7 @@ pub(super) fn question_card<V: CardHost>(
         .flex()
         .items_center()
         .gap(cpx(12.))
-        .text_size(cpx(12.))
+        .text_size(cpx(note))
         .text_color(fa)
         // Hidden, not gone: the buttons keep their place.
         .when(narrow, |d| d.invisible())
@@ -1413,7 +1432,7 @@ pub(super) fn question_card<V: CardHost>(
         .bg(crate::motion::mix(p.bg, p.tx, 0.05))
         .flex()
         .flex_col()
-        .text_size(cpx(13.))
+        .text_size(cpx(step))
         .line_height(relative(1.5))
         .text_color(p.tx)
         .on_key_down(cx.listener(move |this, e: &KeyDownEvent, window, cx| {
@@ -1509,7 +1528,7 @@ pub(super) fn question_card<V: CardHost>(
                         .flex_none()
                         .items_center()
                         .gap(cpx(7.))
-                        .text_size(cpx(13.))
+                        .text_size(cpx(step))
                         .text_color(p.mu)
                         .child(logo)
                         .child(t!("Claude asks")),
@@ -1530,7 +1549,7 @@ pub(super) fn question_card<V: CardHost>(
                     )
                 }),
         )
-        .child(div().text_size(cpx(12.)).text_color(fa).child(format!(
+        .child(div().text_size(cpx(note)).text_color(fa).child(format!(
             "{}{}",
             if n > 1 {
                 t!("{at} of {n}", at = at + 1, n = n)
@@ -1547,7 +1566,7 @@ pub(super) fn question_card<V: CardHost>(
             div()
                 .mt(cpx(4.))
                 .mb(cpx(12.))
-                .text_size(cpx(16.))
+                .text_size(cpx(super::prefs::chat_size(cx) + 2.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .line_height(relative(1.45))
                 .child(cur.question.clone()),
@@ -1638,7 +1657,7 @@ pub(super) fn question_card<V: CardHost>(
 
 #[cfg(test)]
 mod tests {
-    use super::pending_tool;
+    use super::{pending_tool, row_of};
     use beekumi_chat::{ChatItem, ChatThread, ToolApproval, ToolItem, ToolKind};
 
     fn asking(questions: bool) -> ChatItem {
@@ -1661,6 +1680,14 @@ mod tests {
             at: None,
             end_at: None,
         })
+    }
+
+    #[test]
+    fn a_steps_row_holds_its_line_at_every_size_and_density() {
+        assert_eq!(row_of(1., 12.), 26.);
+        assert_eq!(row_of(1., 16.), 26.);
+        assert_eq!(row_of(0.85, 12.), 26. * 0.85);
+        assert_eq!(row_of(0.85, 16.), 25.);
     }
 
     #[test]

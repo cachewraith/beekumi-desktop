@@ -343,6 +343,17 @@ impl Shell {
             .then(|| (id.clone(), t!("the focused terminal").to_string()))
     }
 
+    /// The height an open drawer takes from its chat in a pane `pane_h` tall: the one it is
+    /// being dragged to, else its own.
+    pub(super) fn drawer_takes(&self, chat: &Pane, pane_h: f32) -> f32 {
+        let dragged = self.drawer_drag.as_ref().filter(|(id, _)| id == &chat.id);
+        match (dragged, chat.drawer.filter(|d| d.open)) {
+            (Some((_, h)), Some(_)) => *h,
+            (None, Some(d)) => drawer_height(d.height.min(DRAWER_HEIGHT_SAVED_MAX as u32), pane_h),
+            (_, None) => 0.,
+        }
+    }
+
     /// The drawer under a chat, while it is open: its bar (Terminal, Stop / Force stop, kill,
     /// hide) over the shell.
     pub(super) fn drawer(
@@ -351,33 +362,26 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let saved = chat.drawer.filter(|d| d.open)?;
+        chat.drawer.filter(|d| d.open)?;
         let view = self.drawer_view(chat, cx);
         let pty = drawer_pane_id(&chat.id);
         if view.focus_handle(cx).contains_focused(window, cx) {
             self.focused = Some(chat.id.clone());
         }
         let p = pal(cx);
-        let pane_h = self
-            .pane_bounds
-            .borrow()
-            .get(&chat.id)
-            .map_or(0., |b| f32::from(b.size.height));
+        let pane_h = (self.pane_room(&chat.id, cx)).map_or(0., |r| f32::from(r.height));
         let clamp = move |h: f32| drawer_height(h.max(0.).round() as u32, pane_h);
-        let dragging = self
-            .drawer_drag
-            .as_ref()
-            .filter(|(id, _)| id == &chat.id)
-            .map(|(_, h)| *h);
-        let height = dragging.unwrap_or_else(|| {
-            drawer_height(saved.height.min(DRAWER_HEIGHT_SAVED_MAX as u32), pane_h)
-        });
+        let height = self.drawer_takes(chat, pane_h);
         let grip_focus = self
             .drawer_grips
             .entry(chat.id.clone())
             .or_insert_with(|| cx.focus_handle())
             .clone();
-        let grip_on = dragging.is_some() || grip_focus.is_focused(window);
+        let dragged = self
+            .drawer_drag
+            .as_ref()
+            .is_some_and(|(id, _)| id == &chat.id);
+        let grip_on = dragged || grip_focus.is_focused(window);
         let why = view.read(cx).ended();
         let ended = why.is_some();
         let remote = self.machine_of_pane(&pty).is_some();

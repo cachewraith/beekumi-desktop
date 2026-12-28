@@ -13,8 +13,10 @@ use crate::prefs::{Accent, ThemeName};
 
 pub const THEMES_FILE_MAX: usize = 64 * 1024;
 pub const THEMES_MAX: usize = 100;
-pub const CHAT_TEXT_MIN: u8 = 13;
+pub const CHAT_TEXT_MIN: u8 = 11;
 pub const CHAT_TEXT_MAX: u8 = 17;
+/// Where a theme sets none: a step under the sidebar's titles (13px, #306).
+pub const CHAT_TEXT_DEFAULT: u8 = 12;
 
 /// A color slot: required ones are a `String`, optional ones an `Option<String>`.
 trait Slot {
@@ -497,7 +499,7 @@ static BUILT_IN_THEMES: LazyLock<Vec<AppTheme>> = LazyLock::new(|| vec![
         ThemeStyle {
             font: Some(UiFont::System), radius: Some(ThemeRadius::Medium),
             depth: Some(ThemeDepth::Flat), border: Some(ThemeBorder::Thin),
-            chat_text_size: Some(14), layout: Some(ThemeLayout::Lane), ..Default::default()
+            layout: Some(ThemeLayout::Lane), ..Default::default()
         },
         [
             "#000000", "#000000", "#111111", "#1e1e1e",
@@ -518,7 +520,7 @@ static BUILT_IN_THEMES: LazyLock<Vec<AppTheme>> = LazyLock::new(|| vec![
         ThemeStyle {
             font: Some(UiFont::System), radius: Some(ThemeRadius::Medium),
             depth: Some(ThemeDepth::Flat), border: Some(ThemeBorder::Thin),
-            chat_text_size: Some(14), layout: Some(ThemeLayout::Lane), ..Default::default()
+            layout: Some(ThemeLayout::Lane), ..Default::default()
         },
         [
             "#fcfcfc", "#fafafa", "#ffffff", "#f4f4f5",
@@ -678,7 +680,7 @@ static BUILT_IN_THEMES: LazyLock<Vec<AppTheme>> = LazyLock::new(|| vec![
         "midnight", "Midnight", ThemeName::Dark,
         ThemeStyle {
             font: Some(UiFont::System), depth: Some(ThemeDepth::Flat),
-            density: Some(ThemeDensity::Compact), chat_text_size: Some(14), ..Default::default()
+            density: Some(ThemeDensity::Compact), ..Default::default()
         },
         [
             "#0f1420", "#0b0f19", "#151b29", "#1b2333",
@@ -698,7 +700,7 @@ static BUILT_IN_THEMES: LazyLock<Vec<AppTheme>> = LazyLock::new(|| vec![
         "clay", "Clay", ThemeName::Dark,
         ThemeStyle {
             depth: Some(ThemeDepth::Deep), density: Some(ThemeDensity::Spacious),
-            chat_text_size: Some(15), frame_gradient: Some(true), ..Default::default()
+            frame_gradient: Some(true), ..Default::default()
         },
         [
             "#1f1b18", "#191613", "#26211d", "#2e2823",
@@ -738,7 +740,7 @@ static BUILT_IN_THEMES: LazyLock<Vec<AppTheme>> = LazyLock::new(|| vec![
         "paper", "Paper", ThemeName::Light,
         ThemeStyle {
             border: Some(ThemeBorder::Thick), depth: Some(ThemeDepth::Flat),
-            mono_font: Some(MonoFont::IbmPlexMono), chat_text_size: Some(15), ..Default::default()
+            mono_font: Some(MonoFont::IbmPlexMono), ..Default::default()
         },
         [
             "#fbf8f1", "#f3eee3", "#fffdf8", "#ece5d6",
@@ -999,7 +1001,7 @@ fn shadows(depth: ThemeDepth, mode: ThemeName) -> [&'static str; 2] {
 pub fn style_vars(t: &ThemeFile) -> ThemeVars {
     let s = t.style.clone().unwrap_or_default();
     let [card, pop] = shadows(s.depth.unwrap_or(ThemeDepth::Soft), t.mode);
-    let chat = s.chat_text_size.map_or(14.5, f64::from);
+    let chat = s.chat_text_size.unwrap_or(CHAT_TEXT_DEFAULT);
     let frame = if s.frame_gradient == Some(true) {
         let pct = if t.mode == ThemeName::Dark { 10 } else { 7 };
         format!(

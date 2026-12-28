@@ -679,7 +679,7 @@ impl ChatView {
                 .items_center()
                 .gap(cpx(5.))
                 .rounded(crate::tokens::radius(crate::tokens::R2))
-                .text_size(cpx(13.))
+                .text_size(cpx(super::prefs::chip_size(cx)))
                 .cursor_pointer()
                 .hover(|s| {
                     s.text_color(if danger {

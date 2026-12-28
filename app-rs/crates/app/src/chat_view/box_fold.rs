@@ -134,13 +134,22 @@ fn measure(cell: Rc<Cell<f32>>) -> impl IntoElement {
 }
 
 impl ChatView {
-    /// Once a frame, before the box is built: heads for folded or open. A chat that was not
-    /// drawn the frame before (just opened, switched to, back from another page) is there at
-    /// once.
-    pub(super) fn step_box(&mut self, folded: bool, window: &mut Window, cx: &mut Context<Self>) {
+    /// Once a frame: a chat that was not drawn the frame before (just opened, switched to, back
+    /// from another page) is there at once, with nothing in it on its way (#310).
+    pub(super) fn step_fresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mut fresh = false;
-        let key = SharedString::from(format!("box-fold-{}", self.pane_id));
+        let key = SharedString::from(format!("fresh-{}", self.pane_id));
         window.use_keyed_state(key, cx, |_, _| fresh = true);
+        self.came_back = fresh;
+        if let Some((side, _)) = self.side.as_ref().filter(|_| fresh) {
+            side.update(cx, |s, _| s.came_back = true);
+        }
+    }
+
+    /// Once a frame, before the box is built: heads for folded or open. In a layout that just
+    /// changed it is there at once (#310); it moves when only the focus does.
+    pub(super) fn step_box(&mut self, folded: bool, window: &mut Window) {
+        let still = self.came_back || std::mem::take(&mut self.relaid);
         let (now, to) = (Instant::now(), if folded { 0. } else { 1. });
         let dur = crate::motion::ms(BOX_MS).unwrap_or_default();
         // The chips' lists go with their chips, moving or not.
@@ -150,7 +159,7 @@ impl ChatView {
             self.x.close_later();
         }
         let tween = match self.box_fold.tween {
-            Some(mut t) if !fresh && !dur.is_zero() => {
+            Some(mut t) if !still && !dur.is_zero() => {
                 t.aim(to, now, dur);
                 t
             }
@@ -184,8 +193,8 @@ impl ChatView {
     }
 
     /// The text on the way: room on its right for the buttons beside it, and the first
-    /// screen's taller box grown with it (`textarea` lines are 1.25rem).
-    pub(super) fn fold_text(&self, text: Div, window: &Window) -> Div {
+    /// screen's taller box grown with it.
+    pub(super) fn fold_text(&self, text: Div, window: &Window, cx: &App) -> Div {
         let f = self.fold();
         if !f.moving() {
             return text.child(measure(self.box_fold.text_h.clone()));
@@ -196,7 +205,11 @@ impl ChatView {
         let beside = n * BTN * crate::tokens::zoom() + (n - 1.) * gap + gap;
         let room = row_room(f.p, self.box_fold.row_h.get());
         let (top, _, _) = overlap(f.p, self.box_fold.text_h.get(), room, gap);
-        let extra = if self.first.tall { 2. * 1.25 * rem } else { 0. };
+        let extra = if self.first.tall {
+            2. * f32::from(super::md_box::line(cx))
+        } else {
+            0.
+        };
         // The wrapper is measured as clipped, so the clip goes around the text alone.
         div()
             .relative()

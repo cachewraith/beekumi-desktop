@@ -67,7 +67,7 @@ of being applied.
 |---|---|---|
 | `font` | `Geist`, `System`, `Inter`, `IBM Plex Sans`, `Source Sans 3`, `Noto Sans` | `Geist` |
 | `monoFont` | `JetBrains Mono`, `System`, `IBM Plex Mono`, `Fira Code`, `Cascadia Code` | `JetBrains Mono` |
-| `chatTextSize` | whole number 13–17 (px) | 14.5 |
+| `chatTextSize` | whole number 11–17 (px) | 12 |
 | `radius` | `small`, `medium`, `large` (scales every rounded corner) | `medium` |
 | `border` | `thin` (1px), `thick` (1.5px) on the main cards | `thin` |
 | `depth` | `flat`, `soft`, `deep` shadows on cards, menus and dialogs | `soft` |

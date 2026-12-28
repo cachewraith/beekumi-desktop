@@ -3,7 +3,7 @@
 //! mint and blinking while it runs, hollow stopped), and "4 earlier steps" as a hollow node that
 //! opens the run. The chat and its side chat draw it.
 
-use super::cards::CardHost as _;
+use super::cards::{step_h, CardHost as _};
 use super::steps::{RowPlan, RunHead};
 use super::ChatView;
 use crate::tokens::cpx;
@@ -54,11 +54,6 @@ pub(super) fn spine(zoom: f32, scale: f32, height: f32, dot: f32) -> Spine {
     }
 }
 
-/// A step's row height at the chosen density (CSS px).
-fn row_h(cx: &App) -> f32 {
-    super::cards::STEP_H * crate::theme::density(cx)
-}
-
 /// A row of a run on its timeline: the gutter with the line and the step's dot. `key` keeps
 /// the blinking dots of a chat and its side chat apart. `mid`, where the dot sits below the
 /// row's top (CSS px) when the row isn't a step's line.
@@ -86,7 +81,7 @@ pub(super) fn on_timeline(
         _ => (theme.input, 4., false),
     };
     let hollow = size == 7.;
-    let height = mid.map_or_else(|| row_h(cx), |m| m * 2.);
+    let height = mid.map_or_else(|| step_h(cx), |m| m * 2.);
     let s = spine(crate::tokens::zoom(), scale, height, size);
     let line_top = if plan.cont { 0. } else { s.mid };
     let line = div()
@@ -173,21 +168,21 @@ impl ChatView {
                 StyledText::new(text).with_highlights(vec![red])
             })
         };
-        let node = spine(crate::tokens::zoom(), scale, row_h(cx), 7.);
+        let node = spine(crate::tokens::zoom(), scale, step_h(cx), 7.);
         div()
             .id(SharedString::from(format!("runl-{id}")))
             .role(Role::Button)
             .aria_label(h.label.clone())
             .aria_expanded(h.open)
             .relative()
-            .h(cpx(row_h(cx)))
+            .h(cpx(step_h(cx)))
             .pl(cpx(RUN_PAD))
             .pr(cpx(super::cards::STEP_PAD))
             .flex()
             .items_center()
             .gap(cpx(8.))
             .rounded(crate::tokens::radius(crate::tokens::R2))
-            .text_size(cpx(13.))
+            .text_size(cpx(super::prefs::step_size(cx)))
             .text_color(if h.open {
                 theme.foreground
             } else {
@@ -237,7 +232,7 @@ impl ChatView {
                     div()
                         .flex_none()
                         .ml(cpx(4.))
-                        .text_size(cpx(12.))
+                        .text_size(cpx(super::prefs::note_size(cx)))
                         .text_color(fa)
                         .font_features(FontFeatures(std::sync::Arc::new(vec![("tnum".into(), 1)])))
                         .child(beekumi_chat::present::format_duration(h.ms as f64)),

@@ -113,7 +113,7 @@ pub struct ChatColors {
     pub code_block: Hsla,
     pub faint: Hsla,
     pub working: Hsla,
-    /// `--chat-size`: the theme's answer text size (14.5px unless the theme sets one).
+    /// `--chat-size`: the theme's answer text size (12px unless the theme sets one).
     pub text_size: f32,
 }
 
@@ -281,7 +281,7 @@ pub fn chat_colors(cx: &App) -> ChatColors {
             code_block: cx.theme().secondary,
             faint: cx.theme().muted_foreground.opacity(0.72),
             working: cx.theme().success,
-            text_size: 14.5,
+            text_size: f32::from(beekumi_themes::CHAT_TEXT_DEFAULT),
         })
 }
 

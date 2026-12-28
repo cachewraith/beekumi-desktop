@@ -460,7 +460,7 @@ impl ChatView {
                 .items_center()
                 .gap(cpx(6.))
                 .rounded(crate::tokens::radius(crate::tokens::R2))
-                .text_size(cpx(13.))
+                .text_size(cpx(super::prefs::chip_size(cx)))
                 .cursor_pointer()
                 .text_color(theme.foreground)
                 .child(super::pickers::chip_fill(open, cx))

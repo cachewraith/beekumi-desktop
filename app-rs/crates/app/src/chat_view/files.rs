@@ -333,7 +333,7 @@ impl ChatView {
                 .flex()
                 .gap_1()
                 .font_family(mono.clone())
-                .text_size(cpx(12.))
+                .text_size(cpx(super::prefs::code_size(cx)))
                 .when(add > 0, |d| {
                     d.child(div().text_color(ink.add).child(format!("+{add}")))
                 })
@@ -435,7 +435,7 @@ impl ChatView {
                 .mb(cpx(6.))
                 .flex()
                 .flex_col()
-                .text_size(cpx(12.))
+                .text_size(cpx(super::prefs::note_size(cx)))
                 .text_color(theme.muted_foreground)
                 .child(div().flex().items_center().gap_3().child(sum).child(go))
                 .children(crate::motion::reveal(fold, open, move || {

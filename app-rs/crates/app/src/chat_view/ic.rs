@@ -22,10 +22,10 @@ pub(super) fn chevron(key: String, open: bool, size: f32, color: Hsla) -> AnyEle
 }
 
 /// Markdown as `.md` in chat.css (with parts.css/refresh.css over it): tables are hairlines
-/// between rows on no fill, a 13px `--fa` header and no frame or column lines; headings one
-/// level down (`#` = 17px, `##` = 15.5px, the rest 14px, semibold); 10px between paragraphs;
-/// code blocks on `--code-bg` with no border, radius 10, 12px 14px under a 30px head, 12.5px
-/// (Settings → Code text size) at 1.55, 1.2 for box-drawing diagrams (`.md-code.diagram`)
+/// between rows on no fill, a `--fa` header and no frame or column lines; headings one level
+/// down (`#` 2.5px over the text, `##` 1px, the rest its size, semibold); 10px between
+/// paragraphs; code blocks on `--code-bg` with no border, radius 10, 12px 14px under a 30px
+/// head, at 1.55, 1.2 for box-drawing diagrams (`.md-code.diagram`); sizes from `prefs.rs`
 /// (gpui-component draws a filled, framed grid and big headings; its defaults are taken from
 /// the theme once at start, so the look is set per text view).
 pub(super) fn md_style(diagram: bool, cx: &App) -> gpui_kit::component::text::TextViewStyle {
@@ -35,15 +35,15 @@ pub(super) fn md_style(diagram: bool, cx: &App) -> gpui_kit::component::text::Te
     let table_head = StyleRefinement::default()
         .bg(clear)
         .text_color(fa)
-        .text_size(cpx(13.))
+        .text_size(cpx(super::prefs::step_size(cx)))
         .font_weight(FontWeight::MEDIUM);
-    // `.md-table th, td`: 8px 14px 8px 0, 13px.
+    // `.md-table th, td`: 8px 14px 8px 0.
     let table_cell = StyleRefinement::default()
         .border_color(clear)
         .pl(px(0.))
         .pr(cpx(14.))
         .py(cpx(8.))
-        .text_size(cpx(13.));
+        .text_size(cpx(super::prefs::step_size(cx)));
     // Long lines wrap whatever Settings → Wrap long code lines says: gpui-base lays a code
     // block's text out at the block's width, so unwrapped text would be cut, not scroll (#242).
     let code_block = StyleRefinement::default()
@@ -53,8 +53,9 @@ pub(super) fn md_style(diagram: bool, cx: &App) -> gpui_kit::component::text::Te
         .px(cpx(14.))
         .pt(cpx(30. + 12.))
         .pb(cpx(12.))
-        .text_size(cpx(code_size(12.5)))
+        .text_size(cpx(super::prefs::code_size(cx)))
         .line_height(relative(if diagram { 1.2 } else { 1.55 }));
+    let text = super::prefs::chat_size(cx);
     gpui_kit::component::text::TextViewStyle {
         table,
         table_head,
@@ -63,10 +64,10 @@ pub(super) fn md_style(diagram: bool, cx: &App) -> gpui_kit::component::text::Te
         paragraph_gap: rems(10. / 16.),
         ..Default::default()
     }
-    .heading_font_size(|level, _| match level {
-        1 => cpx(17.),
-        2 => cpx(15.5),
-        _ => cpx(14.),
+    .heading_font_size(move |level, _| match level {
+        1 => cpx(text + 2.5),
+        2 => cpx(text + 1.),
+        _ => cpx(text),
     })
 }
 
