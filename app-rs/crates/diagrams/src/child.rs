@@ -314,7 +314,7 @@ mod tests {
         assert!(read_drawn(&mut [9u8, 0, 0, 0, 1].as_slice()).is_err());
     }
 
-    /// A child that hangs, crashes, prints rubbish or prints for ever; then one that can't start.
+    /// A child that hangs, crashes, prints rubbish or prints for ever.
     #[cfg(unix)]
     #[test]
     fn a_child_gone_wrong_is_ended_and_the_next_picture_gets_a_new_one() {
@@ -356,6 +356,11 @@ mod tests {
                 assert!(!alive.success(), "{does}: {pid} is still there");
             }
         }
+    }
+
+    #[test]
+    fn a_child_that_cannot_start_is_said() {
+        let tmp = tempfile::tempdir().unwrap();
         let gone = tmp.path().join("no such program");
         let painter = Painter::new(gone);
         let (send, got) = mpsc::channel();
