@@ -10,8 +10,8 @@ permissions:
   contents: read
 
 env:
-  OLD: 2.21.0
-  NEW: 2.22.0
+  OLD: 2.22.0
+  NEW: 2.23.0
   BASE: https://github.com/cachewraith/wraithgrid/releases/download
 
 jobs:
