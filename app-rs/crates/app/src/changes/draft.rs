@@ -13,10 +13,10 @@ use beekumi_chat::TurnUsage;
 use beekumi_git::draft::{
     commit_input, draft_prompt, pr_input, read_draft, DraftField, DraftKind, DraftText,
 };
-use beekumi_git::GitCli;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use super::repos::Reader;
 use super::ui::{self, z, Btn, Pal};
 use super::ChangesPanel;
 use crate::shell::draft::DraftJob;
@@ -117,13 +117,14 @@ struct Drafted {
 /// Reads the changes, asks the agent and reads its answer (blocking).
 fn write(
     kind: DraftKind,
+    reader: Reader,
     cwd: PathBuf,
     files: Option<Vec<String>>,
     base: String,
     job: DraftJob,
     stop: &AtomicBool,
 ) -> Result<Drafted, OneOffError> {
-    let git = GitCli::default();
+    let git = reader.git().map_err(OneOffError::Failed)?;
     let input = match kind {
         DraftKind::Commit => commit_input(&git, &cwd, files.as_deref()),
         DraftKind::Pr => pr_input(&git, &cwd, &base),
@@ -204,7 +205,8 @@ impl ChangesPanel {
             }
         };
         let (who, account) = (job.who.clone(), job.account.clone());
-        let (cwd, files) = (self.cwd.clone(), self.commit_list());
+        let (cwd, files) = (self.act_dir().to_path_buf(), self.commit_list());
+        let reader = Reader::of(self.act_at());
         let base = self
             .foot
             .pr
@@ -225,7 +227,7 @@ impl ChangesPanel {
         // A thread of its own: it waits for the agent, up to minutes.
         let (tx, rx) = futures::channel::oneshot::channel();
         std::thread::spawn(move || {
-            let _ = tx.send(write(kind, cwd, files, base, job, &stop));
+            let _ = tx.send(write(kind, reader, cwd, files, base, job, &stop));
         });
         let handle = window.window_handle();
         cx.spawn(async move |this, cx| {

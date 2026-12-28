@@ -146,10 +146,10 @@ pub fn actions_job(url: &str, repo: &str) -> Option<u64> {
 
 /// A step that failed, with when it ran (seconds, `2026-12-23T01:25:23`).
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Step {
-    name: String,
-    from: String,
-    to: String,
+pub struct Step {
+    pub name: String,
+    pub from: String,
+    pub to: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -237,6 +237,16 @@ fn log_end(raw: &str, failed: &[Step], lines_max: usize, chars_max: usize) -> (S
         });
     }
     (parts.join("\n\n"), cut)
+}
+
+/// The end of a log as a server keeps it: `time text` lines, without the job and step gh adds.
+pub fn plain_log_end(raw: &str, failed: &[Step], chars_max: usize) -> FailedLog {
+    let lines: Vec<String> = raw.lines().map(|l| format!("\t\t{l}")).collect();
+    let (text, cut) = log_end(&lines.join("\n"), failed, LOG_LINES_MAX, chars_max);
+    if text.is_empty() {
+        return FailedLog::Unread("it is empty.".into());
+    }
+    FailedLog::End { text, cut }
 }
 
 /// A step's lines: those gh names it on, else those from when it ran.
@@ -367,15 +377,8 @@ pub fn about_pr(pr: &PrView) -> String {
     format!("pull request #{} ({} into {})", pr.number, pr.head, pr.base)
 }
 
-/// Reads what failed in `checks` (those of `pr` that did) and writes the agent's message, or
-/// says why gh can't be asked. `gh` should keep [`LOG_BUFFER`] bytes.
-pub fn fix_checks(
-    run: &dyn GitRunner,
-    gh: &dyn GitRunner,
-    cwd: &Path,
-    pr: &PrView,
-    checks: &[PrCheck],
-) -> Result<Result<FixMessage, GhState>, String> {
+/// Those of `checks` that failed; an error when none did.
+fn failed_of(checks: &[PrCheck]) -> Result<Vec<&PrCheck>, String> {
     let failed: Vec<&PrCheck> = checks
         .iter()
         .filter(|c| c.state == CheckState::Fail)
@@ -383,19 +386,24 @@ pub fn fix_checks(
     if failed.is_empty() {
         return Err(t!("No check has failed.").into());
     }
-    let repo = match gh_repo(run, gh, cwd)? {
-        Ok(repo) => pr.repo().map_or(repo, String::from),
-        Err(state) => return Ok(Err(state)),
-    };
+    Ok(failed)
+}
+
+/// The agent's message about those of `checks` (of `pr`) that failed. `has_log`: whether a check
+/// is a job whose log can be asked for; `read` asks, for at most so many characters of it.
+pub fn fix_message(
+    pr: &PrView,
+    checks: &[PrCheck],
+    has_log: impl Fn(&PrCheck) -> bool,
+    read: impl Fn(&PrCheck, usize) -> FailedCheck,
+) -> Result<FixMessage, String> {
+    let failed = failed_of(checks)?;
     let chars_max = LOG_CHARS_MAX.min(LOGS_CHARS_MAX / failed.len().min(LOGS_READ_MAX));
     let mut asked = 0;
     let read: Vec<FailedCheck> = failed
         .iter()
         .map(|c| {
-            let is_job = c
-                .url
-                .as_deref()
-                .is_some_and(|u| actions_job(u, &repo).is_some());
+            let is_job = has_log(c);
             asked += usize::from(is_job);
             if is_job && asked > LOGS_READ_MAX {
                 return FailedCheck {
@@ -407,7 +415,7 @@ pub fn fix_checks(
                     ..FailedCheck::default()
                 };
             }
-            read_failed(gh, cwd, &repo, c, chars_max)
+            read(c, chars_max)
         })
         .collect();
     let notes = read
@@ -421,10 +429,32 @@ pub fn fix_checks(
             FailedLog::End { .. } => None,
         })
         .collect();
-    Ok(Ok(FixMessage {
+    Ok(FixMessage {
         text: failed_checks_message(&about_pr(pr), &read),
         notes,
-    }))
+    })
+}
+
+/// Reads what failed in `checks` (those of `pr` that did) and writes the agent's message, or
+/// says why gh can't be asked. `gh` should keep [`LOG_BUFFER`] bytes.
+pub fn fix_checks(
+    run: &dyn GitRunner,
+    gh: &dyn GitRunner,
+    cwd: &Path,
+    pr: &PrView,
+    checks: &[PrCheck],
+) -> Result<Result<FixMessage, GhState>, String> {
+    failed_of(checks)?;
+    let repo = match gh_repo(run, gh, cwd)? {
+        Ok(repo) => pr.repo().map_or(repo, String::from),
+        Err(state) => return Ok(Err(state)),
+    };
+    let is_job = |c: &PrCheck| {
+        let url = c.url.as_deref();
+        url.is_some_and(|u| actions_job(u, &repo).is_some())
+    };
+    let read = |c: &PrCheck, chars_max| read_failed(gh, cwd, &repo, c, chars_max);
+    fix_message(pr, checks, is_job, read).map(Ok)
 }
 
 #[cfg(test)]

@@ -175,7 +175,7 @@ pub(super) fn attach_chip(
         .py(cpx(3.))
         .rounded(crate::tokens::r2())
         .bg(p.fill)
-        .text_size(cpx(12.))
+        .text_size(cpx(super::prefs::note_size(cx)))
         .text_color(p.mu)
         .tooltip(move |window, cx| crate::tooltip::tip(tip.clone()).build(window, cx))
         .child(super::ic::ic(icon, 11., p.mu))
@@ -528,7 +528,7 @@ impl ChatView {
                 .px(cpx(8.))
                 .rounded(crate::tokens::r2())
                 .bg(crate::page::pal(cx).fill)
-                .text_size(cpx(12.))
+                .text_size(cpx(super::prefs::note_size(cx)))
                 .line_height(relative(1.5))
                 .text_color(crate::page::pal(cx).mu)
                 .child(text.clone())
@@ -1182,11 +1182,11 @@ impl ChatView {
                     .aria_label(t!("Thought process"))
                     .aria_expanded(open)
                     // One of the steps' own rows.
-                    .h(cpx(super::cards::STEP_H * crate::theme::density(cx)))
+                    .h(cpx(super::cards::step_h(cx)))
                     .mx(cpx(-super::cards::STEP_PAD))
                     .px(cpx(super::cards::STEP_PAD))
                     .rounded(crate::tokens::radius(crate::tokens::R2))
-                    .text_size(cpx(13.))
+                    .text_size(cpx(super::prefs::step_size(cx)))
                     .text_color(fa)
                     .cursor_pointer()
                     .flex()
@@ -1220,7 +1220,7 @@ impl ChatView {
                         .pl(cpx(12.))
                         .border_l_2()
                         .border_color(border)
-                        .text_size(cpx(13.))
+                        .text_size(cpx(super::prefs::step_size(cx)))
                         .line_height(relative(1.55))
                         .text_color(fa)
                         .children(body)
@@ -1253,7 +1253,7 @@ impl ChatView {
             .flex()
             .items_center()
             .gap_2()
-            .text_xs()
+            .text_size(cpx(super::prefs::note_size(cx)))
             .text_color(theme.muted_foreground)
             .child(div().flex_1().h(px(1.)).bg(theme.border))
             .when(!to_cli.is_empty(), |d| {
@@ -1283,7 +1283,7 @@ impl ChatView {
                         .role(Role::Button)
                         .aria_label(t!("Handoff from {from}", from = from))
                         .aria_expanded(open)
-                        .text_xs()
+                        .text_size(cpx(super::prefs::note_size(cx)))
                         .text_color(theme.muted_foreground)
                         .cursor_pointer()
                         .flex()
@@ -1311,7 +1311,7 @@ impl ChatView {
                             .rounded(crate::tokens::r2())
                             .border_1()
                             .border_color(border)
-                            .text_xs()
+                            .text_size(cpx(super::prefs::note_size(cx)))
                             .font_family(mono)
                             .child(self.carried_text(id, text, cx))
                     })
@@ -1365,7 +1365,7 @@ impl ChatView {
             .bg(working.opacity(0.05))
             .flex()
             .flex_col()
-            .text_size(cpx(13.))
+            .text_size(cpx(super::prefs::step_size(cx)))
             .child(
                 // `.cb-head`: the ring, the count, and the hint at the right.
                 div()
@@ -1382,7 +1382,7 @@ impl ChatView {
                     .child(
                         div()
                             .ml_auto()
-                            .text_size(cpx(12.))
+                            .text_size(cpx(super::prefs::note_size(cx)))
                             .text_color(p.fa)
                             .child(t!("it reports back when done")),
                     ),
@@ -1426,7 +1426,7 @@ impl ChatView {
                     .child(
                         div()
                             .flex_none()
-                            .text_size(cpx(12.))
+                            .text_size(cpx(super::prefs::note_size(cx)))
                             .text_color(p.fa)
                             .font_features(tabular.clone())
                             .child(format_duration((now - t.since).max(0) as f64)),

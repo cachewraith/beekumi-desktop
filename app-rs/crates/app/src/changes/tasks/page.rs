@@ -14,13 +14,14 @@ use beekumi_tasks::{branch, chats_of, checklist, ChatState, Comment, Row, Task a
 use super::super::ui::{self, z, Btn, Pal};
 use super::super::{now_ms, ChangesPanel};
 use super::list::{kinds, nothing, ring_mark};
-use super::{state_ink, Slot};
+use super::{state_ink, Item, Slot};
 use crate::a11y::A11y as _;
 use crate::page::Btn as Kind;
 use crate::tokens::r2;
 
 impl ChangesPanel {
-    pub(super) fn task_page(&mut self, row: &Row, p: &Pal, cx: &mut Context<Self>) -> Div {
+    pub(super) fn task_page(&mut self, item: &Item, p: &Pal, cx: &mut Context<Self>) -> Div {
+        let (row, repo) = (&item.row, item.repo.as_deref());
         let issue = self.tasks.issue.value.clone();
         // The list's row until the issue is read, and its time after that: GitHub's page of an
         // issue doesn't ask for it.
@@ -33,7 +34,7 @@ impl ChangesPanel {
         if now.url.is_empty() {
             now.url = row.url.clone();
         }
-        let head = self.page_bar(&now, p, cx);
+        let head = self.page_bar(&now, repo, p, cx);
         let body = match &issue {
             None => bones(p),
             Some(Err(e)) => nothing(t!("Can’t read {key}", key = now.key.clone()), e.clone(), p)
@@ -78,7 +79,7 @@ impl ChangesPanel {
             .child(facts(&now, author, p, cx))
             .children(done.map(|(done, all)| progress(done, all, p)))
             .child(div().mt(z(16.)).child(body));
-        let bar = self.start_bar(&now, read, p, cx);
+        let bar = self.start_bar(&now, repo, read, p, cx);
         div()
             .track_focus(&self.tasks.page_focus)
             .flex()
@@ -99,13 +100,14 @@ impl ChangesPanel {
     }
 
     /// Back, the issue before, the next one, and its page on the web.
-    fn page_bar(&mut self, row: &Row, p: &Pal, cx: &mut Context<Self>) -> Div {
-        let shown = self.tasks.shown(cx);
-        let all: Vec<Row> = shown.in_chat.into_iter().chain(shown.rest).collect();
-        let at = (all.iter()).position(|r| r.source == row.source && r.key == row.key);
+    fn page_bar(&mut self, row: &Row, repo: Option<&str>, p: &Pal, cx: &mut Context<Self>) -> Div {
+        let all = self.listed(cx);
+        let at = (all.iter()).position(|i| {
+            (i.row.source, i.repo.as_deref()) == (row.source, repo) && i.row.key == row.key
+        });
         let before = at.and_then(|i| i.checked_sub(1)).map(|i| all[i].clone());
         let next = at.and_then(|i| all.get(i + 1)).cloned();
-        let go = |id: &'static str, icon: &str, label: &'static str, to: Option<Row>| {
+        let go = |id: &'static str, icon: &str, label: &'static str, to: Option<Item>| {
             // Also at the end of the list, where it is dim: it may have the keyboard.
             let d = ui::icon_btn(id, icon, label, to.is_some(), p).tab_ring(p.acct);
             d.when_some(to, |d, to| {
@@ -216,12 +218,13 @@ impl ChangesPanel {
     fn start_bar(
         &mut self,
         row: &Row,
+        repo: Option<&str>,
         read: Option<Issue>,
         p: &Pal,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
         let its = chats_of(row, &self.tasks.chats);
-        let (here, git) = self.can_start();
+        let (here, git) = self.can_start(repo);
         let bar = div()
             .flex_none()
             .px(z(12.))
@@ -264,6 +267,7 @@ impl ChangesPanel {
             return None;
         }
         let pane = self.pane.as_ref()?.id.clone();
+        let repo = repo.map(String::from);
         let at = self.tasks.starting.clone();
         // Until its words are read there is nothing to put in the box.
         let read = read.filter(|_| at.is_none());
@@ -271,10 +275,10 @@ impl ChangesPanel {
             ui::bar_btn(id, label, Some(icon), kind, read.is_some(), p)
                 .flex_auto()
                 .when_some(read.clone(), |d, t| {
-                    let pane = pane.clone();
+                    let (pane, repo) = (pane.clone(), repo.clone());
                     d.tab_ring(p.acct)
                         .on_click(cx.listener(move |this, _, window, cx| {
-                            this.start_chat(pane.clone(), &t, on, window, cx)
+                            this.start_chat(pane.clone(), &t, repo.clone(), on, window, cx)
                         }))
                 })
         };

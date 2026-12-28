@@ -7,6 +7,7 @@
 use beekumi_core::config::Workspace;
 use beekumi_core::types::{DIFF_WIDTH_DEFAULT, DIFF_WIDTH_MAX, DIFF_WIDTH_MIN};
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 
 use beekumi_i18n::{t, tr};
 
@@ -15,15 +16,12 @@ use super::sidebar::pal;
 use super::tabs::BAR;
 use super::*;
 use crate::changes::{Tab, TABS};
-use crate::motion::{Level, PANEL};
 use crate::plugin_panel::PluginPanel;
 use crate::tokens::{radius, FILL2, R2, TEXT_META, TEXT_UI};
 
 /// What the panes keep (CSS px): one column, and two or more side by side.
 const PANES_MIN: f32 = 420.;
 const PANES_MIN_2: f32 = 640.;
-/// How far the panel slides where it opens over the panes.
-const OVER_SLIDE: f32 = 12.;
 /// Under this the panel takes the whole width when it opens over the panes.
 const ALL_BELOW: f32 = 520.;
 /// Where the project keeps its panel (`Workspace.extra`, kept by versions that don't know it).
@@ -40,34 +38,6 @@ pub(super) struct ToolPanel {
     focus: Vec<FocusHandle>,
     /// A plugin's side panel, in this one's place while it is open (#290).
     pub(super) plugin: Option<Entity<PluginPanel>>,
-    /// Opening or closing by hand (#300): None at rest.
-    slide: Option<Level>,
-    /// This frame's part of it (0-1), the same for the panes and the panel.
-    step: Option<f32>,
-    /// Closed, and drawn until its slide is over.
-    going: Option<Going>,
-}
-
-/// The panel as it was when it closed.
-struct Going {
-    panel: Option<Entity<ChangesPanel>>,
-    plugin: Option<Entity<PluginPanel>>,
-    place: PanelPlace,
-    _let_go: Task<()>,
-}
-
-impl ToolPanel {
-    /// Over the panes' top edge while they move: their buttons pass under the pointer, and a
-    /// second click on the panel's must not close a pane.
-    pub(super) fn shield(&self) -> Option<Div> {
-        let strip = div().absolute().top_0().left_0().right_0().h(z(40.));
-        self.moving().then(|| strip.occlude())
-    }
-
-    /// The panes beside it are getting their new width: terminals wait for the end of it.
-    pub(super) fn moving(&self) -> bool {
-        self.step.is_some()
-    }
 }
 
 /// Where the panel is drawn, in window px.
@@ -110,23 +80,25 @@ fn beside(main: f32, need: f32, wanted: f32, least: f32) -> Option<f32> {
     (room >= least).then(|| wanted.clamp(least, room))
 }
 
-/// This frame's part of the slide, None at rest. Without a panel `drawn` there is nothing to
-/// slide, and nothing that would ask for the frame that ends it.
-fn slide_step(slide: &mut Option<Level>, drawn: bool) -> Option<f32> {
-    let now = slide.filter(|_| drawn).map(|l| l.now(PANEL));
-    let step = now.and_then(|(level, moving)| moving.then_some(level));
-    if step.is_none() {
-        *slide = None;
-    }
-    step
-}
-
 fn tab_named(name: &str) -> Option<Tab> {
     TABS.iter().find(|t| t.1 == name).map(|t| t.0)
 }
 
 fn saved<'a>(ws: &'a Workspace, key: &str) -> Option<&'a Value> {
     ws.extra.get(KEY)?.get(key)
+}
+
+/// The repository its panel shows, of those in the folder (#308); None: all of them.
+pub(super) fn shown_repo(ws: &Workspace) -> Option<String> {
+    Some(saved(ws, "repo")?.as_str()?.to_string())
+}
+
+/// The repositories' groups opened (true) or folded by hand, by `changes::groups::key_of`.
+pub(super) fn folded(ws: &Workspace) -> BTreeMap<String, bool> {
+    let all = saved(ws, "fold").and_then(Value::as_object);
+    (all.into_iter().flatten())
+        .filter_map(|(k, v)| Some((k.clone(), v.as_bool()?)))
+        .collect()
 }
 
 fn save(ws: &mut Workspace, key: &str, value: Value) {
@@ -203,50 +175,24 @@ impl Shell {
         })
     }
 
-    /// Before the panel opens: it slides in, from where it is if it was just closed.
-    fn slide_in(&mut self, window: &Window) {
-        if self.panel_place(window).is_none() {
-            let level = self.tool.slide.get_or_insert(Level::still(false));
-            level.turn(true, PANEL);
+    /// The width it takes from the panes, with its card's gap: they are laid out for what is left
+    /// in the same frame (#310).
+    pub(super) fn panel_takes(&self, window: &Window, cx: &App) -> Pixels {
+        let gap = if self.cards_on(cx) { cpx(8.) } else { px(0.) };
+        match self.panel_place(window) {
+            Some(place) if !place.over => px(place.width) + gap,
+            _ => px(0.),
         }
-        self.tool.going = None;
     }
 
-    /// Before the panel closes: what it shows stays drawn while it slides out.
-    fn slide_out(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Before the panel closes: the keyboard goes back to the pane it was opened from.
+    fn hand_focus_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.changes_focus(cx).contains_focused(window, cx) {
             match self.focused.clone() {
                 Some(id) => self.focus_pane_view(&id, window, cx),
                 None => window.blur(cx),
             }
         }
-        let (Some(place), Some(all)) = (self.panel_place(window), crate::motion::ms(PANEL.go))
-        else {
-            self.tool.slide = None;
-            return;
-        };
-        let level = self.tool.slide.get_or_insert(Level::still(true));
-        level.turn(false, PANEL);
-        let let_go = cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(all).await;
-            let _ = this.update(cx, |this, cx| {
-                this.tool.going = None;
-                cx.notify();
-            });
-        });
-        self.tool.going = Some(Going {
-            panel: self.changes.clone(),
-            plugin: self.tool.plugin.clone(),
-            place,
-            _let_go: let_go,
-        });
-    }
-
-    /// Once a frame, before the panes and the panel are laid out.
-    pub(super) fn step_panel(&mut self, window: &Window) {
-        let going = self.tool.going.is_some() && self.panel_fits_here();
-        let drawn = going || self.panel_place(window).is_some();
-        self.tool.step = slide_step(&mut self.tool.slide, drawn);
     }
 
     /// The panel on `cwd`, opened at the project's tab when it wasn't open there.
@@ -256,15 +202,14 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<ChangesPanel> {
-        // Opened again while it closes: the same one turns back.
-        let closing = self.tool.going.as_ref().and_then(|g| g.panel.clone());
-        self.slide_in(window);
         self.tool.over = self.panel_beside(window).is_none();
         self.tool.plugin = None;
         cx.notify();
-        let panel = self.changes.clone().or(closing);
-        if let Some(panel) = panel.filter(|p| p.read(cx).cwd() == cwd) {
-            self.changes = Some(panel.clone());
+        if let Some(panel) = self
+            .changes
+            .clone()
+            .filter(|p| p.read(cx).shown_folder() == cwd)
+        {
             return panel;
         }
         let panel = cx.new(|cx| ChangesPanel::new(cwd, window, cx));
@@ -292,12 +237,12 @@ impl Shell {
         cx.notify();
         match self.panel_place(window) {
             Some(PanelPlace { over: true, .. }) => {
-                self.slide_out(window, cx);
+                self.hand_focus_back(window, cx);
                 self.tool.over = false;
                 return;
             }
             Some(_) => {
-                self.slide_out(window, cx);
+                self.hand_focus_back(window, cx);
                 self.changes = None;
                 self.tool.plugin = None;
                 return;
@@ -329,7 +274,6 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.slide_in(window);
         let open = self.tool.plugin.as_ref();
         if open.is_none_or(|p| p.read(cx).id != id) {
             self.tool.plugin = PluginPanel::new(id, cx);
@@ -341,7 +285,7 @@ impl Shell {
     /// Back to the files and changes, or to no panel when they weren't open.
     fn close_plugin_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.changes.is_none() {
-            self.slide_out(window, cx);
+            self.hand_focus_back(window, cx);
         }
         self.tool.plugin = None;
         self.tool.over &= self.changes.is_some();
@@ -457,7 +401,7 @@ impl Shell {
             .child(blank)
             .child(menu)
             .child(close)
-            .children(end)
+            .child(end)
             .into_any_element()
     }
 
@@ -465,7 +409,7 @@ impl Shell {
     pub(super) fn close_panel_over(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let over = self.panel_place(window).is_some_and(|p| p.over);
         if over {
-            self.slide_out(window, cx);
+            self.hand_focus_back(window, cx);
             self.tool.over = false;
             cx.notify();
         }
@@ -483,6 +427,33 @@ impl Shell {
         self.update(cx, |c| {
             if let Some(w) = c.workspaces.iter_mut().find(|w| w.id == ws) {
                 save(w, "tab", name.into());
+            }
+        });
+    }
+
+    /// The panel shows another repository of the folder `pane` is on: its project remembers it.
+    pub(crate) fn keep_repo(&mut self, pane: &str, repo: Option<String>, cx: &mut Context<Self>) {
+        self.update(cx, |c| {
+            let on = |w: &&mut Workspace| w.panes.iter().any(|p| p.id == pane);
+            if let Some(w) = c.workspaces.iter_mut().find(on) {
+                save(w, "repo", repo.into());
+            }
+        });
+    }
+
+    pub(crate) fn keep_fold(
+        &mut self,
+        pane: &str,
+        key: String,
+        open: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.update(cx, |c| {
+            let on = |w: &&mut Workspace| w.panes.iter().any(|p| p.id == pane);
+            if let Some(w) = c.workspaces.iter_mut().find(on) {
+                let mut all = folded(w);
+                all.insert(key, open);
+                save(w, "fold", json!(all));
             }
         });
     }
@@ -529,6 +500,20 @@ impl Shell {
         let menu = covers.then(|| self.menu_button(window, cx)).flatten();
         let lead = if menu.is_some() { 32. } else { 0. };
         let words = width - buttons - lead >= spelled_out.max(286.) + 50.;
+        let plugins = hub(cx).is_some_and(|h| !h.read(cx).with_panel().is_empty());
+        // Of icons the chosen one has its word, where that leaves all of them in view.
+        let named = |text: &str, size: f32| {
+            crate::fonts::width(text, size, FontWeight::MEDIUM, window) + 5.
+        };
+        let word = TABS.iter().find(|t| t.0 == now).map_or("", |t| tr(t.1));
+        let count = if changed > 0 {
+            named(&changed.to_string(), TEXT_META)
+        } else {
+            0.
+        };
+        let taken = 28. * TABS.len() as f32 + named(word, TEXT_UI) + 4. + count;
+        let ends = 16. + lead + buttons + 30. + if plugins { 30. } else { 0. };
+        let named = taken + ends <= width;
         if self.tool.focus.is_empty() {
             self.tool.focus = TABS.iter().map(|_| cx.focus_handle()).collect();
         }
@@ -541,7 +526,7 @@ impl Shell {
                 None => name.to_string(),
             };
             let tip = SharedString::from(name);
-            let spelled = words || on;
+            let spelled = words || (on && named);
             div()
                 .id(SharedString::from(format!("tool-tab-{word}")))
                 .role(Role::Tab)
@@ -608,7 +593,6 @@ impl Shell {
             .items_center()
             .children(tabs.collect::<Vec<_>>());
         let blank = self.drag_area(div().id("tool-blank").flex_1().min_w(px(0.)).h_full());
-        let plugins = hub(cx).is_some_and(|h| !h.read(cx).with_panel().is_empty());
         let plugins = plugins.then(|| {
             self.bar_btn(
                 "tool-plugins".into(),
@@ -635,7 +619,7 @@ impl Shell {
             .child(list)
             .child(blank)
             .children(plugins)
-            .children(end)
+            .child(end)
             .into_any_element()
     }
 
@@ -646,15 +630,8 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let open = self.panel_place(window);
-        let (place, panel, plugin) = match (open, &self.tool.going) {
-            (Some(place), _) => (place, self.changes.clone(), self.tool.plugin.clone()),
-            // Closed, but not another page's: the panes it slides away from are still there.
-            (None, Some(g)) if self.tool.moving() && self.panel_fits_here() => {
-                (g.place, g.panel.clone(), g.plugin.clone())
-            }
-            _ => return None,
-        };
+        let place = self.panel_place(window)?;
+        let (panel, plugin) = (self.changes.clone(), self.tool.plugin.clone());
         let scale = self.zoom_scale();
         let (tabs, body) = if let Some(plugin) = plugin {
             let head = self.plugin_head(&plugin, place.covers, window, cx);
@@ -667,8 +644,10 @@ impl Shell {
             let prefs = crate::changes::Prefs::from(&self.config().settings.prefs);
             let shell = cx.entity().downgrade();
             let chats = self.issue_chats();
+            let working = self.working_dirs();
             panel.update(cx, |p, cx| {
                 p.follow(pane, prefs, shell, cx);
+                p.set_working(&working, cx);
                 p.set_issue_chats(chats, cx);
             });
             let tabs = self.tool_tabs(&panel, place.width / scale, place.covers, window, cx);
@@ -789,23 +768,7 @@ impl Shell {
                 )
             })
             .children(edge);
-        let going = open.is_none();
-        let at = self.tool.step;
-        let el = crate::motion::inert(going, el);
-        let Some(at) = at else {
-            return Some(el.into_any_element());
-        };
-        let tick = crate::motion::keep_ticking();
-        let d = div().h_full().opacity(at).child(tick).child(el);
-        // Over the panes it fades and slides a little; beside them its edge opens and closes, the
-        // panel itself at its full width under it, so nothing in it is laid out anew.
-        let shown = if place.over {
-            d.absolute().top_0().right(px(-OVER_SLIDE * (1. - at)))
-        } else {
-            let whole = place.width + if cards { f32::from(cpx(8.)) } else { 0. };
-            d.relative().flex_none().overflow_hidden().w(px(whole * at))
-        };
-        Some(shown.into_any_element())
+        Some(el.into_any_element())
     }
 }
 
@@ -813,7 +776,7 @@ impl Shell {
 mod tests {
     use core::prelude::v1::test;
 
-    use super::{beside, columns, slide_step, tab_named, Level, PANEL, TABS};
+    use super::{beside, columns, tab_named, TABS};
     use beekumi_core::config::LayoutNode;
     use beekumi_core::layout::{group, split};
     use beekumi_core::types::SplitDir::{Col, Row};
@@ -842,19 +805,5 @@ mod tests {
             assert_eq!(tab_named(word), Some(tab));
         }
         assert_eq!(tab_named("Gone"), None);
-    }
-
-    #[test]
-    fn nothing_slides_without_a_panel() {
-        // At rest there is no part of it left to draw.
-        let mut slide = Some(Level::still(true));
-        assert_eq!(slide_step(&mut slide, true), None);
-        assert!(slide.is_none());
-        // Opened with Settings in front, or in an empty project.
-        let mut level = Level::still(false);
-        level.turn(true, PANEL);
-        let mut slide = Some(level);
-        assert_eq!(slide_step(&mut slide, false), None);
-        assert!(slide.is_none());
     }
 }

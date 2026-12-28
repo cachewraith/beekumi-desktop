@@ -9,7 +9,7 @@ use beekumi_secrets::Secret;
 use serde_json::{json, Value};
 
 use crate::adf::{adf, wiki};
-use crate::http::{common, Fail, Http, Request, Response};
+use crate::http::{common, Fail, Http, Request, Response, JSON_MAX};
 use crate::{
     checked_key, issue_key, line, text, title, when, Comment, Filter, Move, Query, Row, Service,
     Stage, Status, Task, Tracker, BODY_MAX, COMMENTS_MAX, NAME_MAX, ROWS,
@@ -59,6 +59,8 @@ impl Jira {
             url: &format!("{}/rest/api/{v}/{path}", self.base),
             auth: &self.auth,
             body: body.map(|b| b.to_string()),
+            verb: None,
+            max: JSON_MAX,
         })
         .map_err(Fail::Network)?;
         if let Some(f) = common(&r) {

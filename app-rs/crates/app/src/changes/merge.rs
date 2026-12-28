@@ -12,11 +12,12 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use beekumi_git::{
-    can_merge_later, merge_block, merge_question, pr_step, pr_view, pr_work, GitCli, MergeAsk,
-    MergeFacts, MergeMethod, PrLookup, PrStep, PrView, PrWork,
+    can_merge_later, merge_block, merge_question, MergeAsk, MergeFacts, MergeMethod, PrLookup,
+    PrStep, PrView, PrWork,
 };
 
-use super::review::{fetch, gh, section};
+use super::repos::Reader;
+use super::review::{fetch, section};
 use super::ui::{self, z, Btn, Pal};
 use super::{ChangesPanel, Load};
 
@@ -71,22 +72,21 @@ fn work_slot(p: &mut ChangesPanel) -> &mut Option<Work> {
 }
 
 /// The branch's pull request, remembered for the sidebar's cards (#266).
-pub(super) fn read_pr(cwd: &Path) -> Result<PrLookup, String> {
-    let found = pr_view(&GitCli::default(), &gh(), cwd);
+pub(super) fn read_pr(reader: &Reader, cwd: &Path) -> Result<PrLookup, String> {
+    let found = crate::forge::of(reader.git()?, cwd).and_then(|f| f.pr_view(cwd));
     if let Ok(PrLookup { pr: Some(pr), .. }) = &found {
         super::footer::remember_pr(cwd, &pr.head, pr.number, pr.state);
     }
     found
 }
 
-fn read_work(cwd: &Path, pr: &PrView) -> Result<PrWork, String> {
-    let repo = pr.repo().ok_or(t!("gh gave no page for it."))?;
-    pr_work(&gh(), cwd, repo, pr.number)
+fn read_work(reader: &Reader, cwd: &Path, pr: &PrView) -> Result<PrWork, String> {
+    crate::forge::of(reader.git()?, cwd)?.pr_work(cwd, pr)
 }
 
 fn method_label(m: MergeMethod) -> &'static str {
     match m {
-        MergeMethod::Merge => t!("Merge commit"),
+        MergeMethod::Merge | MergeMethod::Chosen => t!("Merge commit"),
         MergeMethod::Squash => t!("Squash"),
         MergeMethod::Rebase => t!("Rebase"),
     }
@@ -94,7 +94,7 @@ fn method_label(m: MergeMethod) -> &'static str {
 
 fn confirm_label(m: MergeMethod) -> &'static str {
     match m {
-        MergeMethod::Merge => t!("Merge"),
+        MergeMethod::Merge | MergeMethod::Chosen => t!("Merge"),
         MergeMethod::Squash => t!("Squash and merge"),
         MergeMethod::Rebase => t!("Rebase and merge"),
     }
@@ -118,11 +118,18 @@ impl ChangesPanel {
             return;
         };
         let (key, pr, cwd) = (format!("{key}:{}", pr.number), pr.clone(), self.cwd.clone());
+        let reader = self.reader();
         let m = &mut self.review.merge;
         if m.work.as_ref().is_none_or(|w| w.key != key) {
             m.checks = 0;
         }
-        fetch(self, key, work_slot, move || read_work(&cwd, &pr), cx);
+        fetch(
+            self,
+            key,
+            work_slot,
+            move || read_work(&reader, &cwd, &pr),
+            cx,
+        );
         self.check_again(cx);
     }
 
@@ -156,13 +163,15 @@ impl ChangesPanel {
         let key = key.to_string();
         self.review.merge.reload += 1;
         let reload = self.review.merge.reload;
-        let cwd = self.cwd.clone();
+        let (cwd, reader) = (self.cwd.clone(), self.reader());
         cx.spawn(async move |this, cx| {
             let (pr, work) = cx
                 .background_spawn(async move {
-                    let pr = read_pr(&cwd);
+                    let pr = read_pr(&reader, &cwd);
                     let work = match &pr {
-                        Ok(PrLookup { pr: Some(pr), .. }) => Some((pr.number, read_work(&cwd, pr))),
+                        Ok(PrLookup { pr: Some(pr), .. }) => {
+                            Some((pr.number, read_work(&reader, &cwd, pr)))
+                        }
                         _ => None,
                     };
                     (pr, work)
@@ -212,10 +221,12 @@ impl ChangesPanel {
         m.asking = None;
         m.error = None;
         m.busy = Some(step.clone());
-        let (epoch, cwd) = (m.epoch, self.cwd.clone());
+        let (epoch, cwd, reader) = (m.epoch, self.cwd.clone(), self.reader());
         cx.spawn(async move |this, cx| {
             let r = cx
-                .background_spawn(async move { pr_step(&gh(), &cwd, &f.repo, f.number, &step) })
+                .background_spawn(async move {
+                    crate::forge::of(reader.git()?, &cwd)?.pr_step(&cwd, &f.repo, f.number, &step)
+                })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 let m = &mut this.review.merge;
@@ -248,7 +259,7 @@ impl ChangesPanel {
         })
     }
 
-    /// Next to Open on GitHub: Mark ready for review, and Close or Reopen.
+    /// Next to Open on GitHub (or its server): Mark ready for review, and Close or Reopen.
     pub(super) fn state_buttons(&self, p: &Pal, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Some(f) = self.review.merge.work().map(|w| &w.facts) else {
             return vec![];
@@ -275,12 +286,7 @@ impl ChangesPanel {
         let error = m.error.clone().map(|e| ui::hint(e, true, p));
         let w = match m.work.as_ref().and_then(|l| l.value.as_ref()) {
             None => {
-                let wait = ui::hint(
-                    t!("Asking GitHub about threads and merging\u{2026}"),
-                    false,
-                    p,
-                );
-                return Some(wait);
+                return Some(ui::hint(self.asking_work(), false, p));
             }
             Some(Err(e)) => {
                 let why = t!("Its threads and merge state could not be read: {e}", e = e);

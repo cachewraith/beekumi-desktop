@@ -363,5 +363,14 @@
   "That SVG is too complex to use as an icon. Save it as a PNG and add that.": "Esse SVG é complexo demais para ser usado como ícone. Salve como PNG e adicione.",
   "Starting {name}…": "Iniciando {name}…",
   "Starting {name} on {machine}…": "Iniciando {name} em {machine}…",
-  "Starting the terminal…": "Iniciando o terminal…"
+  "Starting the terminal…": "Iniciando o terminal…",
+  "{n} repository | {n} repositories": {
+    "one": "{n} repositório",
+    "other": "{n} repositórios"
+  },
+  "None of them has changes": "Nenhum deles tem alterações",
+  "{n} repository with changes | {n} repositories with changes": {
+    "one": "{n} repositório com alterações",
+    "other": "{n} repositórios com alterações"
+  }
 }

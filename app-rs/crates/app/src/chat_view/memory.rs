@@ -205,7 +205,7 @@ impl ChatView {
                 .id(SharedString::from(id))
                 .flex_none()
                 .px_1()
-                .text_size(cpx(13.))
+                .text_size(cpx(super::prefs::chip_size(cx)))
                 .whitespace_nowrap()
         };
         if let Some((tokens, window, level)) = self.context_state() {
@@ -269,7 +269,7 @@ impl ChatView {
                 .flex()
                 .items_center()
                 .gap_2()
-                .text_size(cpx(13.))
+                .text_size(cpx(super::prefs::step_size(cx)))
                 .text_color(p.mu)
         };
         let close = |id: String, cx: &mut Context<Self>| {

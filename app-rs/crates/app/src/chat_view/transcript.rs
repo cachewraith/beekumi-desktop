@@ -138,7 +138,7 @@ pub(super) fn code_copy(
                 .flex()
                 .gap(cpx(10.))
                 .font_family(crate::fonts::ui())
-                .text_size(cpx(12.))
+                .text_size(cpx(super::prefs::note_size(cx)))
                 .text_color(fa)
                 .child(lang.filter(|l| !l.is_empty()).unwrap_or("text".into()))
                 .children(note),
@@ -198,7 +198,7 @@ fn message_time_el(id: &str, at: Option<i64>, cx: &App) -> Option<AnyElement> {
         div()
             .id(SharedString::from(format!("mtime-{id}")))
             .flex_none()
-            .text_size(cpx(12.))
+            .text_size(cpx(super::prefs::note_size(cx)))
             .text_color(crate::theme::faint(cx))
             .font_features(FontFeatures(Arc::new(vec![("tnum".into(), 1)])))
             .aria_label(title.clone())
@@ -277,7 +277,7 @@ impl ChatView {
                         Some(e) => Some(self.notice(ix, ItemLevel::Error, e, cx)),
                         None => turn_footer(*cost_usd, *duration_ms).map(|line| {
                             div()
-                                .text_size(cpx(12.))
+                                .text_size(cpx(super::prefs::note_size(cx)))
                                 .text_color(crate::theme::faint(cx))
                                 .child(self.marked(ix, 0, line, cx))
                                 .into_any_element()
@@ -379,7 +379,7 @@ impl ChatView {
         // Saved before thumbnails, or still being made: the count.
         let count = (shown.is_none() && images > 0).then(|| {
             div()
-                .text_xs()
+                .text_size(cpx(super::prefs::note_size(cx)))
                 .text_color(theme.muted_foreground)
                 .child(tn!(images, "{n} image", "{n} images"))
         });
@@ -400,7 +400,7 @@ impl ChatView {
                 })
                 .font_family(crate::terminal::mono(cx))
                 // As the words beside it, also when the window is zoomed.
-                .text_size(cpx(14.))
+                .text_size(cpx(super::prefs::chat_size(cx)))
                 .tooltip(move |window, cx| crate::tooltip::tip(tip.clone()).build(window, cx))
                 .child(label)
         };
@@ -456,7 +456,7 @@ impl ChatView {
                 .py(cpx(8.))
                 .rounded(crate::tokens::radius(crate::tokens::R3))
                 .bg(crate::theme::chat_colors(cx).user_bubble)
-                .text_size(cpx(14.))
+                .text_size(cpx(super::prefs::chat_size(cx)))
                 .flex()
                 .flex_col()
                 .gap_1()
@@ -636,7 +636,7 @@ impl ChatView {
                     .role(Role::Status)
                     .aria_label(n)
                     .ml(cpx(6.))
-                    .text_size(cpx(12.))
+                    .text_size(cpx(super::prefs::note_size(cx)))
                     .text_color(faint)
                     .whitespace_nowrap()
                     .child(n)
@@ -718,6 +718,9 @@ impl ChatView {
     ) -> AnyElement {
         let marked = self.marked(ix, 0, text.to_string(), cx);
         let faint = crate::theme::faint(cx);
+        // The mark on the middle of the first line.
+        let step = super::prefs::step_size(cx);
+        let mark = (step * super::cards::STEP_LINE - 14.) / 2.;
         let theme = cx.theme();
         match level {
             // `.cdiv`: 11.5px `--fa`, hairlines 10px either side.
@@ -725,7 +728,7 @@ impl ChatView {
                 .flex()
                 .items_center()
                 .gap(cpx(10.))
-                .text_size(cpx(12.))
+                .text_size(cpx(super::prefs::note_size(cx)))
                 .text_color(faint)
                 .child(div().flex_1().h(px(1.)).bg(theme.border))
                 .child(marked)
@@ -736,10 +739,10 @@ impl ChatView {
                 .flex()
                 .items_start()
                 .gap(cpx(8.))
-                .text_size(cpx(13.))
-                .line_height(cpx(20.))
+                .text_size(cpx(step))
+                .line_height(relative(super::cards::STEP_LINE))
                 .text_color(theme.danger)
-                .child(div().flex_none().mt(cpx(3.)).child(super::ic::ic(
+                .child(div().flex_none().mt(cpx(mark)).child(super::ic::ic(
                     "Error",
                     14.,
                     theme.danger,
@@ -747,8 +750,8 @@ impl ChatView {
                 .child(div().flex_1().min_w_0().child(marked))
                 .into_any_element(),
             ItemLevel::Info => div()
-                .text_size(cpx(12.))
-                .line_height(cpx(20.))
+                .text_size(cpx(super::prefs::note_size(cx)))
+                .line_height(relative(1.65))
                 .text_color(faint)
                 .child(marked)
                 .into_any_element(),

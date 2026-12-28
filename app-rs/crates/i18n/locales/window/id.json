@@ -357,5 +357,12 @@
   "That SVG is too complex to use as an icon. Save it as a PNG and add that.": "SVG itu terlalu rumit untuk dijadikan ikon. Simpan sebagai PNG lalu tambahkan.",
   "Starting {name}…": "Memulai {name}…",
   "Starting {name} on {machine}…": "Memulai {name} di {machine}…",
-  "Starting the terminal…": "Memulai terminal…"
+  "Starting the terminal…": "Memulai terminal…",
+  "{n} repository | {n} repositories": {
+    "other": "{n} repositori"
+  },
+  "None of them has changes": "Tidak ada yang berubah",
+  "{n} repository with changes | {n} repositories with changes": {
+    "other": "{n} repositori dengan perubahan"
+  }
 }

@@ -452,5 +452,11 @@
   "Could not save the picture: {e}": "មិនអាចរក្សាទុករូបភាពបានទេ៖ {e}",
   "Zoom out": "បង្រួម",
   "Zoom in": "ពង្រីក",
-  "Fit the window": "ឱ្យសមនឹងបង្អួច"
+  "Fit the window": "ឱ្យសមនឹងបង្អួច",
+  "The rewind is not finished.": "ការត្រឡប់ថយមិនទាន់ចប់ទេ។",
+  "Rewound: {repos}": "បានត្រឡប់ថយ៖ {repos}",
+  "Not finished in {failed}": "មិនទាន់ចប់នៅក្នុង {failed}",
+  "Rewind again to go on there. The conversation is as it was.": "សូមត្រឡប់ថយម្តងទៀត ដើម្បីបន្តនៅទីនោះ។ ការសន្ទនានៅដដែល។",
+  "These stay as they are.\n{stays}": "ទាំងនេះនៅដដែល។\n{stays}",
+  "Only files in the repositories go back, not those directly in the folder.": "មានតែឯកសារក្នុង repository ប៉ុណ្ណោះដែលត្រឡប់ថយ មិនមែនឯកសារដែលនៅក្នុងថតផ្ទាល់ទេ។"
 }

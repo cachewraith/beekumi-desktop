@@ -34,6 +34,10 @@ pub enum GhState {
     SignedOut,
     /// The remote is not on github.com (GitLab and others: the compare page, as before).
     NotGithub,
+    /// A Gitea server the user hasn't connected (#307): its compare page.
+    GiteaAway,
+    /// Some other server, which may be a Gitea nobody connected.
+    OtherHost,
 }
 
 /// What the pull request form starts with.
@@ -219,6 +223,79 @@ fn remote_branches(run: &dyn GitRunner, cwd: &Path, remote: &str, branch: &str) 
         .unwrap_or_default()
 }
 
+/// The remote's default branch as git last heard it, one of `bases`.
+fn base_of(run: &dyn GitRunner, cwd: &Path, remote: &str, bases: &[String]) -> String {
+    let head = format!("refs/remotes/{remote}/HEAD");
+    let symbolic = run
+        .run(&["symbolic-ref", "--quiet", &head], cwd, false)
+        .unwrap_or_default();
+    default_base(&symbolic, remote, bases)
+}
+
+/// The form's branches, title and description, from what git knows.
+fn fill(run: &dyn GitRunner, cwd: &Path, remote: &str, d: &mut PrDraft) {
+    d.bases = remote_branches(run, cwd, remote, &d.branch);
+    d.base = base_of(run, cwd, remote, &d.bases);
+    d.title = run
+        .run(&["log", "-1", "--format=%s"], cwd, false)
+        .map(|s| s.trim().chars().take(PR_TITLE_MAX).collect())
+        .unwrap_or_default();
+    if d.title.is_empty() {
+        d.title = d.branch.clone();
+    }
+    if d.bases.contains(&d.base) {
+        let range = format!("refs/remotes/{remote}/{}..HEAD", d.base);
+        let max = format!("--max-count={PR_COMMITS_MAX}");
+        let args = [
+            "log",
+            "--format=%s",
+            "--no-merges",
+            "--reverse",
+            &max,
+            &range,
+        ];
+        d.body = pr_body(&run.run(&args, cwd, false).unwrap_or_default());
+    }
+}
+
+/// The URL of the remote a folder's pull requests go to; None when it has no remote.
+pub fn remote_url(run: &dyn GitRunner, cwd: &Path) -> Result<Option<String>, String> {
+    let url = || -> Result<Option<String>, GitError> {
+        let Some(remote) = pick_remote(run, cwd)? else {
+            return Ok(None);
+        };
+        let url = run.run(&["remote", "get-url", &remote], cwd, false)?;
+        Ok(Some(url.trim().to_string()))
+    };
+    url().map_err(|e| e.first_line())
+}
+
+/// The folder's branch, and the one its pull request would go into when the remote has it.
+pub fn branch_and_base(
+    run: &dyn GitRunner,
+    cwd: &Path,
+) -> Result<(String, Option<String>), String> {
+    let (branch, remote, _) = where_to(run, cwd).unwrap_or_else(|e| Err(e.first_line()))?;
+    let bases = remote_branches(run, cwd, &remote, "");
+    let base = base_of(run, cwd, &remote, &bases);
+    Ok((branch, bases.contains(&base).then_some(base)))
+}
+
+/// The form for a server that is ready to take the pull request (#307).
+pub fn fill_draft(run: &dyn GitRunner, cwd: &Path) -> Result<PrDraft, String> {
+    let (branch, remote, _) = where_to(run, cwd).unwrap_or_else(|e| Err(e.first_line()))?;
+    let mut d = PrDraft {
+        gh: GhState::Ready,
+        branch,
+        base: String::new(),
+        bases: vec![],
+        title: String::new(),
+        body: String::new(),
+    };
+    fill(run, cwd, &remote, &mut d);
+    Ok(d)
+}
+
 /// Whether gh can make the pull request, and the form's starting values when it can.
 pub fn pr_draft(run: &dyn GitRunner, gh: &dyn GitRunner, cwd: &Path) -> Result<PrDraft, String> {
     let draft = || -> Result<Result<PrDraft, String>, GitError> {
@@ -245,35 +322,47 @@ pub fn pr_draft(run: &dyn GitRunner, gh: &dyn GitRunner, cwd: &Path) -> Result<P
         if d.gh != GhState::Ready {
             return Ok(Ok(d));
         }
-        d.bases = remote_branches(run, cwd, &remote, &d.branch);
-        let head = format!("refs/remotes/{remote}/HEAD");
-        let symbolic = run
-            .run(&["symbolic-ref", "--quiet", &head], cwd, false)
-            .unwrap_or_default();
-        d.base = default_base(&symbolic, &remote, &d.bases);
-        d.title = run
-            .run(&["log", "-1", "--format=%s"], cwd, false)
-            .map(|s| s.trim().chars().take(PR_TITLE_MAX).collect())
-            .unwrap_or_default();
-        if d.title.is_empty() {
-            d.title = d.branch.clone();
-        }
-        if d.bases.contains(&d.base) {
-            let range = format!("refs/remotes/{remote}/{}..HEAD", d.base);
-            let max = format!("--max-count={PR_COMMITS_MAX}");
-            let args = [
-                "log",
-                "--format=%s",
-                "--no-merges",
-                "--reverse",
-                &max,
-                &range,
-            ];
-            d.body = pr_body(&run.run(&args, cwd, false).unwrap_or_default());
-        }
+        fill(run, cwd, &remote, &mut d);
         Ok(Ok(d))
     };
     draft().unwrap_or_else(|e| Err(e.first_line()))
+}
+
+/// Pushes the branch if the remote lacks some of it. The base must be one of the remote's
+/// branches as git lists them.
+fn push_first(
+    run: &dyn GitRunner,
+    cwd: &Path,
+    (branch, remote): (&str, &str),
+    base: &str,
+) -> Result<Result<(), String>, GitError> {
+    let bases = remote_branches(run, cwd, remote, branch);
+    if !bases.iter().any(|b| b == base) {
+        return Ok(Err(t!(
+            "{remote} has no branch {base}.",
+            remote = remote,
+            base = base
+        )));
+    }
+    let unpushed = run.run(&UPSTREAM_ARGS, cwd, false).is_err()
+        || ahead_behind(run, cwd).map_or(true, |(ahead, _)| ahead > 0);
+    if unpushed {
+        if let Err(e) = push_branch(run, cwd) {
+            return Ok(Err(e));
+        }
+    }
+    Ok(Ok(()))
+}
+
+/// Everything before a server is asked for the pull request (#307): what the form says is
+/// checked and the branch pushed. Gives the branch.
+pub fn push_for_pr(run: &dyn GitRunner, cwd: &Path, req: &PrRequest) -> Result<String, String> {
+    if let Some(p) = pr_text_problem(&req.title, &req.body) {
+        return Err(p.into());
+    }
+    let (branch, remote, _) = where_to(run, cwd).unwrap_or_else(|e| Err(e.first_line()))?;
+    push_first(run, cwd, (&branch, &remote), &req.base).unwrap_or_else(|e| Err(e.first_line()))?;
+    Ok(branch)
 }
 
 /// Pushes the branch if the remote lacks some of it, then `gh pr create` in `cwd`. The base
@@ -298,19 +387,8 @@ pub fn create_pull_request(
             )
             .into()));
         }
-        if !remote_branches(run, cwd, &remote, &branch).contains(&req.base) {
-            return Ok(Err(t!(
-                "{remote} has no branch {base}.",
-                remote = remote,
-                base = req.base
-            )));
-        }
-        let unpushed = run.run(&UPSTREAM_ARGS, cwd, false).is_err()
-            || ahead_behind(run, cwd).map_or(true, |(ahead, _)| ahead > 0);
-        if unpushed {
-            if let Err(e) = push_branch(run, cwd) {
-                return Ok(Err(e));
-            }
+        if let Err(e) = push_first(run, cwd, (&branch, &remote), &req.base)? {
+            return Ok(Err(e));
         }
         let args = pr_create_args(req);
         let argv: Vec<&str> = args.iter().map(String::as_str).collect();

@@ -19,9 +19,19 @@ use gpui_kit::component::input::{
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::*;
 
-/// A line's height, and the box's padding over and under them (the kit's, which don't zoom).
-const LINE: f32 = 1.25;
+/// A line's height, times the text's size, and the box's padding over and under them (the
+/// kit's, which doesn't zoom).
+const LINE: f32 = 1.43;
 const PAD: f32 = 8.;
+
+/// The height of a line of the box, in whole px as the editor draws it.
+pub(super) fn line(cx: &App) -> Pixels {
+    line_of(super::prefs::chat_size(cx), crate::tokens::zoom())
+}
+
+fn line_of(size: f32, zoom: f32) -> Pixels {
+    px((size * zoom * LINE).round())
+}
 
 /// The editor wraps every line as if nothing in it was bold and keeps 10px free at its end:
 /// what so many wider letters take at most. A line with more bold in it keeps the usual
@@ -90,12 +100,7 @@ pub(super) fn new(
 }
 
 /// The box, as tall as its text within `rows`.
-pub(super) fn draw(
-    text: &MdBox,
-    rows: RangeInclusive<usize>,
-    window: &Window,
-    cx: &App,
-) -> AnyElement {
+pub(super) fn draw(text: &MdBox, rows: RangeInclusive<usize>, cx: &App) -> AnyElement {
     let (theme, state) = (cx.theme(), &text.state);
     PALETTE.set(Some(Palette {
         sign: crate::theme::faint(cx),
@@ -105,7 +110,8 @@ pub(super) fn draw(
     }));
     let lines = state.read(cx).display_map().wrap_row_count();
     let lines = lines.clamp(*rows.start(), *rows.end()) as f32;
-    let height = px(lines * LINE * f32::from(window.rem_size()) + 2. * PAD);
+    let line = line(cx);
+    let height = line * lines + px(2. * PAD);
     let menu_of = state.clone();
     div()
         .relative()
@@ -118,8 +124,9 @@ pub(super) fn draw(
                 .appearance(false)
                 .h(height)
                 .font_family(crate::fonts::ui())
-                .text_sm()
-                .line_height(rems(LINE))
+                // `.cc textarea`: `--chat-size`.
+                .text_size(crate::tokens::cpx(super::prefs::chat_size(cx)))
+                .line_height(line)
                 // Its text starts 2px further in than a text area's.
                 .ml(px(-2.))
                 // Without the editor's "Go to Definition" and "Show Code Actions".
@@ -144,7 +151,7 @@ fn panels(text: &MdBox, cx: &App) -> impl IntoElement {
         |_, _, _| {},
         move |bounds, _, window, cx| {
             let state = state.read(cx);
-            let line = f32::from(window.rem_size()) * LINE;
+            let line = f32::from(self::line(cx));
             let top = bounds.top() + px(PAD) + state.scroll_offset().y;
             let row = |line| state.display_map().buffer_line_to_display_row_range(line);
             for (first, last) in blocks.borrow().iter() {
@@ -315,6 +322,19 @@ mod tests {
         // Two on one line count together.
         let half = &long[..BOLD_MAX / 2];
         assert!(!bold(&format!("**{half}** **{half}**")).contains(&true));
+    }
+
+    #[test]
+    fn a_line_has_room_for_its_text_at_every_size_and_zoom() {
+        assert_eq!(line_of(12., 1.), px(17.));
+        assert_eq!(line_of(14., 1.), px(20.));
+        for size in [11., 12., 17.] {
+            for zoom in [0.8, 1., 1.5, 2.] {
+                let line = f32::from(line_of(size, zoom));
+                assert!(line >= size * zoom * 1.35, "{size} at {zoom}: {line}");
+                assert_eq!(line, line.round());
+            }
+        }
     }
 
     #[test]

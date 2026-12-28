@@ -23,7 +23,7 @@ pub(super) struct ChatPrefs {
     pub show_times: bool,
     /// `clock`: `locale`, `12h` or `24h`.
     pub clock: String,
-    /// `codeTextSize` in px; 0 follows the theme (12.5px in code blocks).
+    /// `codeTextSize` in px; 0 follows the chat's text ([`Sizes`]).
     pub code_size: f32,
     /// `projectMemory`: new chats start with the folder's project memory.
     pub project_memory: bool,
@@ -112,8 +112,8 @@ pub(super) fn tools_open() -> bool {
     get().tool_view == "open"
 }
 
-/// `--chat-size`: Settings → Text size, or the theme's (14.5px by default); answers, plans and
-/// the box's text.
+/// `--chat-size`: Settings → Text size, or the theme's (12px by default); answers, plans, sent
+/// messages and the box's text. What is drawn around them follows it ([`Sizes`]).
 pub(super) fn chat_size(cx: &gpui_kit::App) -> f32 {
     let pick = get().text_size;
     if pick > 0. {
@@ -121,6 +121,44 @@ pub(super) fn chat_size(cx: &gpui_kit::App) -> f32 {
     } else {
         crate::theme::chat_colors(cx).text_size
     }
+}
+
+/// What is smaller than the chat's text, in CSS px (#306): one step and two steps under it, as
+/// far as that can still be read, and never bigger than the answers.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Sizes {
+    /// Steps, tables, cards and what they say.
+    step: f32,
+    /// Times, counts and other quiet lines.
+    note: f32,
+    /// Code blocks, commands and output: a code font looks bigger than its size.
+    code: f32,
+}
+
+fn sizes(text: f32) -> Sizes {
+    Sizes {
+        step: (text - 1.).max(12.).min(text),
+        note: (text - 2.).max(11.).min(text),
+        code: (text - 2.).max(11.).min(text - 0.5),
+    }
+}
+
+pub(super) fn step_size(cx: &gpui_kit::App) -> f32 {
+    sizes(chat_size(cx)).step
+}
+
+pub(super) fn note_size(cx: &gpui_kit::App) -> f32 {
+    sizes(chat_size(cx)).note
+}
+
+/// Settings → Code text size, else the chat's own.
+pub(super) fn code_size(cx: &gpui_kit::App) -> f32 {
+    super::ic::code_size(sizes(chat_size(cx)).code)
+}
+
+/// The message box's chips: the interface's size at most, as they are controls.
+pub(super) fn chip_size(cx: &gpui_kit::App) -> f32 {
+    step_size(cx).min(crate::tokens::TEXT_UI)
 }
 
 /// Whether this Enter sends (`lib/send-key.ts` `enterSends`). enter: Enter (Shift+Enter is a
@@ -138,7 +176,24 @@ pub(super) fn enter_sends(mode: &str, shift: bool, ctrl: bool, text: &str) -> bo
 
 #[cfg(test)]
 mod tests {
-    use super::enter_sends;
+    use super::{enter_sends, sizes};
+
+    #[test]
+    fn nothing_in_the_chat_is_bigger_than_its_text() {
+        for text in beekumi_themes::CHAT_TEXT_MIN..=beekumi_themes::CHAT_TEXT_MAX {
+            let text = f32::from(text);
+            let s = sizes(text);
+            assert!(s.step <= text && s.note <= s.step, "{text}: {s:?}");
+            assert!(s.code < text, "{text}: {s:?}");
+            assert!(s.note >= 11. && s.code >= 10.5, "{text}: {s:?}");
+        }
+        assert_eq!((sizes(12.).step, sizes(12.).code), (12., 11.));
+        // By default it is under the sidebar's titles.
+        assert!(f32::from(beekumi_themes::CHAT_TEXT_DEFAULT) < crate::tokens::TEXT_UI);
+        // As before the chat had one size for all of it.
+        let s = sizes(14.);
+        assert_eq!((s.step, s.note, s.code), (13., 12., 12.));
+    }
 
     #[test]
     fn enter_sends_as_in_send_key_ts() {

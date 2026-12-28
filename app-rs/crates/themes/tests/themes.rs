@@ -182,7 +182,7 @@ fn parse_errors_read_as_zod_words_them() {
     );
     assert_eq!(
         style(json!({ "chatTextSize": 3 })),
-        "style.chatTextSize: Too small: expected number to be >=13"
+        "style.chatTextSize: Too small: expected number to be >=11"
     );
     assert_eq!(
         style(json!({ "chatTextSize": 14.5 })),
@@ -528,8 +528,20 @@ fn an_old_file_without_a_style_keeps_loading_with_the_default_look() {
     assert!(v.get("--font-ui").unwrap().contains("'Geist'"));
     assert_eq!(v.get("--frame-img"), Some("none"));
     assert!(v.get("--user-bg").unwrap().contains("color-mix"));
-    assert_eq!(v.get("--chat-size"), Some("14.5px"));
+    assert_eq!(v.get("--chat-size"), Some("12px"));
     assert_eq!(v.get("--dens"), Some("1"));
+}
+
+#[test]
+fn chat_text_is_12px_in_every_built_in_theme_and_a_users_own_size_is_kept() {
+    for t in built_in_themes() {
+        assert_eq!(theme_vars(t).get("--chat-size"), Some("12px"), "{}", t.name);
+    }
+    for size in 11..=17u8 {
+        let file = with(base(), json!({ "style": { "chatTextSize": size } }));
+        let v = theme_vars(&parse_theme_file(&file).unwrap());
+        assert_eq!(v.get("--chat-size"), Some(format!("{size}px").as_str()));
+    }
 }
 
 #[test]

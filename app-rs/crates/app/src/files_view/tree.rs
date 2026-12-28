@@ -330,6 +330,10 @@ impl FilesView {
         if let Some(m) = mark {
             said.push_str(&format!(", {}", m.word()));
         }
+        let branch = self.states.branch(&row.rel).filter(|_| row.dir);
+        if let Some(b) = branch {
+            said.push_str(&format!(", {b}"));
+        }
         let link = row.link.map(|l| match l {
             Link::Inside => t!("A link"),
             Link::Outside => t!("A link out of this folder"),
@@ -380,12 +384,26 @@ impl FilesView {
             .child(div().flex_none().mr(z(2.)).child(kind))
             .child(
                 div()
-                    .flex_1()
+                    .map(|d| match branch {
+                        Some(_) => d.flex_none().max_w_full(),
+                        None => d.flex_1(),
+                    })
                     .min_w(px(0.))
                     .truncate()
                     .when(row.link == Some(Link::Broken), |d| d.line_through())
                     .child(row.name().to_string()),
             )
+            // A repository of its own: its name stays, the branch gives way.
+            .children(branch.map(|b| {
+                div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .ml(z(4.))
+                    .truncate()
+                    .text_size(z(crate::tokens::TEXT_META))
+                    .text_color(p.fa)
+                    .child(b.to_string())
+            }))
             .children(link.map(|tip| {
                 div()
                     .id(("files-link", i))

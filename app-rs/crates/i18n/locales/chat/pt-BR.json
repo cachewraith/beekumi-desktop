@@ -473,5 +473,11 @@
   "Could not save the picture: {e}": "Não foi possível salvar a imagem: {e}",
   "Zoom out": "Diminuir zoom",
   "Zoom in": "Aumentar zoom",
-  "Fit the window": "Ajustar à janela"
+  "Fit the window": "Ajustar à janela",
+  "The rewind is not finished.": "A volta não terminou.",
+  "Rewound: {repos}": "Voltaram: {repos}",
+  "Not finished in {failed}": "Não terminou em {failed}",
+  "Rewind again to go on there. The conversation is as it was.": "Volte de novo para continuar ali. A conversa está como estava.",
+  "These stay as they are.\n{stays}": "Estes ficam como estão.\n{stays}",
+  "Only files in the repositories go back, not those directly in the folder.": "Só os arquivos dentro dos repositórios voltam, não os que estão direto na pasta."
 }

@@ -13,7 +13,7 @@ use crate::tokens::cpx;
 use beekumi_i18n::{mark, t, tn, tr};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -260,11 +260,26 @@ fn ago(then: i64, now: i64) -> String {
     crate::lang::ago(then, now)
 }
 
+thread_local! {
+    /// Per folder: its facts as a first screen last read them.
+    static LAST_FACTS: RefCell<HashMap<PathBuf, Option<FolderFacts>>> = RefCell::default();
+}
+
+/// None: never read. Some(None): there is nothing to say of it.
+fn last_facts(cwd: &Path) -> Option<Option<FolderFacts>> {
+    LAST_FACTS.with_borrow(|l| l.get(cwd).cloned())
+}
+
+fn keep_facts(cwd: &Path, facts: Option<FolderFacts>) {
+    LAST_FACTS.with_borrow_mut(|l| l.insert(cwd.to_path_buf(), facts));
+}
+
 /// The folder's git facts as read for a folder (None while read; Some(None): nothing to say).
 #[derive(Default)]
 pub(super) struct FirstState {
     facts: Option<(PathBuf, Option<FolderFacts>)>,
-    reading: Option<(PathBuf, Task<()>)>,
+    /// The folder they were asked for, once; the read, while it runs.
+    asked: Option<(PathBuf, Task<()>)>,
     all_files: bool,
     all_repos: bool,
     /// The box is three lines tall on the first screen (`min-height: 74px`).
@@ -349,13 +364,15 @@ fn emit(e: impl Fn() -> ChatViewEvent + 'static) -> Go {
 }
 
 impl ChatView {
-    /// Reads the folder's facts once for the pane's folder.
+    /// Reads the folder's facts once for the pane's folder. What another chat last read there
+    /// shows from the first frame on (#310), and this read follows behind it.
     fn read_facts(&mut self, cx: &mut Context<Self>) {
         let cwd = self.setup.cwd.clone();
-        let have = self.first.facts.as_ref().is_some_and(|(p, _)| *p == cwd);
-        let asked = self.first.reading.as_ref().is_some_and(|(p, _)| *p == cwd);
-        if have || asked {
+        if self.first.asked.as_ref().is_some_and(|(p, _)| *p == cwd) {
             return;
+        }
+        if let Some(known) = last_facts(&cwd) {
+            self.first.facts = Some((cwd.clone(), known));
         }
         let dir = cwd.clone();
         let task = cx.spawn(async move |this, cx| {
@@ -374,13 +391,13 @@ impl ChatView {
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                this.first.reading = None;
                 let facts = (facts.kind != "none").then_some(facts);
+                keep_facts(&cwd, facts.clone());
                 this.first.facts = Some((cwd, facts));
                 cx.notify();
             });
         });
-        self.first.reading = Some((self.setup.cwd.clone(), task));
+        self.first.asked = Some((self.setup.cwd.clone(), task));
     }
 
     /// The box's height for the screen: taller on the first one, a line once the chat runs
@@ -389,6 +406,19 @@ impl ChatView {
         // A low pane keeps the box's ordinary height (`.chat.first.low textarea`).
         let first = self.thread.items.is_empty() && !collapsed && !self.first_low();
         self.first.tall = first;
+    }
+
+    /// The room it is about to be drawn in: the rows of a low pane get what it grew by.
+    pub(super) fn first_room(&mut self, room: Size<Pixels>) {
+        let mut root = self.first.root.get();
+        let more = room.height - root.size.height;
+        if root.size.height > px(0.) {
+            let mut rows = self.first.rows_at.get();
+            rows.size.height += more;
+            self.first.rows_at.set(rows);
+        }
+        root.size = room;
+        self.first.root.set(root);
     }
 
     /// The chat's size as last drawn (0 before the first frame).
@@ -1917,6 +1947,23 @@ mod tests {
         // Nothing fits: nothing is drawn.
         assert_eq!(fit_rows(&groups, 34., 0.), [None, None, None]);
         assert!(fit_rows(&[], 34., 0.).is_empty());
+    }
+
+    #[test]
+    fn a_folder_read_before_is_known_at_once() {
+        let (repo, plain) = (Path::new("/w/repo"), Path::new("/w/plain"));
+        assert!(last_facts(repo).is_none());
+        let mut f = FolderFacts::none();
+        f.branch = Some("main".into());
+        keep_facts(repo, Some(f.clone()));
+        keep_facts(plain, None);
+        assert_eq!(last_facts(repo).unwrap().unwrap().branch, f.branch);
+        // Nothing to say is an answer too, not a read still to come.
+        assert!(last_facts(plain).is_some_and(|f| f.is_none()));
+        // The next read takes its place.
+        f.branch = Some("fix".into());
+        keep_facts(repo, Some(f.clone()));
+        assert_eq!(last_facts(repo).unwrap().unwrap().branch, f.branch);
     }
 
     #[test]

@@ -220,8 +220,8 @@ const UI_STEPS: [&str; 7] = [
 /// How far the chat glides (px): a few hard turns of the wheel.
 const GLIDE: f32 = 2400.;
 
-/// The steps, N rounds of them: each step's frames are the ones the window draws by itself (the motion,
-/// the drag's pointer steps, the terminal's output); nothing forces a full redraw.
+/// The steps, N rounds of them: each step's frames are the ones the window draws by itself (the
+/// glide, the drag's pointer steps, the terminal's output); nothing forces a full redraw.
 fn start_steps(
     n: usize,
     steps: &'static [&'static str],

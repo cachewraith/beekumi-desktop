@@ -1,13 +1,13 @@
 //! Fix failing checks (#273): the pull request tab's button on the failed checks. It reads each
-//! one's job, step and log end through `gh` (`beekumi_git::fix_checks`), off the UI thread,
+//! one's job, step and log end through its `Forge` (`beekumi_git::fix_checks`), off the UI thread,
 //! and puts the message in the box of the chat on this folder; the user sends it.
 
 use beekumi_i18n::t;
 use gpui_kit::*;
 
-use beekumi_git::{fix_checks, CheckState, GitCli, PrCheck, PrView, LOG_BUFFER};
+use beekumi_git::{CheckState, PrCheck, PrView};
 
-use super::review::{gh, gh_note};
+use super::review::gh_note;
 use super::ui::{self, z, Btn, Pal};
 use super::ChangesPanel;
 use crate::shell::hand_over::HandOver;
@@ -51,7 +51,7 @@ impl ChangesPanel {
         cx: &mut Context<Self>,
     ) {
         let h = HandOver {
-            folder: self.cwd.display().to_string(),
+            folder: self.folder.display().to_string(),
             pane: None,
             text,
         };
@@ -82,16 +82,12 @@ impl ChangesPanel {
         fix.reset();
         fix.busy = Some(which);
         let ask = fix.ask;
-        let cwd = self.cwd.clone();
+        let (cwd, reader) = (self.cwd.clone(), self.reader());
         let handle = window.window_handle();
         cx.spawn(async move |this, cx| {
             let r = cx
                 .background_spawn(async move {
-                    let gh = GitCli {
-                        max_buffer: LOG_BUFFER,
-                        ..gh()
-                    };
-                    fix_checks(&GitCli::default(), &gh, &cwd, &pr, &checks)
+                    crate::forge::of(reader.git()?, &cwd)?.fix_checks(&cwd, &pr, &checks)
                 })
                 .await;
             let _ = handle.update(cx, |_, window, cx| {

@@ -345,5 +345,8 @@
   "That SVG is too complex to use as an icon. Save it as a PNG and add that.": "Icon picker: error",
   "Starting {name} on {machine}…": "Over an empty terminal pane while its CLI starts on another machine; {machine} is its name",
   "Starting {name}…": "Over an empty terminal pane while its CLI starts; {name} is Claude, Codex…",
-  "Starting the terminal…": "Over an empty terminal pane while a plain shell starts"
+  "Starting the terminal…": "Over an empty terminal pane while a plain shell starts",
+  "{n} repository | {n} repositories": "Main window, Git button: how many repositories are in the folder. {n} is the count",
+  "None of them has changes": "Main window, Git button: tooltip",
+  "{n} repository with changes | {n} repositories with changes": "Main window, Git button: tooltip. {n} is the count"
 }

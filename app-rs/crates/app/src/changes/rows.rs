@@ -276,6 +276,10 @@ impl ChangesPanel {
                 .child(self.plain_item(kind, i, p, cx))
                 .into_any_element(),
             RowKind::PlainEnd(_) => card(row, p).h(z(6.)).into_any_element(),
+            kind @ (RowKind::Repo(_)
+            | RowKind::RepoNote(_)
+            | RowKind::Quiet(_)
+            | RowKind::QuietRepo(_)) => self.repo_row(kind, p, cx),
             kind @ (RowKind::Comment(_) | RowKind::CommentBox | RowKind::CommentRest(_)) => {
                 card(row, p)
                     .child(self.comment_row(kind, p, cx))
@@ -629,7 +633,9 @@ impl ChangesPanel {
             .into_iter()
             .chain((editable && can_discard(&c)).then(|| self.discard_button(&c, &group, i, p, cx)))
             .collect();
-        let whole = c.path.trim_end_matches('/');
+        // The repository is said once, over its files.
+        let whole = (self.repos.home_of(&c.path)).map_or(c.path.as_str(), |(_, inner)| inner);
+        let whole = whole.trim_end_matches('/');
         let (dir, name) = whole.rsplit_once('/').unwrap_or(("", whole));
         let letter = if c.status == "?" {
             "U"

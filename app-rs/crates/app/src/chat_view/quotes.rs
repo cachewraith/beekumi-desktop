@@ -110,7 +110,7 @@ impl ChatView {
                     theme.input
                 })
                 .bg(theme.secondary)
-                .text_size(cpx(12.))
+                .text_size(cpx(super::prefs::note_size(cx)))
                 .line_height(relative(1.4))
                 .text_color(theme.muted_foreground)
                 .cursor_pointer()
@@ -142,7 +142,7 @@ impl ChatView {
                         .flex()
                         .items_center()
                         .gap(cpx(5.))
-                        .text_size(cpx(12.))
+                        .text_size(cpx(super::prefs::note_size(cx)))
                         .child(icon(Icon::Quote, 11., theme.muted_foreground))
                         .child(t!("Selection"))
                         .when(q.trimmed, |d| d.child(t!("· trimmed"))),
@@ -199,7 +199,7 @@ impl ChatView {
                     .rounded(crate::tokens::r3())
                     .border_1()
                     .border_color(theme.border)
-                    .text_size(cpx(13.))
+                    .text_size(cpx(super::prefs::step_size(cx)))
                     .line_height(relative(1.45))
                     .text_color(theme.muted_foreground)
                     .child(q.text.clone())
@@ -235,6 +235,7 @@ impl ChatView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = cx.theme().clone();
+        let step = super::prefs::step_size(cx);
         let code = quoted_code(&quote);
         let shown = code.as_ref().map_or(quote.clone(), |(c, _)| c.clone());
         let long = shown.split('\n').count() > QUOTE_LINES || shown.chars().count() > 240;
@@ -284,22 +285,25 @@ impl ChatView {
                     .rounded(crate::tokens::r3())
                     .border_1()
                     .border_color(theme.border)
-                    .text_size(cpx(13.))
+                    .text_size(cpx(step))
                     .line_height(relative(1.45))
                     .text_color(theme.muted_foreground)
                     .cursor_pointer()
                     .hover(|d| d.text_color(theme.foreground))
-                    .child(div().flex_none().mt(cpx(3.)).child(icon(
-                        Icon::Quote,
-                        11.,
-                        theme.muted_foreground.opacity(0.8),
-                    )))
+                    // On the middle of the first line.
+                    .child(
+                        div()
+                            .flex_none()
+                            .mt(cpx((step * 1.45 - 11.) / 2.))
+                            .child(icon(Icon::Quote, 11., theme.muted_foreground.opacity(0.8))),
+                    )
                     .child(
                         div()
                             .id(SharedString::from(format!("cmq-x-{id}-{k}")))
                             .min_w_0()
                             .when(code.is_some(), |d| {
-                                d.font_family(crate::terminal::mono(cx)).text_size(cpx(12.))
+                                d.font_family(crate::terminal::mono(cx))
+                                    .text_size(cpx(super::prefs::code_size(cx)))
                             })
                             .map(|d| {
                                 if open {
@@ -328,7 +332,7 @@ impl ChatView {
                     .child(crate::motion::press(crate::tokens::r1()))
                     .a11y_button(t!("Show in chat"))
                     .flex_none()
-                    .text_size(cpx(12.))
+                    .text_size(cpx(super::prefs::note_size(cx)))
                     .text_color(theme.muted_foreground)
                     .cursor_pointer()
                     .opacity(0.)

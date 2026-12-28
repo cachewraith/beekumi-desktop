@@ -804,7 +804,7 @@ impl Render for ScheduledView {
             .child(if jobs.is_empty() {
                 page::empty(
                     t!("No scheduled chats"),
-                    t!("Start chats on a schedule, when a limit resets, or when something happens on GitHub."),
+                    t!("Start chats on a schedule, when a limit resets, or when something happens on GitHub or Gitea."),
                     cx,
                 )
             } else {

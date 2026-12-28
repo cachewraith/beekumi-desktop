@@ -565,9 +565,6 @@
   "browser pair relay remote phone": "កម្មវិធីរុករក ភ្ជាប់ ទូរស័ព្ទ browser pair relay remote phone",
   "Unpair browsers not seen for": "ដកកម្មវិធីរុករកដែលមិនឃើញយូរ",
   "Counted from when this computer last saw the browser.": "រាប់ពីពេលដែលកុំព្យូទ័រនេះឃើញកម្មវិធីរុករកចុងក្រោយ។",
-  "Issue trackers for the Tasks list in the Changes panel.": "កម្មវិធីតាមដាន issue សម្រាប់បញ្ជី «ការងារ» ក្នុងផ្ទាំងការផ្លាស់ប្តូរ។",
-  "Issue trackers": "កម្មវិធីតាមដាន issue",
-  "linear jira atlassian issues tasks tickets token api key": "linear jira atlassian issue ការងារ tasks tickets token api key",
   "Reach your agents from Telegram or Slack.": "ទាក់ទង agent របស់អ្នកពី Telegram ឬ Slack។",
   "Messengers": "កម្មវិធីផ្ញើសារ",
   "telegram slack bot token messenger phone message allow list": "telegram slack bot token សារ ទូរស័ព្ទ messenger phone message allow list",
@@ -647,7 +644,6 @@
   "Agents in chats can ask to see and control another app on this computer: read its window, click, type and scroll. You allow each app by name, for one chat; access ends with the chat or a switch of account. Password managers, system settings, permission prompts, terminals, browsers and Beekumi itself are never allowed. A sign shows on the screen meanwhile, moving the mouse or typing interrupts it, and Ctrl+Alt+Esc stops it.": "agent ក្នុងការជជែកអាចសុំមើល និងបញ្ជាកម្មវិធីផ្សេងលើកុំព្យូទ័រនេះ៖ អានវិនដូ ចុច វាយ និងរមូរ។ អ្នកអនុញ្ញាតកម្មវិធីនីមួយៗតាមឈ្មោះ សម្រាប់ការជជែកមួយ សិទ្ធិបញ្ចប់ជាមួយការជជែក ឬពេលប្តូរគណនី។ កម្មវិធីគ្រប់គ្រងពាក្យសម្ងាត់ ការកំណត់ប្រព័ន្ធ ផ្ទាំងសុំសិទ្ធិ terminal កម្មវិធីរុករក និង Beekumi ខ្លួនឯង មិនដែលត្រូវបានអនុញ្ញាតទេ។ សញ្ញាមួយបង្ហាញលើអេក្រង់ពេលនោះ ការរំកិល mouse ឬវាយអក្សរផ្អាកវា ហើយ Ctrl+Alt+Esc បញ្ឈប់វា។",
   "Let agents ask to use other apps": "អនុញ្ញាតឱ្យ agent សុំប្រើកម្មវិធីផ្សេង",
   "Works with apps that describe their elements (AT-SPI), as GTK apps do. Chats started from now on have it.": "ដំណើរការជាមួយកម្មវិធីដែលពណ៌នាធាតុរបស់វា (AT-SPI) ដូចកម្មវិធី GTK។ ការជជែកដែលចាប់ផ្តើមពីពេលនេះមានវា។",
-  "GitHub issues need nothing here: they are read through gh. Linear and Jira need a token you make there. It goes to your system keyring, or where there is none, to a file only your user account can read. It is sent only to that tracker, never to Beekumi's server, and is left out of exported settings.": "issue របស់ GitHub មិនត្រូវការអ្វីនៅទីនេះទេ៖ វាត្រូវបានអានតាម gh។ Linear និង Jira ត្រូវការ token ដែលអ្នកបង្កើតនៅទីនោះ។ វាចូលទៅ keyring របស់ប្រព័ន្ធ ឬបើគ្មាន ទៅឯកសារដែលតែគណនីអ្នកប្រើរបស់អ្នកអាចអាន។ វាផ្ញើតែទៅកម្មវិធីតាមដាននោះ មិនដែលទៅ server របស់ Beekumi ហើយមិនចូលក្នុងការកំណត់ដែលនាំចេញទេ។",
   "Write to a bot of your own, and a chat here works on it and answers there. Each conversation is one chat in the sidebar; when it is done, fails or waits for you, the bot says so, also when you went on with the chat here. This works while Beekumi runs, in the tray too. Messages, answers and files pass through the messenger's servers, where the company can read them: they are not end-to-end encrypted.": "សរសេរទៅ bot របស់អ្នក ហើយការជជែកមួយនៅទីនេះធ្វើការលើវា ហើយឆ្លើយនៅទីនោះ។ ការសន្ទនានីមួយៗជាការជជែកមួយក្នុងរបារចំហៀង ពេលវារួច បរាជ័យ ឬរង់ចាំអ្នក bot ប្រាប់ ទោះអ្នកបានបន្តការជជែកនៅទីនេះក៏ដោយ។ វាដំណើរការពេល Beekumi ដំណើរការ ទាំងក្នុង tray។ សារ ចម្លើយ និងឯកសារឆ្លងកាត់ server របស់កម្មវិធីផ្ញើសារ ដែលក្រុមហ៊ុននោះអាចអានបាន៖ វាមិនត្រូវបានអ៊ិនគ្រីបពីចុងដល់ចុងទេ។",
   "Run a workspace's panes on another computer over ssh: right-click the workspace, then Run on. Its agents keep running there when you disconnect or quit. The other computer needs Beekumi installed (beekumi on PATH) and ssh with a key or agent.": "ដំណើរការ pane របស់ workspace លើកុំព្យូទ័រផ្សេងតាម ssh៖ ចុចខាងស្តាំលើ workspace រួច «ដំណើរការលើ»។ agent របស់វាបន្តដំណើរការនៅទីនោះ ពេលអ្នកផ្តាច់ ឬបិទ។ កុំព្យូទ័រនោះត្រូវការ Beekumi ដែលបានដំឡើង (beekumi ក្នុង PATH) និង ssh ដែលមាន key ឬ agent។",
   "Saved.": "បានរក្សាទុក។",
@@ -751,5 +747,12 @@
   "Run beekumi help for details.": "ដំណើរការ beekumi help ដើម្បីមើលលម្អិត។",
   "recording": "កំពុងថត",
   "Diagrams in answers": "ដ្យាក្រាមក្នុងចម្លើយ",
-  "Diagrams, charts, pyramids and folder trees are drawn as pictures. New chats are told so in one line.": "ដ្យាក្រាម គំនូសតាង ពីរ៉ាមីត និងមែកធាងថត ត្រូវបានគូរជារូបភាព។ ការជជែកថ្មីត្រូវបានប្រាប់អំពីវាក្នុងមួយបន្ទាត់។"
+  "Diagrams, charts, pyramids and folder trees are drawn as pictures. New chats are told so in one line.": "ដ្យាក្រាម គំនូសតាង ពីរ៉ាមីត និងមែកធាងថត ត្រូវបានគូរជារូបភាព។ ការជជែកថ្មីត្រូវបានប្រាប់អំពីវាក្នុងមួយបន្ទាត់។",
+  "Issue trackers and Gitea servers for the Changes panel.": "កម្មវិធីតាមដាន issue និង server Gitea សម្រាប់ផ្ទាំងការផ្លាស់ប្តូរ។",
+  "Issue trackers and Gitea": "កម្មវិធីតាមដាន issue និង Gitea",
+  "GitHub needs nothing here: it is read through gh. Linear, Jira and Gitea need a token you make there. It goes to your system keyring, or where there is none, to a file only your user account can read. It is sent only to that service, never to Beekumi's server, and is left out of exported settings.": "GitHub មិនត្រូវការអ្វីនៅទីនេះទេ៖ វាត្រូវបានអានតាម gh។ Linear, Jira និង Gitea ត្រូវការ token ដែលអ្នកបង្កើតនៅទីនោះ។ វាចូលទៅ keyring របស់ប្រព័ន្ធ ឬបើគ្មាន ទៅឯកសារដែលតែគណនីអ្នកប្រើរបស់អ្នកអាចអាន។ វាផ្ញើតែទៅសេវានោះ មិនដែលទៅ server របស់ Beekumi ហើយមិនចូលក្នុងការកំណត់ដែលនាំចេញទេ។",
+  "Access token": "Access token",
+  "Make a token on your server: your picture → Settings → Applications, with access to all repositories and these permissions: issue: Read and Write, repository: Read and Write, user: Read.": "បង្កើត token នៅលើ server របស់អ្នក៖ រូបភាពរបស់អ្នក → Settings → Applications ដោយមានសិទ្ធិចូល repository ទាំងអស់ និងសិទ្ធិទាំងនេះ៖ issue: Read and Write, repository: Read and Write, user: Read។",
+  "Connect another server": "ភ្ជាប់ server ផ្សេងទៀត",
+  "linear jira atlassian gitea server issues pull requests tasks tickets token api key": "linear jira atlassian gitea server issue pull request ការងារ tasks tickets token api key"
 }

@@ -268,6 +268,12 @@ pub enum RowKind {
     Comment(usize),
     CommentBox,
     CommentRest(usize),
+    /// All repositories of a folder (groups.rs), by place in the list: a heading, the line
+    /// under it while there are no files, and those without changes (so many) in one line.
+    Repo(usize),
+    RepoNote(usize),
+    Quiet(usize),
+    QuietRepo(usize),
 }
 
 /// One row: what it draws, and whether it starts or ends its card (rounded corners there).

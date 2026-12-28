@@ -452,5 +452,11 @@
   "Could not save the picture: {e}": "Tidak dapat menyimpan gambar: {e}",
   "Zoom out": "Perkecil",
   "Zoom in": "Perbesar",
-  "Fit the window": "Paskan ke jendela"
+  "Fit the window": "Paskan ke jendela",
+  "The rewind is not finished.": "Putar balik belum selesai.",
+  "Rewound: {repos}": "Sudah diputar balik: {repos}",
+  "Not finished in {failed}": "Belum selesai di {failed}",
+  "Rewind again to go on there. The conversation is as it was.": "Putar balik lagi untuk melanjutkannya di sana. Percakapannya tetap seperti semula.",
+  "These stay as they are.\n{stays}": "Ini tetap seperti semula.\n{stays}",
+  "Only files in the repositories go back, not those directly in the folder.": "Hanya file di dalam repositori yang kembali, bukan yang langsung di folder."
 }

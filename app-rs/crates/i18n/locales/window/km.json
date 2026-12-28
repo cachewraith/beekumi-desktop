@@ -357,5 +357,12 @@
   "That SVG is too complex to use as an icon. Save it as a PNG and add that.": "SVG នោះស្មុគស្មាញពេកសម្រាប់ធ្វើជារូបតំណាង។ សូមរក្សាទុកវាជា PNG រួចបន្ថែមវា។",
   "Starting {name}…": "កំពុងចាប់ផ្តើម {name}…",
   "Starting {name} on {machine}…": "កំពុងចាប់ផ្តើម {name} នៅលើ {machine}…",
-  "Starting the terminal…": "កំពុងចាប់ផ្តើម terminal…"
+  "Starting the terminal…": "កំពុងចាប់ផ្តើម terminal…",
+  "{n} repository | {n} repositories": {
+    "other": "repository {n}"
+  },
+  "None of them has changes": "គ្មានមួយណាមានការផ្លាស់ប្ដូរទេ",
+  "{n} repository with changes | {n} repositories with changes": {
+    "other": "repository {n} មានការផ្លាស់ប្ដូរ"
+  }
 }

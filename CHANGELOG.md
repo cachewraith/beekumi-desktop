@@ -2,13 +2,12 @@
 
 ## 2026-12-28
 
-- [docs] #310 filed: no motion when a chat or panel opens (files: docs/TODO.md)
-- [docs] #309 filed: chat answers with drawn diagrams and charts (files: docs/TODO.md)
-- [docs] #308 filed: right panel for a folder with several repositories inside (files: docs/TODO.md)
-- [docs] #307 filed: Gitea support, not only GitHub (files: docs/TODO.md)
-- [docs] #306 filed: chat text smaller than the sidebar's by default (files: docs/TODO.md)
+- [chat] Mermaid diagrams, charts, pyramids and folder trees are drawn in answers, plans and side chats, with Open large, PNG/SVG and exports; calmer tables, notes and task lists (#309) (files: crates/diagrams, app/src/pictures.rs, chat_view/{pictures,picture_bar,picture_large}.rs, chat/src/tables.rs, docs/GUIDE.md)
+- [changes] A folder with several repositories inside: picker, All repositories, Last turn and Rewind across them; a found repository's config starts no program (#308) (files: git/src/{found,folder,checkpoint}.rs, git/src/checkpoint/inside.rs, app/src/changes/*, chat_view/rewind.rs)
+- [gitea] Pull requests, checks, merge, review threads, issues and event jobs on connected Gitea servers, 1.20 and newer (#307) (files: git/src/forge.rs, tasks/src/{gitea,http}.rs, tasks/src/gitea/, app/src/{forge,integrations_row}.rs, app/src/changes/place.rs, docs/GUIDE.md)
+- [shell] Panes, tabs and the right panel change at once; a new chat has the keyboard in its first frame, and a terminal is resized once per change (#310) (files: shell.rs, shell/{grid_boxes,tabs,tool_panel}.rs, motion/once.rs, chat_view/{room,box_fold,first}.rs, changes.rs)
+- [chat] Text is 12px by default, 11 and 12 can be picked, and all of the chat follows the size; built-in themes set none (#306) (files: chat_view/prefs.rs, themes, core/src/prefs.rs, docs/THEMES.md)
 - [chat] Markdown shows as it is typed in the message box, Shift+Enter goes on with a list or quote, sent headings are headings, and a code block's head fits its block in quotes and lists (#305) (files: chat_view/{md_box,code_head,transcript,sent,side,first,moved}.rs, chat/src/{sent,sent/typing}.rs)
-- [docs] #304 filed: pasted text is sent as a bubble one letter wide (files: docs/TODO.md)
 - [fix] A sent message with a link, bold text or paragraphs is as wide as its text again, not one letter; a bubble also widens again after its pane was narrow (#304) (files: chat_view/{sent,fitted,side,transcript}.rs)
 - [ci] `update-check.yml` updates and installs published releases on real Windows and Macs, from a `ci/update-check*` branch (files: .github/workflows/update-check.yml, core/examples/update_try.rs, docs/{CONTEXT,TODO}.md)
 - [fix] An update's download goes on after a broken or stalled connection instead of failing at the first one, and says so when it can't; the checksum message is only for a wrong file (files: core/src/update.rs, i18n/locales/messages/*.json)

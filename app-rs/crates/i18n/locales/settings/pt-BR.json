@@ -565,9 +565,6 @@
   "browser pair relay remote phone": "navegador parear relay remoto celular",
   "Unpair browsers not seen for": "Desparear navegadores não vistos há",
   "Counted from when this computer last saw the browser.": "Contado desde a última vez que este computador viu o navegador.",
-  "Issue trackers for the Tasks list in the Changes panel.": "Rastreadores de issues para a lista Tarefas no painel Alterações.",
-  "Issue trackers": "Rastreadores de issues",
-  "linear jira atlassian issues tasks tickets token api key": "linear jira atlassian issues tarefas tickets token chave api",
   "Reach your agents from Telegram or Slack.": "Fale com seus agentes pelo Telegram ou Slack.",
   "Messengers": "Mensageiros",
   "telegram slack bot token messenger phone message allow list": "telegram slack bot token mensageiro celular mensagem lista de permitidos",
@@ -647,7 +644,6 @@
   "Agents in chats can ask to see and control another app on this computer: read its window, click, type and scroll. You allow each app by name, for one chat; access ends with the chat or a switch of account. Password managers, system settings, permission prompts, terminals, browsers and Beekumi itself are never allowed. A sign shows on the screen meanwhile, moving the mouse or typing interrupts it, and Ctrl+Alt+Esc stops it.": "Agentes em chats podem pedir para ver e controlar outro app neste computador: ler a janela, clicar, digitar e rolar. Você permite cada app pelo nome, para um chat; o acesso acaba com o chat ou ao trocar de conta. Gerenciadores de senhas, configurações do sistema, pedidos de permissão, terminais, navegadores e o próprio Beekumi nunca são permitidos. Um aviso aparece na tela enquanto isso, mover o mouse ou digitar interrompe, e Ctrl+Alt+Esc para tudo.",
   "Let agents ask to use other apps": "Permitir que agentes peçam para usar outros apps",
   "Works with apps that describe their elements (AT-SPI), as GTK apps do. Chats started from now on have it.": "Funciona com apps que descrevem seus elementos (AT-SPI), como os GTK. Chats iniciados de agora em diante têm isso.",
-  "GitHub issues need nothing here: they are read through gh. Linear and Jira need a token you make there. It goes to your system keyring, or where there is none, to a file only your user account can read. It is sent only to that tracker, never to Beekumi's server, and is left out of exported settings.": "As issues do GitHub não precisam de nada aqui: são lidas pelo gh. Linear e Jira precisam de um token que você cria lá. Ele vai para o chaveiro do sistema ou, se não houver, para um arquivo que só o seu usuário lê. Só é enviado àquele rastreador, nunca ao servidor do Beekumi, e fica fora das configurações exportadas.",
   "Write to a bot of your own, and a chat here works on it and answers there. Each conversation is one chat in the sidebar; when it is done, fails or waits for you, the bot says so, also when you went on with the chat here. This works while Beekumi runs, in the tray too. Messages, answers and files pass through the messenger's servers, where the company can read them: they are not end-to-end encrypted.": "Escreva para um bot seu, e um chat aqui trabalha nisso e responde lá. Cada conversa é um chat na barra lateral; quando ele termina, falha ou espera você, o bot avisa, também se você continuou o chat por aqui. Funciona enquanto o Beekumi roda, também na bandeja. Mensagens, respostas e arquivos passam pelos servidores do mensageiro, onde a empresa pode lê-los: não têm criptografia de ponta a ponta.",
   "Run a workspace's panes on another computer over ssh: right-click the workspace, then Run on. Its agents keep running there when you disconnect or quit. The other computer needs Beekumi installed (beekumi on PATH) and ssh with a key or agent.": "Rode os painéis de um workspace em outro computador por ssh: clique com o botão direito no workspace e em Rodar em. Os agentes continuam rodando lá quando você desconecta ou sai. O outro computador precisa do Beekumi instalado (beekumi no PATH) e de ssh com chave ou agente.",
   "Saved.": "Salvo.",
@@ -752,5 +748,12 @@
   "Run beekumi help for details.": "Execute beekumi help para ver os detalhes.",
   "recording": "gravando",
   "Diagrams in answers": "Diagramas nas respostas",
-  "Diagrams, charts, pyramids and folder trees are drawn as pictures. New chats are told so in one line.": "Diagramas, gráficos, pirâmides e árvores de pastas são desenhados como imagens. Novos chats são avisados em uma linha."
+  "Diagrams, charts, pyramids and folder trees are drawn as pictures. New chats are told so in one line.": "Diagramas, gráficos, pirâmides e árvores de pastas são desenhados como imagens. Novos chats são avisados em uma linha.",
+  "Issue trackers and Gitea servers for the Changes panel.": "Rastreadores de issues e servidores Gitea para o painel Alterações.",
+  "Issue trackers and Gitea": "Rastreadores de issues e Gitea",
+  "GitHub needs nothing here: it is read through gh. Linear, Jira and Gitea need a token you make there. It goes to your system keyring, or where there is none, to a file only your user account can read. It is sent only to that service, never to Beekumi's server, and is left out of exported settings.": "O GitHub não precisa de nada aqui: é lido pelo gh. Linear, Jira e Gitea precisam de um token que você cria lá. Ele vai para o chaveiro do sistema ou, se não houver, para um arquivo que só o seu usuário lê. Só é enviado àquele serviço, nunca ao servidor do Beekumi, e fica fora das configurações exportadas.",
+  "Access token": "Token de acesso",
+  "Make a token on your server: your picture → Settings → Applications, with access to all repositories and these permissions: issue: Read and Write, repository: Read and Write, user: Read.": "Crie um token no seu servidor: sua foto → Settings → Applications, com acesso a todos os repositórios e estas permissões: issue: Read and Write, repository: Read and Write, user: Read.",
+  "Connect another server": "Conectar outro servidor",
+  "linear jira atlassian gitea server issues pull requests tasks tickets token api key": "linear jira atlassian gitea servidor issues pull requests tarefas tickets token chave api"
 }

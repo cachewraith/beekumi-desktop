@@ -62,7 +62,7 @@ pub const PREFS: &[(&str, Pref)] = &[
     ("sendWith", One(&["enter", "ctrl-enter", "ctrl-enter-multiline"])),
     ("whileWorking", One(&["steer", "queue"])),
     ("voiceLanguage", One(&["detect", "en", "km", "fr", "de", "es", "ja", "zh"])),
-    ("chatTextSize", Num(0, &[0, 13, 14, 15, 16, 17])),
+    ("chatTextSize", Num(0, &[0, 11, 12, 13, 14, 15, 16, 17])),
     ("thinkingView", One(&["collapsed", "hidden", "open"])),
     ("toolView", One(&["collapsed", "open"])),
     ("chatToolCalls", One(&["all", "hideSuccessful", "zen", "hideAll"])),
@@ -217,6 +217,21 @@ mod tests {
         assert_eq!(text(&p, "paneStyle"), "cards");
         assert_eq!((number(&p, "none"), text(&p, "none")), (0, ""));
         assert_eq!(parse_prefs(None), parse_prefs(Some(&json!([]))));
+    }
+
+    #[test]
+    fn the_chat_text_may_be_small_and_a_size_picked_before_is_kept() {
+        let of = |v: i64| {
+            number(
+                &parse_prefs(Some(&json!({ "chatTextSize": v }))),
+                "chatTextSize",
+            )
+        };
+        for size in 11..=17 {
+            assert_eq!(of(size), size);
+        }
+        // What it can't be follows the theme.
+        assert_eq!((of(0), of(10), of(18)), (0, 0, 0));
     }
 
     #[test]

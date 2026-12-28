@@ -1,10 +1,13 @@
 //! git's state of each file in the tree: `git status` in one call, by path from the project's
-//! folder, and carried up so a closed folder says something in it changed.
+//! folder, and carried up so a closed folder says something in it changed. A folder with
+//! repositories in it (#308) has the marks of each, and their branches.
 
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::Mutex;
+use std::time::Duration;
 
-use beekumi_git::GitRunner;
+use beekumi_git::{careful, few_at_once, repos_in, GitCli, GitRunner};
 
 use crate::place;
 
@@ -41,9 +44,29 @@ pub struct States {
     folders: HashMap<String, Mark>,
     /// Untracked folders, listed by git as one: everything in them is new.
     whole: Vec<String>,
+    /// The branch of each repository in the folder, by its folder's name.
+    branches: HashMap<String, String>,
 }
 
 impl States {
+    /// The branch the folder `rel` is on, when it is a repository of its own.
+    pub fn branch(&self, rel: &str) -> Option<&str> {
+        self.branches.get(rel).map(String::as_str)
+    }
+
+    /// Adds what a repository in the folder `name` says of its own files.
+    fn take(&mut self, name: &str, its: States, branch: Option<String>) {
+        let out = |rel: String| match rel.as_str() {
+            "" => name.to_string(),
+            rel => format!("{name}/{rel}"),
+        };
+        for (rel, mark) in its.files {
+            self.add(&out(rel), mark);
+        }
+        self.whole.extend(its.whole.into_iter().map(out));
+        self.branches.extend(branch.map(|b| (name.to_string(), b)));
+    }
+
     /// The mark of the file or folder `rel`.
     pub fn of(&self, rel: &str) -> Option<Mark> {
         self.files
@@ -104,21 +127,53 @@ pub fn parse(out: &str, prefix: &str) -> States {
     s
 }
 
-/// The state of every changed file under `root`; none when it is not in a repository.
-pub fn read(git: &dyn GitRunner, root: &Path) -> States {
-    let Ok(prefix) = git.run(&["rev-parse", "--show-prefix"], root, false) else {
+/// Longer than this and a repository in the folder has no marks: the others show theirs.
+const LIMIT: Duration = Duration::from_secs(8);
+
+/// The state of every changed file under `root`; of the repositories in it when it is none.
+pub fn read(git: &GitCli, root: &Path) -> States {
+    if let Some(states) = read_one(git, root) {
+        return states;
+    }
+    if root.join(".git").exists() {
         return States::default();
+    }
+    let git = GitCli {
+        timeout: LIMIT,
+        ..git.clone()
     };
+    let all = Mutex::new(States::default());
+    few_at_once(repos_in(root), |at| {
+        // These were found, not opened: their config must start nothing (`careful`).
+        let Ok(git) = careful(&git, &at.dir) else {
+            return;
+        };
+        let head = ["symbolic-ref", "--quiet", "--short", "HEAD"];
+        let branch = git.run(&head, &at.dir, false).ok();
+        let branch = branch.map(|b| b.trim().to_string());
+        let its = read_one(&git, &at.dir).unwrap_or_default();
+        if let Ok(mut all) = all.lock() {
+            all.take(&at.name, its, branch.filter(|b| !b.is_empty()));
+        }
+    });
+    let mut all = all.into_inner().unwrap_or_default();
+    // They answer in any order: the same marks must compare the same.
+    all.whole.sort();
+    all
+}
+
+fn read_one(git: &dyn GitRunner, root: &Path) -> Option<States> {
+    let prefix = git.run(&["rev-parse", "--show-prefix"], root, false).ok()?;
     let args = ["status", "--porcelain", "-z", "-unormal", "--", "."];
     let out = match git.run(&args, root, false) {
         Ok(out) => out,
         // Past the runner's buffer: the marks that came first are still right.
         Err(e) => match e.overflow_output() {
             Some(part) => part[..part.rfind('\0').map_or(0, |i| i + 1)].to_string(),
-            None => return States::default(),
+            None => return Some(States::default()),
         },
     };
-    parse(&out, prefix.trim_end_matches(['\n', '\r']))
+    Some(parse(&out, prefix.trim_end_matches(['\n', '\r'])))
 }
 
 #[cfg(test)]
@@ -141,6 +196,23 @@ mod tests {
         assert_eq!(s.of("README.md"), None);
         // Something new under a name that starts the same is not in the new folder.
         assert_eq!(s.of("src/newer.rs"), None);
+    }
+
+    #[test]
+    fn a_repository_in_the_folder_marks_its_files_under_its_name() {
+        let mut s = States::default();
+        s.take(
+            "api",
+            parse(" M src/a.rs\0?? new/\0", ""),
+            Some("main".into()),
+        );
+        s.take("web", parse("", ""), None);
+        assert_eq!(s.of("api/src/a.rs"), Some(Mark::Changed));
+        assert_eq!(s.of("api"), Some(Mark::Changed));
+        assert_eq!(s.of("api/new/x"), Some(Mark::New));
+        assert_eq!(s.of("web"), None);
+        assert_eq!(s.of("src/a.rs"), None);
+        assert_eq!((s.branch("api"), s.branch("web")), (Some("main"), None));
     }
 
     #[test]
