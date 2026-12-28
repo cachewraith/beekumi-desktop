@@ -12,9 +12,11 @@ use beekumi_core::task_link::{TaskScope, TaskSource};
 use beekumi_git::GhState;
 use beekumi_tasks::{chats_of, gh_note, grouped, matching, merged, Filter, Row, Stage};
 
+use super::super::groups::{bone, head_row, held, line as line_under, Head};
 use super::super::ui::{self, z, Btn, Pal};
 use super::super::{now_ms, ChangesPanel};
-use super::{row_id, state_ink, state_word, Tasks};
+use super::repos::{lines, more_text, plain, quiet_text, same_for_all, Group, Line, Said};
+use super::{row_id, state_ink, state_word, Item, Tasks};
 use crate::a11y::{ring_shadow, A11y as _};
 use crate::tokens::{cpx, r2, r3};
 
@@ -26,6 +28,9 @@ const FILTERS: [(Filter, &str); 3] = [
 
 /// What picking a row of one of the list's choices does.
 type Pick = Rc<dyn Fn(&mut ChangesPanel, &mut Context<ChangesPanel>)>;
+
+/// The lines the keyboard goes to: where each is among the list's children, and its focus.
+type Stops = Rc<Vec<(usize, FocusHandle)>>;
 
 /// What the list shows now, as the trackers last answered.
 pub(super) struct Shown {
@@ -97,7 +102,7 @@ impl Tasks {
         let mut lists: Vec<Vec<Row>> = vec![];
         let mut busy = self.connections.value.is_none();
         for source in sources {
-            let Some(slot) = self.lists.get(&source) else {
+            let Some(slot) = self.lists.get(&(source, None)) else {
                 busy = true;
                 continue;
             };
@@ -131,7 +136,12 @@ impl ChangesPanel {
         cx: &mut Context<Self>,
     ) -> Div {
         let bar = self.tasks_bar(p, cx);
-        let rows = self.task_rows(p, window, cx);
+        let (rows, stuck) = if self.repos.all() {
+            let rows = self.grouped_rows(p, window, cx);
+            (rows, self.stuck_task_head(p, window, cx))
+        } else {
+            (self.task_rows(p, window, cx), None)
+        };
         let connect = self.tasks.connections.value.is_some() && self.tasks.connected().is_empty();
         // Over what scrolls: Start chat may have been pressed far down the list.
         let error = (self.tasks.start_error.clone().filter(|_| !self.tasks.open)).map(|e| {
@@ -150,14 +160,23 @@ impl ChangesPanel {
             .children(error)
             .child(
                 div()
-                    .id("tk-issues")
-                    .track_scroll(&self.tasks.list_scroll)
+                    .relative()
                     .flex_1()
                     .min_h(px(0.))
-                    .overflow_y_scroll()
-                    .px(z(8.))
-                    .pb(z(8.))
-                    .children(rows),
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .id("tk-issues")
+                            .track_scroll(&self.tasks.list_scroll)
+                            .flex_1()
+                            .min_h(px(0.))
+                            .overflow_y_scroll()
+                            .px(z(8.))
+                            .pb(z(8.))
+                            .children(rows),
+                    )
+                    .children(stuck),
             )
             .when(connect, |d| {
                 d.child(
@@ -319,6 +338,248 @@ impl ChangesPanel {
         Some(task_chip("tk-scope", what, rows, p, cx))
     }
 
+    /// The issues of the list in its order, for an issue's neighbours.
+    pub(super) fn listed(&self, cx: &App) -> Vec<Item> {
+        if !self.repos.all() {
+            let shown = self.tasks.shown(cx);
+            let all = shown.in_chat.into_iter().chain(shown.rest);
+            return all.map(|row| Item { row, repo: None }).collect();
+        }
+        let typed = self.tasks.query.read(cx).value().trim().to_string();
+        let groups = self.tasks.groups(&self.repos, &typed);
+        let (lines, _) = lines(&groups, !typed.is_empty());
+        (lines.into_iter())
+            .filter_map(|l| match l {
+                Line::Issue(_, item) => Some(item),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Every repository's issues, each under its heading.
+    fn grouped_rows(
+        &mut self,
+        p: &Pal,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let typed = self.tasks.query.read(cx).value().trim().to_string();
+        let mut groups = self.tasks.groups(&self.repos, &typed);
+        let mut out: Vec<AnyElement> = vec![];
+        self.tasks.heads.clear();
+        if let Some(why) = same_for_all(&groups) {
+            groups.retain(|g| g.repo.is_none());
+            out.push(self.trouble(TaskSource::Github, &why, groups.is_empty(), p, cx));
+        }
+        let (lines, quiet) = lines(&groups, !typed.is_empty());
+        if lines.is_empty() && out.is_empty() {
+            let filter = self.tasks.filter;
+            let text = none_text(filter, self.tasks.mine, &typed, false);
+            out.push(if self.tasks.asking() {
+                let text = ui::empty(t!("Asking\u{2026}"), p);
+                text.px(z(12.)).into_any_element()
+            } else {
+                nothing(text.0, text.1, p).into_any_element()
+            });
+            self.tasks.row_focus.clear();
+            return out;
+        }
+        // Where each line is among the children, and what takes the keyboard there.
+        let id = |l: &Line| match l {
+            Line::Head(g) => Some(format!("head-{}", groups[*g].key)),
+            Line::More(g, _) => Some(format!("more-{}", groups[*g].key)),
+            Line::Issue(_, item) => Some(row_id(item)),
+            _ => None,
+        };
+        let from = out.len();
+        let mut stops = vec![];
+        let mut ids = std::collections::HashSet::new();
+        for (n, line) in lines.iter().enumerate() {
+            if let Some(id) = id(line) {
+                let focus = (self.tasks.row_focus.entry(id.clone()))
+                    .or_insert_with(|| cx.focus_handle().tab_stop(true));
+                stops.push((from + n, focus.clone()));
+                ids.insert(id);
+            }
+        }
+        self.tasks.row_focus.retain(|id, _| ids.contains(id));
+        let stops: Stops = Rc::new(stops);
+        let mut stop = 0;
+        for (n, line) in lines.into_iter().enumerate() {
+            let el = match line {
+                Line::Head(g) => {
+                    self.tasks.heads.push((from + n, g));
+                    let head = self.task_head(&groups[g], Some((stop, &stops)), p, cx);
+                    div()
+                        .when(n > 0, |d| d.pt(z(12.)))
+                        .child(head)
+                        .into_any_element()
+                }
+                Line::Issue(_, item) => {
+                    let row = self.task_row(item, stop, &stops, false, p, window, cx);
+                    div().pl(z(12.)).child(row).into_any_element()
+                }
+                Line::More(g, more) => self.more_row(&groups[g].key, more, stop, &stops, p, cx),
+                Line::Failed(_, why) => line_under(plain(&why).to_string(), p)
+                    .pl(z(26.))
+                    .into_any_element(),
+                Line::Loading(_) => bone(p).pl(z(26.)).into_any_element(),
+            };
+            let stopped = stops.get(stop).is_some_and(|s| s.0 == from + n);
+            stop += usize::from(stopped);
+            out.push(el);
+        }
+        if !quiet.is_empty() {
+            self.tasks.heads.push((out.len(), usize::MAX));
+            let text = quiet_text(quiet.len(), self.tasks.filter, self.tasks.mine);
+            let line = self.quiet_line(text, p, cx);
+            out.push(div().pt(z(12.)).child(line).into_any_element());
+            if self.repos.quiet_open {
+                out.extend(quiet.into_iter().map(|i| self.quiet_repo(i, p, cx)));
+            }
+        }
+        self.tasks.groups = groups;
+        out
+    }
+
+    /// A group's heading; without `stop` it is the one held over its rows.
+    fn task_head(
+        &mut self,
+        g: &Group,
+        stop: Option<(usize, &Stops)>,
+        p: &Pal,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        // What is under it shows either way while there are no issues.
+        let (key, open) = (g.key.clone(), g.open || !matches!(g.said, Said::Rows(_)));
+        let mut h = Head {
+            key: key.clone(),
+            name: g.name.clone(),
+            branch: g.branch.clone(),
+            open,
+            end: g
+                .count()
+                .map(IntoElement::into_any_element)
+                .into_iter()
+                .collect(),
+            menu: g.repo,
+        };
+        let menu = g.repo.and_then(|i| self.head_menu(i, p, cx));
+        let focus = stop.map(|(i, stops)| stops[i].1.clone());
+        let el = head_row(&mut h, focus.as_ref(), p)
+            .children(menu)
+            .on_click({
+                let key = key.clone();
+                cx.listener(move |this, _, _, cx| this.fold(&key, !open, cx))
+            });
+        let Some((i, stops)) = stop else {
+            return el.into_any_element();
+        };
+        let stops = stops.clone();
+        el.on_key_down(cx.listener(move |this, e: &KeyDownEvent, window, cx| {
+            if e.keystroke.modifiers.modified() {
+                return;
+            }
+            match e.keystroke.key.as_str() {
+                "right" if !open => this.fold(&key, true, cx),
+                "left" if open => this.fold(&key, false, cx),
+                k => return this.step_row(i, &stops, k, window, cx),
+            }
+            cx.stop_propagation();
+        }))
+        .into_any_element()
+    }
+
+    /// `Show 7 more`: the rest of a group's issues.
+    fn more_row(
+        &self,
+        key: &str,
+        n: usize,
+        i: usize,
+        stops: &Stops,
+        p: &Pal,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (key, mu, ring) = (key.to_string(), p.mu, p.acct);
+        let (focus, stops) = (stops[i].1.clone(), stops.clone());
+        div()
+            .id(SharedString::from(format!("tk-more-{key}")))
+            .a11y_button(more_text(n))
+            .track_focus(&focus)
+            .focus_visible(move |s| s.shadow(ring_shadow(ring)))
+            .relative()
+            .h(z(crate::tokens::ROW))
+            .pl(z(24.))
+            .pr(z(8.))
+            .flex()
+            .items_center()
+            .rounded(r2())
+            .text_size(z(12.))
+            .text_color(p.fa)
+            .cursor_pointer()
+            .hover(move |s| s.text_color(mu))
+            .child(crate::motion::press(r2()))
+            .child(more_text(n))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.tasks.whole.insert(key.clone());
+                cx.notify();
+            }))
+            .on_key_down(cx.listener(move |this, e: &KeyDownEvent, window, cx| {
+                if !e.keystroke.modifiers.modified() {
+                    this.step_row(i, &stops, &e.keystroke.key, window, cx);
+                }
+            }))
+            .into_any_element()
+    }
+
+    /// An arrow key on line `i`: the keyboard goes to the next one that takes it.
+    fn step_row(
+        &mut self,
+        i: usize,
+        stops: &Stops,
+        key: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(to) = step(i, stops.len(), key) else {
+            return;
+        };
+        let (child, focus) = &stops[to];
+        self.tasks.list_scroll.scroll_to_item(*child);
+        window.focus(focus, cx);
+        cx.stop_propagation();
+    }
+
+    /// The heading of the issues at the top of the list, while it is scrolled away itself.
+    fn stuck_task_head(&mut self, p: &Pal, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
+        let scroll = &self.tasks.list_scroll;
+        let edge = scroll.bounds().top() - scroll.offset().y;
+        // The heading is at the end of its line, under the space before it.
+        let h = z(crate::tokens::ROW).to_pixels(window.rem_size());
+        let top = |ix: usize| {
+            let b = scroll.bounds_for_item(ix)?;
+            Some(f32::from(b.bottom() - h - edge))
+        };
+        let heads = &self.tasks.heads;
+        let n = heads
+            .iter()
+            .rposition(|(ix, _)| top(*ix).is_some_and(|t| t < 0.))?;
+        let next = heads.get(n + 1).and_then(|(ix, _)| top(*ix));
+        let shift = held(top(heads[n].0)?, next, f32::from(h))?;
+        let group = self.tasks.groups.get(heads[n].1)?.clone();
+        let head = self.task_head(&group, None, p, cx);
+        Some(
+            div()
+                .absolute()
+                .top(px(shift))
+                .left_0()
+                .right_0()
+                .px(z(8.))
+                .bg(p.bg)
+                .child(div().id("tk-stuck").child(head)),
+        )
+    }
+
     /// The list's lines, each a child of what scrolls, so the arrows can bring one into view.
     fn task_rows(
         &mut self,
@@ -361,7 +622,8 @@ impl ChangesPanel {
                 .into_any_element()
         };
         let with = shown.in_chat.len();
-        let rows: Vec<Row> = shown.in_chat.into_iter().chain(shown.rest).collect();
+        let all = shown.in_chat.into_iter().chain(shown.rest);
+        let rows: Vec<Item> = all.map(|row| Item { row, repo: None }).collect();
         // Where each row is among the children, and what takes the keyboard there.
         let mut at = out.len();
         let stops: Vec<(usize, FocusHandle)> = rows
@@ -377,7 +639,7 @@ impl ChangesPanel {
             .collect();
         let ids: std::collections::HashSet<String> = rows.iter().map(row_id).collect();
         self.tasks.row_focus.retain(|id, _| ids.contains(id));
-        let stops = Rc::new(stops);
+        let stops: Stops = Rc::new(stops);
         let several = sources.len() > 1;
         for (i, r) in rows.into_iter().enumerate() {
             if with > 0 && i == 0 {
@@ -412,7 +674,7 @@ impl ChangesPanel {
         .tab_ring(p.acct)
         .on_click(cx.listener(move |this, _, _, cx| {
             this.choose(cx, |t| {
-                t.lists.remove(&source);
+                t.lists.retain(|(s, _), _| *s != source);
             })
         }));
         let el = if alone {
@@ -433,21 +695,22 @@ impl ChangesPanel {
     #[allow(clippy::too_many_arguments)]
     fn task_row(
         &mut self,
-        r: Row,
+        item: Item,
         i: usize,
-        stops: &Rc<Vec<(usize, FocusHandle)>>,
+        stops: &Stops,
         several: bool,
         p: &Pal,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let id = row_id(&r);
+        let id = row_id(&item);
+        let r = item.row.clone();
         let group = SharedString::from(id.clone());
         let its = chats_of(&r, &self.tasks.chats);
         let chat = its.first().map(|c| c.state);
         let said = chat.and_then(state_word);
-        let starting =
-            (self.tasks.starting.as_ref()).is_some_and(|s| s.source == r.source && s.key == r.key);
+        let starting = (self.tasks.starting.as_ref())
+            .is_some_and(|s| s.source == r.source && s.key == r.key && s.repo == item.repo);
         let focus = stops[i].1.clone();
         let keyed = focus.is_focused(window) && window.last_input_was_keyboard();
         let when = (r.updated).map(|t| super::super::history::ago(t, now_ms()));
@@ -502,10 +765,12 @@ impl ChangesPanel {
                     .text_color(state_ink(s, p, cx))
                     .child(word)
             }));
-        let can = self.can_start().0 && chat.is_none() && r.status.stage != Stage::Done;
+        let can = self.can_start(item.repo.as_deref()).0
+            && chat.is_none()
+            && r.status.stage != Stage::Done;
         let free = self.tasks.starting.is_none();
         let start = (can && (free || starting)).then(|| {
-            let row = r.clone();
+            let row = item.clone();
             let (lit, press) = (p.bg.blend(p.fill2), p.tx.opacity(crate::tokens::PRESS));
             div()
                 .id("tk-start-row")
@@ -592,16 +857,10 @@ impl ChangesPanel {
                 if e.keystroke.modifiers.modified() {
                     return;
                 }
-                let Some(to) = step(i, stops.len(), &e.keystroke.key) else {
-                    return;
-                };
-                let (child, focus) = &stops[to];
-                this.tasks.list_scroll.scroll_to_item(*child);
-                window.focus(focus, cx);
-                cx.stop_propagation();
+                this.step_row(i, &stops, &e.keystroke.key, window, cx);
             }))
             .on_click(
-                cx.listener(move |this, _, window, cx| this.open_issue(r.clone(), window, cx)),
+                cx.listener(move |this, _, window, cx| this.open_issue(item.clone(), window, cx)),
             )
             .into_any_element()
     }

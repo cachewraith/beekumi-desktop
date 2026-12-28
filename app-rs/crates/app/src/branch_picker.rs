@@ -116,6 +116,13 @@ fn choices(b: &GitBranches, query: &str, mode: PickerMode) -> Vec<Choice> {
 }
 
 impl BranchPicker {
+    /// The question names the repository, where the folder has others beside it (#308).
+    pub fn name_repo(&self, repo: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let text = t!("Find or create a branch in {repo}…", repo = repo);
+        self.query
+            .update(cx, |q, cx| q.set_placeholder(text, window, cx));
+    }
+
     pub fn new(
         cwd: PathBuf,
         mode: PickerMode,

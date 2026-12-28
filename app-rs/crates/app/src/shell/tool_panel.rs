@@ -7,6 +7,7 @@
 use beekumi_core::config::Workspace;
 use beekumi_core::types::{DIFF_WIDTH_DEFAULT, DIFF_WIDTH_MAX, DIFF_WIDTH_MIN};
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 
 use beekumi_i18n::{t, tr};
 
@@ -132,6 +133,14 @@ fn saved<'a>(ws: &'a Workspace, key: &str) -> Option<&'a Value> {
 /// The repository its panel shows, of those in the folder (#308); None: all of them.
 pub(super) fn shown_repo(ws: &Workspace) -> Option<String> {
     Some(saved(ws, "repo")?.as_str()?.to_string())
+}
+
+/// The repositories' groups opened (true) or folded by hand, by `changes::groups::key_of`.
+pub(super) fn folded(ws: &Workspace) -> BTreeMap<String, bool> {
+    let all = saved(ws, "fold").and_then(Value::as_object);
+    (all.into_iter().flatten())
+        .filter_map(|(k, v)| Some((k.clone(), v.as_bool()?)))
+        .collect()
 }
 
 fn save(ws: &mut Workspace, key: &str, value: Value) {
@@ -268,7 +277,7 @@ impl Shell {
         self.tool.plugin = None;
         cx.notify();
         let panel = self.changes.clone().or(closing);
-        if let Some(panel) = panel.filter(|p| p.read(cx).cwd() == cwd) {
+        if let Some(panel) = panel.filter(|p| p.read(cx).shown_folder() == cwd) {
             self.changes = Some(panel.clone());
             return panel;
         }
@@ -502,6 +511,23 @@ impl Shell {
         });
     }
 
+    pub(crate) fn keep_fold(
+        &mut self,
+        pane: &str,
+        key: String,
+        open: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.update(cx, |c| {
+            let on = |w: &&mut Workspace| w.panes.iter().any(|p| p.id == pane);
+            if let Some(w) = c.workspaces.iter_mut().find(on) {
+                let mut all = folded(w);
+                all.insert(key, open);
+                save(w, "fold", json!(all));
+            }
+        });
+    }
+
     /// The dragged edge let go: the project keeps the width, and new projects start with it.
     fn keep_width(&mut self, width: i64, cx: &mut Context<Self>) {
         self.tool.drag = None;
@@ -682,8 +708,10 @@ impl Shell {
             let prefs = crate::changes::Prefs::from(&self.config().settings.prefs);
             let shell = cx.entity().downgrade();
             let chats = self.issue_chats();
+            let working = self.working_dirs();
             panel.update(cx, |p, cx| {
                 p.follow(pane, prefs, shell, cx);
+                p.set_working(&working, cx);
                 p.set_issue_chats(chats, cx);
             });
             let tabs = self.tool_tabs(&panel, place.width / scale, place.covers, window, cx);

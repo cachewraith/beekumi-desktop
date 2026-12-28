@@ -71,6 +71,20 @@ impl Shell {
             .collect()
     }
 
+    /// The folders chats are at work in now.
+    pub(super) fn working_dirs(&self) -> Vec<PathBuf> {
+        let home = home_dir();
+        (self
+            .config()
+            .workspaces
+            .iter()
+            .filter(|w| w.machine_id.is_none()))
+        .flat_map(|w| &w.panes)
+        .filter(|p| chat_state(self.pane_status(&p.id)) == ChatState::Working)
+        .map(|p| resolve_user_path(&p.cwd, &home))
+        .collect()
+    }
+
     /// Goes to a chat of an issue, in whichever project and window it is.
     pub(crate) fn open_issue_chat(
         &mut self,

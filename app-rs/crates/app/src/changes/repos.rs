@@ -10,21 +10,23 @@
 //! [`beekumi_git::careful`], so their own config starts nothing.
 
 use beekumi_i18n::t;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use beekumi_git::comments::{track, widen, Comment, Track};
 use beekumi_git::{
-    careful, few_at_once, repo_now, repos_in, Found, GitChange, GitCli, GitStatus, RepoNow,
+    careful, few_at_once, git_diff, parse_patch, repo_now, repos_in, Found, GitChange, GitCli,
+    GitDiff, GitStatus, RepoNow,
 };
 use futures::StreamExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::diff::FileView;
+use super::diff::{file_views, FileView, ListKind};
+use super::groups::key_of;
 use super::ui::{self, z, Pal};
-use super::{ChangesPanel, Source, Tab};
+use super::{ChangesPanel, Prefs, Source, Tab};
 use crate::a11y::A11y as _;
 use crate::tokens::{r2, ROW, TEXT_META, TEXT_UI};
 
@@ -36,8 +38,11 @@ pub(super) struct Repo {
     pub at: Found,
     /// None until it is read the first time.
     pub now: Option<Result<RepoNow, String>>,
-    /// A read of it is on its way: a slow one is not asked twice.
+    /// Its whole diff, on All while its group is open.
+    pub diff: Option<Result<GitDiff, String>>,
+    /// A read of it is on its way: a slow one is not asked twice. Again: once it is back.
     reading: bool,
+    again: bool,
 }
 
 impl Repo {
@@ -47,6 +52,11 @@ impl Repo {
 
     pub fn changed(&self) -> usize {
         self.read().map_or(0, |n| n.status.changed)
+    }
+
+    /// It was read and nothing is changed there.
+    pub fn is_quiet(&self) -> bool {
+        self.read().is_some_and(|n| n.status.changed == 0)
     }
 
     fn read(&self) -> Option<&RepoNow> {
@@ -63,7 +73,21 @@ pub struct Repos {
     pub(super) pick: Option<String>,
     /// Polls since the list was read.
     round: usize,
+    /// Which groups the user opened or folded, by `groups::key_of`; the project keeps it.
+    pub(super) fold: BTreeMap<String, bool>,
+    /// The groups that started open where not all do.
+    started: HashSet<String>,
+    /// The first one of a tab that has something to show, once that is known.
+    first: HashSet<Tab>,
+    /// Those with a chat at work in them, by name.
+    working: Vec<String>,
+    /// The quiet line lists its repositories.
+    pub(super) quiet_open: bool,
+    focus: HashMap<String, FocusHandle>,
 }
+
+/// Up to this many repositories and every group starts open.
+const FEW: usize = 3;
 
 /// Whether poll number `round` reads the repositories again: fifty of them less often than
 /// three, so a large folder costs no more than a small one.
@@ -110,6 +134,48 @@ impl Repos {
         (self.list.iter()).find_map(|r| Some((&r.at, r.at.inner(path)?)))
     }
 
+    pub(super) fn open(&self, key: &str) -> bool {
+        (self.fold.get(key).copied())
+            .unwrap_or_else(|| self.list.len() <= FEW || self.started.contains(key))
+    }
+
+    /// Of many, only the first with something to show starts open, and those with a chat at
+    /// work. `shows` says of one whether it has something, None while it isn't known: then it
+    /// may be the first, and the ones after it wait. A group that started open stays so.
+    pub(super) fn start(&mut self, tab: Tab, shows: impl Fn(&Repo) -> Option<bool>) {
+        for name in &self.working {
+            self.started.insert(key_of(tab, name));
+        }
+        if self.first.contains(&tab) {
+            return;
+        }
+        for r in &self.list {
+            match shows(r) {
+                Some(false) => {}
+                Some(true) => {
+                    self.started.insert(key_of(tab, &r.at.name));
+                    self.first.insert(tab);
+                    return;
+                }
+                None => return,
+            }
+        }
+    }
+
+    /// These groups start open too.
+    pub(super) fn start_open(&mut self, keys: Vec<String>) {
+        self.started.extend(keys);
+    }
+
+    /// What takes the keyboard to a group's heading.
+    pub(super) fn focus(&mut self, key: &str, cx: &App) -> FocusHandle {
+        let new = || cx.focus_handle().tab_index(0).tab_stop(true);
+        self.focus
+            .entry(key.to_string())
+            .or_insert_with(new)
+            .clone()
+    }
+
     /// What is on disk now; what is known of one that stays is kept. True if that changed any.
     fn set(&mut self, found: Vec<Found>) -> bool {
         if self.list.iter().map(|r| &r.at).eq(&found) {
@@ -123,11 +189,19 @@ impl Repos {
                 None => Repo {
                     at,
                     now: None,
+                    diff: None,
                     reading: false,
+                    again: false,
                 },
             })
             .collect();
         true
+    }
+
+    /// Lines added and removed in all of them.
+    pub(super) fn lines(&self) -> (usize, usize) {
+        let read = self.list.iter().filter_map(Repo::read);
+        read.fold((0, 0), |(a, r), n| (a + n.added, r + n.removed))
     }
 
     /// Those with changes first, else by name.
@@ -238,6 +312,52 @@ impl Homes {
     }
 }
 
+/// What one repository said.
+struct Answer {
+    at: Found,
+    now: Result<RepoNow, String>,
+    /// Its whole diff, when that was asked for too.
+    diff: Option<Result<GitDiff, String>>,
+    files: Vec<FileView>,
+    tracks: HashMap<String, Track>,
+}
+
+impl Answer {
+    /// Blocking, within `git`'s time limit for each call.
+    fn read(git: &GitCli, at: Found, full: bool, prefs: Prefs, comments: &[Comment]) -> Answer {
+        let mut a = Answer {
+            now: Err(String::new()),
+            diff: None,
+            files: vec![],
+            tracks: HashMap::new(),
+            at,
+        };
+        let git = match careful(git, &a.at.dir) {
+            Ok(git) => git,
+            Err(why) => {
+                a.now = Err(why);
+                return a;
+            }
+        };
+        a.now = repo_now(&git, &a.at.dir);
+        let changed = a.now.as_ref().is_ok_and(|n| n.status.changed > 0);
+        if full && changed {
+            let mut diff = git_diff(&git, &a.at.dir, prefs.ignore_ws);
+            if let Ok(d) = &mut diff {
+                let files = parse_patch(&d.patch);
+                let files = file_views(files, ListKind::Uncommitted, prefs.collapsed);
+                a.files = from_outside(Some(&a.at), files);
+                changes_from_outside(&a.at, &mut d.changes);
+            }
+            a.diff = Some(diff);
+        }
+        if comments.iter().any(|c| a.at.inner(&c.path).is_some()) {
+            a.tracks = track_in(&git, &a.at, comments);
+        }
+        a
+    }
+}
+
 impl ChangesPanel {
     pub(super) fn homes(&self) -> Homes {
         Homes {
@@ -257,7 +377,7 @@ impl ChangesPanel {
 
     /// The repository the footer commits, pulls and pushes, of those in the folder.
     pub(super) fn act_at(&self) -> Option<&Found> {
-        self.found()
+        self.foot.aimed().or(self.found())
     }
 
     pub(super) fn act_dir(&self) -> &Path {
@@ -265,7 +385,8 @@ impl ChangesPanel {
     }
 
     pub(super) fn act_status(&self) -> &GitStatus {
-        &self.status
+        let aimed = self.foot.aimed().and_then(|at| self.repos.named(&at.name));
+        (aimed.and_then(Repo::read)).map_or(&self.status, |n| &n.status)
     }
 
     /// The name a button or question has to say: there are others it could be about.
@@ -300,8 +421,9 @@ impl ChangesPanel {
                 self.source = source;
             }
             self.refresh(cx);
+        } else {
+            self.read_repos(cx);
         }
-        self.read_repos(cx);
         self.touch();
         cx.notify();
         moved
@@ -317,49 +439,156 @@ impl ChangesPanel {
         r.list.len() > 1 && on_time && due(round, r.list.len())
     }
 
-    /// Asks each how it is, a few at a time; each answer shows as it comes.
-    pub(super) fn read_repos(&mut self, cx: &mut Context<Self>) {
-        let ask: Vec<Found> = (self.repos.list.iter_mut())
-            .filter(|r| !r.reading)
-            .map(|r| {
-                r.reading = true;
-                r.at.clone()
-            })
+    /// Asks each how it is now; one still being asked is asked again after that.
+    pub fn read_repos(&mut self, cx: &mut Context<Self>) {
+        for r in self.repos.list.iter_mut().filter(|r| r.reading) {
+            r.again = true;
+        }
+        self.poll_repos(cx);
+    }
+
+    /// Asks those that are not being asked already.
+    pub(super) fn poll_repos(&mut self, cx: &mut Context<Self>) {
+        let all = 0..self.repos.list.len();
+        self.ask_repos(all.collect(), cx);
+    }
+
+    /// The diffs of the open groups that have none yet.
+    pub(super) fn read_missing(&mut self, cx: &mut Context<Self>) {
+        let need = |(i, r): (usize, &Repo)| (self.wants_diff(r) && r.diff.is_none()).then_some(i);
+        let need = self
+            .repos
+            .list
+            .iter()
+            .enumerate()
+            .filter_map(need)
             .collect();
+        self.ask_repos(need, cx);
+    }
+
+    /// Whole diffs are read for what is on screen only.
+    fn wants_diff(&self, r: &Repo) -> bool {
+        self.repos.all()
+            && self.tab == Tab::Changes
+            && r.changed() > 0
+            && self.repos.open(&key_of(Tab::Changes, &r.at.name))
+    }
+
+    /// Asks these, a few at a time; each answer shows as it comes.
+    fn ask_repos(&mut self, which: Vec<usize>, cx: &mut Context<Self>) {
+        let mut ask = vec![];
+        for i in which {
+            let full = self.wants_diff(&self.repos.list[i]);
+            let r = &mut self.repos.list[i];
+            if !std::mem::replace(&mut r.reading, true) {
+                ask.push((r.at.clone(), full));
+            }
+        }
         if ask.is_empty() {
             return;
         }
+        let (prefs, comments) = (self.prefs, self.comments.to_track());
         let (tx, mut rx) = futures::channel::mpsc::unbounded();
         cx.background_spawn(async move {
             let git = GitCli {
                 timeout: LIMIT,
                 ..GitCli::default()
             };
-            few_at_once(ask, |at| {
-                let now = careful(&git, &at.dir).and_then(|g| repo_now(&g, &at.dir));
-                let _ = tx.unbounded_send((at, now));
+            few_at_once(ask, |(at, full)| {
+                let _ = tx.unbounded_send(Answer::read(&git, at, full, prefs, &comments));
             });
         })
         .detach();
         cx.spawn(async move |this, cx| {
-            while let Some((at, now)) = rx.next().await {
-                let there = this.update(cx, |this, cx| {
-                    let Some(r) = this.repos.list.iter_mut().find(|r| r.at == at) else {
-                        return;
-                    };
-                    r.reading = false;
-                    if r.now.as_ref() != Some(&now) {
-                        r.now = Some(now);
-                        this.touch();
-                        cx.notify();
-                    }
-                });
-                if there.is_err() {
+            while let Some(answer) = rx.next().await {
+                if this
+                    .update(cx, |this, cx| this.answered(answer, cx))
+                    .is_err()
+                {
                     break;
                 }
             }
         })
         .detach();
+    }
+
+    fn answered(&mut self, a: Answer, cx: &mut Context<Self>) {
+        let all = self.repos.all();
+        let Some(r) = self.repos.list.iter_mut().find(|r| r.at == a.at) else {
+            return;
+        };
+        r.reading = false;
+        let again = std::mem::take(&mut r.again);
+        let mut changed = r.now.as_ref() != Some(&a.now);
+        r.now = Some(a.now);
+        let gone = r.changed() == 0 && r.diff.is_some();
+        let diff = a.diff.map(Some).or(gone.then_some(None));
+        if let Some(diff) = diff.filter(|d| all && *d != r.diff) {
+            r.diff = diff;
+            let at = r.at.clone();
+            self.take_files(&at, a.files);
+            changed = true;
+        }
+        if all {
+            changed |= self.comments.take_tracks(a.tracks);
+        }
+        if again {
+            self.poll_repos(cx);
+        }
+        self.repos.start(Tab::Changes, |r| {
+            let now = r.now.as_ref()?;
+            Some(now.as_ref().is_ok_and(|n| n.status.changed > 0))
+        });
+        self.read_missing(cx);
+        if changed {
+            self.touch();
+            cx.notify();
+        }
+    }
+
+    /// One repository's files, in its place among the others' and as open as they were.
+    fn take_files(&mut self, at: &Found, mut files: Vec<FileView>) {
+        let its = |f: &FileView| at.inner(&f.file.path).is_some();
+        let old: Vec<FileView> = self.work.extract_if(.., |f| its(f)).collect();
+        for f in &mut files {
+            if let Some(o) = old.iter().find(|o| o.file.path == f.file.path) {
+                f.open = o.open;
+            }
+        }
+        self.work.extend(files);
+        let place = |path: &str| {
+            let on = |r: &Repo| r.at.inner(path).is_some();
+            self.repos.list.iter().position(on)
+        };
+        self.work.sort_by_cached_key(|f| place(&f.file.path));
+        let read = || {
+            self.repos
+                .list
+                .iter()
+                .filter_map(|r| r.diff.as_ref()?.as_ref().ok())
+        };
+        self.diff = Some(Ok(GitDiff {
+            patch: String::new(),
+            truncated: read().any(|d| d.truncated),
+            changes: read().flat_map(|d| d.changes.clone()).collect(),
+        }));
+        self.sort_out();
+    }
+
+    /// The chats at work now, by their folders: their repositories' groups start open.
+    pub fn set_working(&mut self, dirs: &[PathBuf], cx: &mut Context<Self>) {
+        let on = |r: &&Repo| dirs.iter().any(|d| d.starts_with(&r.at.dir));
+        let working: Vec<String> = (self.repos.list.iter().filter(on))
+            .map(|r| r.at.name.clone())
+            .collect();
+        if working != self.repos.working {
+            self.repos.working = working;
+            self.repos.start(Tab::Changes, |_| None);
+            self.repos.start(Tab::Tasks, |_| None);
+            self.read_missing(cx);
+            self.touch();
+            cx.notify();
+        }
     }
 
     /// Another one, or all of them (None): the project remembers it.
@@ -597,6 +826,32 @@ mod tests {
         assert_eq!(of("api2/src/a.rs"), Some(("api2".into(), "src/a.rs")));
         assert_eq!(of("web/a.rs"), None);
         assert_eq!(of("notes.md"), None);
+    }
+
+    #[test]
+    fn of_many_the_first_with_changes_starts_open_and_those_at_work() {
+        let shows = |r: &Repo| r.now.is_some().then(|| r.changed() > 0);
+        let open = |r: &Repos, n: &str| r.open(&key_of(Tab::Changes, n));
+        let mut r = Repos::default();
+        r.set(found(&["a", "b", "c"]));
+        assert!(open(&r, "a") && open(&r, "c"));
+        r.set(found(&["a", "b", "c", "d"]));
+        r.list[0].now = now(0);
+        r.list[2].now = now(1);
+        // The second may still turn out to be the first.
+        r.start(Tab::Changes, shows);
+        assert!(!open(&r, "c"));
+        r.list[1].now = now(2);
+        r.start(Tab::Changes, shows);
+        assert!(open(&r, "b") && !open(&r, "c"));
+        // It stays the one when another gets changes; a chat at work opens its own.
+        r.list[0].now = now(5);
+        r.working = vec!["d".into()];
+        r.start(Tab::Changes, shows);
+        assert!(!open(&r, "a") && open(&r, "b") && open(&r, "d"));
+        r.fold.insert(key_of(Tab::Changes, "b"), false);
+        assert!(!open(&r, "b"));
+        assert!(!r.open(&key_of(Tab::Tasks, "b")));
     }
 
     #[test]

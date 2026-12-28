@@ -142,7 +142,9 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let (pane, git, _) = self.focused_git()?;
+        let Some((pane, git, _)) = self.focused_git() else {
+            return self.inside_button(line, cx);
+        };
         let p = pal(cx);
         let branch = git.branch.clone().unwrap_or_else(|| "detached".into());
         let viewport = window.viewport_size();
@@ -449,24 +451,48 @@ impl Shell {
         let Some((_, pane)) = self.pane_by_id(&pane_id) else {
             return;
         };
-        let cwd = pane.cwd.clone();
+        let dir = resolve_user_path(&pane.cwd, &home_dir());
+        self.open_branches_in(pane_id, dir, None, mode, at, window, cx);
+    }
+
+    /// The same for `dir`: the pane's folder, or the repository `repo` in it.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn open_branches_in(
+        &mut self,
+        pane_id: String,
+        dir: PathBuf,
+        repo: Option<String>,
+        mode: PickerMode,
+        at: Option<Point<Pixels>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((_, pane)) = self.pane_by_id(&pane_id) else {
+            return;
+        };
+        let (cwd, home) = (pane.cwd.clone(), home_dir());
         // Panes elsewhere on the same folder switch with it; the picker says so first.
         let sharing = self
             .config()
             .workspaces
             .iter()
             .flat_map(|w| &w.panes)
-            .filter(|p| p.id != pane_id && p.cwd == cwd)
+            .filter(|p| {
+                p.id != pane_id
+                    && (p.cwd == cwd || repo.is_some() && resolve_user_path(&p.cwd, &home) == dir)
+            })
             .count();
         let running = self.states.get(&pane_id).is_some_and(|s| s == "running")
             || matches!(
                 self.chat_states.get(&pane_id),
                 Some(beekumi_chat::ChatStatus::Running)
             );
-        let dir = resolve_user_path(&cwd, &home_dir());
         let chosen = self.worktree_folder();
         let picker =
             cx.new(|cx| BranchPicker::new(dir, mode, sharing, running, chosen, window, cx));
+        if let Some(repo) = &repo {
+            picker.update(cx, |p, cx| p.name_repo(repo, window, cx));
+        }
         cx.subscribe_in(
             &picker,
             window,
@@ -541,7 +567,12 @@ impl Shell {
     /// right after Commit / Push / Pull in Changes, so the Git button's count is current.
     pub(crate) fn refresh_git(&mut self, cx: &mut Context<Self>) {
         let panes = self.config().active().panes.iter();
-        self.read_git(panes.map(|p| p.cwd.clone()).collect(), cx);
+        let folders: Vec<String> = panes.map(|p| p.cwd.clone()).collect();
+        self.read_inside(&folders, cx);
+        self.read_git(folders, cx);
+        if let Some(panel) = &self.changes {
+            panel.update(cx, |p, cx| p.read_repos(cx));
+        }
     }
 
     /// Reads these folders' branches in the background.

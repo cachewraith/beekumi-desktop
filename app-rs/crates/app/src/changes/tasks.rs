@@ -10,8 +10,10 @@
 //! open in the browser.
 
 use beekumi_i18n::t;
-use std::collections::HashMap;
-use std::path::Path;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -32,6 +34,9 @@ use crate::shell::tasks::TaskChat;
 
 mod list;
 mod page;
+mod repos;
+
+use repos::Item;
 
 /// Typing in the search asks Linear and Jira once it has rested this long.
 const REST: Duration = Duration::from_millis(400);
@@ -60,7 +65,16 @@ impl<T> Default for Slot<T> {
 
 pub struct Tasks {
     connections: Slot<Vec<Connection>>,
-    lists: HashMap<TaskSource, Slot<Result<Vec<Row>, String>>>,
+    /// By source, and on All by repository.
+    lists: HashMap<ListOf, Slot<Result<Vec<Row>, String>>>,
+    /// Stops asking the repositories one after another (`repos.rs`).
+    round: Option<Arc<AtomicBool>>,
+    /// The groups that show all their issues.
+    whole: HashSet<String>,
+    /// The groups drawn, and where their headings are among the list's children; the quiet
+    /// line has no group.
+    groups: Vec<repos::Group>,
+    heads: Vec<(usize, usize)>,
     scopes: HashMap<TaskSource, Slot<Result<Vec<TaskScope>, String>>>,
     issue: Slot<Result<Issue, String>>,
     /// None: every source.
@@ -75,7 +89,7 @@ pub struct Tasks {
     chats: Vec<IssueChat>,
     /// The issue's page is open; what it shows, also while it slides out.
     open: bool,
-    page: Option<Row>,
+    page: Option<Item>,
     slid: Option<Instant>,
     /// A chat is on its way: its issue is being read, or its worktree made.
     starting: Option<Starting>,
@@ -91,12 +105,17 @@ pub struct Tasks {
 struct Starting {
     source: TaskSource,
     key: String,
+    repo: Option<String>,
     branch: bool,
 }
 
-/// An issue's row in the list, by its tracker and key.
-fn row_id(r: &Row) -> String {
-    format!("tk-{}-{}", r.source.as_str(), r.key)
+/// A list a tracker gave: its own, or that of one repository of several, by name.
+type ListOf = (TaskSource, Option<String>);
+
+/// An issue's row in the list, by its tracker, repository and key.
+fn row_id(i: &Item) -> String {
+    let repo = i.repo.as_deref().unwrap_or_default();
+    format!("tk-{}-{repo}-{}", i.row.source.as_str(), i.row.key)
 }
 
 /// One issue with its comments, or why it can't be read.
@@ -122,6 +141,10 @@ impl Tasks {
         let tasks = Tasks {
             connections: Slot::default(),
             lists: HashMap::new(),
+            round: None,
+            whole: HashSet::new(),
+            groups: vec![],
+            heads: vec![],
             scopes: HashMap::new(),
             issue: Slot::default(),
             source: None,
@@ -147,6 +170,7 @@ impl Tasks {
     /// Another folder: its issues, and its project's team. The choices stay.
     pub fn reset(&mut self) {
         self.lists.clear();
+        self.whole.clear();
         self.issue = Slot::default();
         self.open = false;
         self.page = None;
@@ -237,8 +261,8 @@ impl ChangesPanel {
             },
             cx,
         );
-        if let Some(row) = self.tasks.page.as_ref().filter(|_| self.tasks.open) {
-            return self.ensure_issue(row.source, row.key.clone(), made, cx);
+        if let Some(item) = self.tasks.page.clone().filter(|_| self.tasks.open) {
+            return self.ensure_issue(item, made, cx);
         }
         if self.tasks.connections.value.is_none() {
             return;
@@ -256,6 +280,10 @@ impl ChangesPanel {
                 mine: self.tasks.mine,
                 scope: self.scope_of(source).map(|s| s.id),
             };
+            if github && self.repos.all() {
+                self.ask_every_repo(&q, cx);
+                continue;
+            }
             let place = if github {
                 self.cwd.display().to_string()
             } else {
@@ -266,7 +294,7 @@ impl ChangesPanel {
             fetch(
                 self,
                 key,
-                move |t| t.lists.entry(source).or_default(),
+                move |t| t.lists.entry((source, None)).or_default(),
                 move || {
                     if github {
                         Github::here(GitCli::default(), gh(), &cwd).list(&q)
@@ -298,8 +326,9 @@ impl ChangesPanel {
         }
     }
 
-    fn ensure_issue(&mut self, source: TaskSource, key: String, made: u64, cx: &mut Context<Self>) {
-        let cwd = self.cwd.clone();
+    fn ensure_issue(&mut self, item: Item, made: u64, cx: &mut Context<Self>) {
+        let (source, key) = (item.row.source, item.row.key);
+        let cwd = self.home_dir_of(item.repo.as_deref());
         let stamp = format!("{made}:{}:{source:?}:{key}:{}", self.nonce, cwd.display());
         fetch(
             self,
@@ -357,7 +386,7 @@ impl ChangesPanel {
         let (t, moving) = self.tasks.slide();
         let page = (self.tasks.page.clone())
             .filter(|_| self.tasks.open || t > 0.)
-            .map(|row| self.task_page(&row, p, cx));
+            .map(|item| self.task_page(&item, p, cx));
         let list = (!self.tasks.open || t < 1.).then(|| self.task_list(p, window, cx));
         let layer = |child: Div, x: f32, t: f32| {
             div()
@@ -383,7 +412,7 @@ impl ChangesPanel {
     }
 
     /// An issue's page, from the list or from the one beside it.
-    fn open_issue(&mut self, row: Row, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_issue(&mut self, item: Item, window: &mut Window, cx: &mut Context<Self>) {
         if !self.tasks.open {
             self.tasks.slid = Some(Instant::now());
             // From a neighbour the keyboard stays on Next or Before.
@@ -392,7 +421,7 @@ impl ChangesPanel {
         self.tasks.page_scroll.set_offset(Point::default());
         self.choose(cx, |t| {
             t.open = true;
-            t.page = Some(row);
+            t.page = Some(item);
             t.issue = Slot::default();
         });
     }
@@ -420,24 +449,33 @@ impl ChangesPanel {
         here
     }
 
-    /// Whether a chat can be started from here, and whether also on a branch of its own.
-    fn can_start(&self) -> (bool, bool) {
+    /// Whether a chat can be started from here, and whether also on a branch of its own: that
+    /// needs a repository, the issue's own or the one the panel is on.
+    fn can_start(&self, repo: Option<&str>) -> (bool, bool) {
         let here = self.pane.as_ref().is_some_and(|p| !p.remote);
-        (here, here && self.loaded && self.status.repo)
+        let git = repo.is_some() || self.loaded && self.status.repo;
+        (here, here && git)
+    }
+
+    /// The folder a chat about the issue starts in; None: the pane's own.
+    fn chat_dir(&self, repo: Option<&str>) -> Option<PathBuf> {
+        (repo.is_some() || self.found().is_some()).then(|| self.home_dir_of(repo))
     }
 
     /// Start chat on a row: the issue's words are read first, for the message box.
-    fn start_from_row(&mut self, row: &Row, window: &mut Window, cx: &mut Context<Self>) {
+    fn start_from_row(&mut self, item: &Item, window: &mut Window, cx: &mut Context<Self>) {
         let Some(pane) = self.pane.as_ref().map(|p| p.id.clone()) else {
             return;
         };
         if self.tasks.starting.is_some() {
             return;
         }
-        let (source, key, cwd) = (row.source, row.key.clone(), self.cwd.clone());
+        let (source, key, repo) = (item.row.source, item.row.key.clone(), item.repo.clone());
+        let cwd = self.home_dir_of(repo.as_deref());
         self.tasks.starting = Some(Starting {
             source,
             key: key.clone(),
+            repo: repo.clone(),
             branch: false,
         });
         self.tasks.start_error = None;
@@ -448,7 +486,7 @@ impl ChangesPanel {
                 .background_spawn(async move { read_issue(source, &asked, &cwd) })
                 .await;
             let _ = this.update_in(cx, |this, window, cx| match got {
-                Ok(t) => this.start_chat(pane, &t, false, window, cx),
+                Ok(t) => this.start_chat(pane, &t, repo, false, window, cx),
                 Err(e) => {
                     this.tasks.starting = None;
                     this.tasks.start_error = Some(format!("{key}: {e}"));
@@ -459,12 +497,13 @@ impl ChangesPanel {
         .detach();
     }
 
-    /// A chat in `pane`'s project with the issue in its box, not sent; with `on_branch` in a
-    /// worktree named after the issue.
+    /// A chat in `pane`'s project with the issue in its box, not sent, in the issue's
+    /// repository `repo`; with `on_branch` in a worktree named after the issue.
     fn start_chat(
         &mut self,
         pane: String,
         t: &Issue,
+        repo: Option<String>,
         on_branch: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -473,12 +512,13 @@ impl ChangesPanel {
             prompt: prompt(t),
             link: t.row.link(),
             branch: on_branch.then(|| branch(&t.row)),
-            dir: self.found().map(|at| at.dir.clone()),
+            dir: self.chat_dir(repo.as_deref()),
         };
         let (source, key) = (t.row.source, t.row.key.clone());
         self.tasks.starting = Some(Starting {
             source,
             key: key.clone(),
+            repo,
             branch: on_branch,
         });
         self.tasks.start_error = None;
@@ -489,8 +529,9 @@ impl ChangesPanel {
                 let _ = me.update(cx, |this, cx| {
                     this.tasks.starting = None;
                     // The list, or another issue, may be on screen by now: say whose it is.
-                    let here = (this.tasks.page.as_ref())
-                        .is_some_and(|r| this.tasks.open && r.source == source && r.key == key);
+                    let here = (this.tasks.page.as_ref()).is_some_and(|i| {
+                        this.tasks.open && i.row.source == source && i.row.key == key
+                    });
                     this.tasks.start_error =
                         err.map(|e| if here { e } else { format!("{key}: {e}") });
                     cx.notify();

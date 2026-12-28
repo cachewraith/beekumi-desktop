@@ -17,13 +17,14 @@ use gpui_kit::*;
 use beekumi_git::draft::{DraftKind, DraftText};
 use beekumi_git::{
     commit_all, commit_files, create_pull_request, pr_draft, pull_branch, pull_request_link,
-    push_branch, GhState, GitCli, PrDraft, PrRequest, PrState, PR_TITLE_MAX,
+    push_branch, Found, GhState, GitCli, PrDraft, PrRequest, PrState, PR_TITLE_MAX,
 };
 
 use super::draft::Drafts;
 use super::review::gh;
 use super::ui::{self, z, Btn, Pal};
 use super::{ChangesPanel, GitAsk};
+use crate::a11y::A11y as _;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Act {
@@ -232,7 +233,15 @@ impl PrForm {
     }
 }
 
+/// The repository the footer is for while all of them show (#308).
+pub(super) struct Aim {
+    pub at: Found,
+    /// With the commit box and its buttons; without, only the question or form asked for.
+    pub box_too: bool,
+}
+
 pub struct Footer {
+    aim: Option<Aim>,
     pub(super) message: Entity<TextareaState>,
     /// The placeholder shown now: whether there is something to commit.
     placeholder_for: Option<bool>,
@@ -274,6 +283,7 @@ impl Footer {
         );
         (
             Footer {
+                aim: None,
                 message,
                 placeholder_for: None,
                 asking: None,
@@ -295,6 +305,7 @@ impl Footer {
 
     /// Another pane: a commit message or a pending confirm is for its own repo (#140).
     pub fn reset(&mut self, cx: &mut Context<ChangesPanel>) {
+        self.aim = None;
         self.asking = None;
         self.busy = None;
         self.result = None;
@@ -304,6 +315,23 @@ impl Footer {
         self.made = None;
         self.epoch += 1;
         let _ = cx;
+    }
+
+    pub(super) fn aimed(&self) -> Option<&Found> {
+        self.aim.as_ref().map(|a| &a.at)
+    }
+
+    /// Another repository, or none: what was asked and said about the last one goes.
+    pub(super) fn aim(&mut self, aim: Option<Aim>, cx: &mut Context<ChangesPanel>) {
+        self.reset(cx);
+        self.aim = aim;
+    }
+
+    /// There is something of it to show while all repositories do.
+    pub(super) fn on_all(&self) -> bool {
+        let asks = self.asking.is_some() || self.busy.is_some() || self.pr.is_some();
+        let said = self.result.is_some() || self.made.is_some();
+        asks || said || self.aim.as_ref().is_some_and(|a| a.box_too)
     }
 
     pub fn ask(&mut self, what: GitAsk, window: &mut Window, cx: &mut Context<ChangesPanel>) {
@@ -405,7 +433,6 @@ impl ChangesPanel {
                     Some(repo) => (ok, format!("{repo}: {said}")),
                     None => (ok, said),
                 });
-                this.read_repos(cx);
                 this.refresh(cx);
                 // The top bar's Git button (branch · changed · ahead) at once, not next poll.
                 if what != Act::Pr {
@@ -419,7 +446,7 @@ impl ChangesPanel {
     }
 
     /// Pull request: the form when gh can make it; else the compare page, saying why.
-    fn start_pr(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn start_pr(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.foot.busy.is_some() {
             return;
         }
@@ -563,6 +590,26 @@ impl ChangesPanel {
         cx.notify();
     }
 
+    /// Over the footer while all repositories show: the one it is for, and its way out.
+    fn aim_line(&self, p: &Pal, cx: &mut Context<Self>) -> Div {
+        let at = self.foot.aimed();
+        let branch = self.act_status().branch.as_deref().filter(|_| at.is_some());
+        let name = at.map_or("", |at| at.name.as_str());
+        div()
+            .flex()
+            .items_center()
+            .text_size(z(crate::tokens::TEXT_UI))
+            .child(super::repos::name_and_branch(name, branch, p))
+            .child(
+                ui::icon_btn("dp-foot-close", "Close", t!("Close"), true, p)
+                    .tab_ring(p.acct)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.foot.aim(None, cx);
+                        cx.notify();
+                    })),
+            )
+    }
+
     /// `.dp-ft`.
     pub(super) fn footer(
         &mut self,
@@ -617,7 +664,8 @@ impl ChangesPanel {
                 .cloned()
         });
         // The Pull request tab only offers to make one.
-        let commit = self.tab == super::Tab::Changes;
+        let whole = !self.repos.all() || self.foot.aim.as_ref().is_some_and(|a| a.box_too);
+        let commit = self.tab == super::Tab::Changes && whole;
         let drafting = self.foot.drafts.has_row(DraftKind::Commit);
         let mut ft = div()
             .flex_none()
@@ -627,6 +675,8 @@ impl ChangesPanel {
             .mx(z(12.))
             .pt(z(10.))
             .pb(z(12.))
+            .when(!whole, |d| d.border_t_1().border_color(p.hair))
+            .children(self.repos.all().then(|| self.aim_line(p, cx)))
             .when(commit, |d| {
                 d.border_t_1().border_color(p.hair).child(
                     ui::area(p).child(
@@ -783,7 +833,7 @@ impl ChangesPanel {
                             .on_click(cx.listener(move |this, _, _, cx| this.run(asking, cx))),
                     ),
             );
-        } else {
+        } else if whole {
             let has_branch = branch.is_some() && busy.is_none();
             let commit_ok = can_commit && !message.is_empty() && busy.is_none();
             let s = self.act_status();

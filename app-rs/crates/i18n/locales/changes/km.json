@@ -331,5 +331,26 @@
   "{branch} in {repo}": "{branch} ក្នុង {repo}",
   "Commit to {repo}": "Commit ទៅ {repo}",
   "Commit to {repo} ({n})": "Commit ទៅ {repo} ({n})",
-  "Create in {repo}": "បង្កើតក្នុង {repo}"
+  "Create in {repo}": "បង្កើតក្នុង {repo}",
+  "What to do in {repo}": "អ្វីដែលត្រូវធ្វើក្នុង {repo}",
+  "Create pull request…": "បង្កើត pull request…",
+  "Show only this one": "បង្ហាញតែមួយនេះ",
+  "Show only {repo}": "បង្ហាញតែ {repo}",
+  "{n} repository with no changes | {n} repositories with no changes": {
+    "other": "repository {n} គ្មានការផ្លាស់ប្ដូរ"
+  },
+  "Find or create a branch in {repo}…": "រក ឬបង្កើត branch ក្នុង {repo}…",
+  "Show {n} more": "បង្ហាញ {n} ទៀត",
+  "{n} repository with no open issues | {n} repositories with no open issues": {
+    "other": "repository {n} គ្មាន issue បើកទេ"
+  },
+  "{n} repository with nothing in progress | {n} repositories with nothing in progress": {
+    "other": "repository {n} គ្មានអ្វីកំពុងធ្វើទេ"
+  },
+  "{n} repository with nothing done | {n} repositories with nothing done": {
+    "other": "repository {n} គ្មានអ្វីធ្វើរួចទេ"
+  },
+  "{n} repository with nothing assigned to you | {n} repositories with nothing assigned to you": {
+    "other": "repository {n} គ្មានអ្វីចាត់ឱ្យអ្នកទេ"
+  }
 }
