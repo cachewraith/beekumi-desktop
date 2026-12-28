@@ -184,8 +184,8 @@ impl ChatView {
     }
 
     /// The text on the way: room on its right for the buttons beside it, and the first
-    /// screen's taller box grown with it (`textarea` lines are 1.25rem).
-    pub(super) fn fold_text(&self, text: Div, window: &Window) -> Div {
+    /// screen's taller box grown with it.
+    pub(super) fn fold_text(&self, text: Div, window: &Window, cx: &App) -> Div {
         let f = self.fold();
         if !f.moving() {
             return text.child(measure(self.box_fold.text_h.clone()));
@@ -196,7 +196,11 @@ impl ChatView {
         let beside = n * BTN * crate::tokens::zoom() + (n - 1.) * gap + gap;
         let room = row_room(f.p, self.box_fold.row_h.get());
         let (top, _, _) = overlap(f.p, self.box_fold.text_h.get(), room, gap);
-        let extra = if self.first.tall { 2. * 1.25 * rem } else { 0. };
+        let extra = if self.first.tall {
+            2. * f32::from(super::md_box::line(cx))
+        } else {
+            0.
+        };
         // The wrapper is measured as clipped, so the clip goes around the text alone.
         div()
             .relative()

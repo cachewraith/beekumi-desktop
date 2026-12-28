@@ -854,7 +854,7 @@ const GAP: f32 = 6.;
 
 impl Render for SideChat {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        cards::fit_verbs(window);
+        cards::fit_verbs(window, cx);
         let theme = cx.theme().clone();
         let busy = self.thread.busy;
         let items = self.thread.items.clone();
@@ -871,7 +871,7 @@ impl Render for SideChat {
             rows.push(
                 div()
                     // `.sc-empty`: 12.5px at 1.5, `--fa`.
-                    .text_size(cpx(13.))
+                    .text_size(cpx(super::prefs::step_size(cx)))
                     .line_height(relative(1.5))
                     .text_color(fa)
                     .child(t!("Ask about this conversation without adding to it. Add to chat puts an answer in your message as a quote."))
@@ -920,7 +920,7 @@ impl Render for SideChat {
                                     .pl(cpx(8.))
                                     .border_l_1()
                                     .border_color(theme.input)
-                                    .text_size(cpx(12.))
+                                    .text_size(cpx(super::prefs::note_size(cx)))
                                     .text_color(mu)
                                     .line_clamp(2)
                                     .child(q)
@@ -934,7 +934,7 @@ impl Render for SideChat {
                                         .py(cpx(7.))
                                         .rounded(crate::tokens::r3())
                                         .bg(cx.global::<crate::theme::ChatColors>().user_bubble)
-                                        .text_size(cpx(13.))
+                                        .text_size(cpx(super::prefs::chat_size(cx)))
                                         .child(
                                             sent.unwrap_or_else(|| rest.clone().into_any_element()),
                                         )
@@ -962,7 +962,7 @@ impl Render for SideChat {
                             .flex()
                             .flex_col()
                             .gap_1()
-                            .text_size(cpx(13.))
+                            .text_size(cpx(super::prefs::chat_size(cx)))
                             .line_height(relative(1.6))
                             .child(
                                 super::file_links::on_links(
@@ -983,7 +983,7 @@ impl Render for SideChat {
                                                 .a11y_button(t!("Copy answer"))
                                                 .px_1()
                                                 .rounded(crate::tokens::r1())
-                                                .text_xs()
+                                                .text_size(cpx(super::prefs::note_size(cx)))
                                                 .text_color(mu)
                                                 .cursor_pointer()
                                                 .child(crate::motion::glow(None, theme.secondary, rems(0.25)))
@@ -1002,7 +1002,7 @@ impl Render for SideChat {
                                                 .items_center()
                                                 .gap(cpx(5.))
                                                 .rounded(crate::tokens::r2())
-                                                .text_xs()
+                                                .text_size(cpx(super::prefs::note_size(cx)))
                                                 .text_color(mu)
                                                 .cursor_pointer()
                                                 .child(crate::motion::glow(None, theme.secondary, crate::tokens::r2())).hover(|d| d.text_color(theme.foreground))
@@ -1039,7 +1039,7 @@ impl Render for SideChat {
                 }
                 ChatItem::Notice { level, text, .. } if *level != ItemLevel::Divider => rows.push(
                     div()
-                        .text_size(cpx(13.))
+                        .text_size(cpx(super::prefs::step_size(cx)))
                         .text_color(if *level == ItemLevel::Error {
                             theme.danger
                         } else {
@@ -1050,7 +1050,7 @@ impl Render for SideChat {
                 ),
                 ChatItem::Turn { error: Some(e), .. } => rows.push(
                     div()
-                        .text_size(cpx(13.))
+                        .text_size(cpx(super::prefs::step_size(cx)))
                         .text_color(theme.danger)
                         .child(e.clone())
                         .into_any_element(),
@@ -1127,7 +1127,7 @@ impl Render for SideChat {
                 .items_center()
                 .gap_2()
                 .bg(theme.danger.opacity(0.08))
-                .text_size(cpx(13.))
+                .text_size(cpx(super::prefs::step_size(cx)))
                 .text_color(theme.danger)
                 .child(div().flex_1().child(e))
                 .child(
@@ -1237,7 +1237,7 @@ impl Render for SideChat {
                                 }
                             }))
                             .children(images)
-                            .child(super::md_box::draw(&self.composer, 1..=6, window, cx))
+                            .child(super::md_box::draw(&self.composer, 1..=6, cx))
                             .child(div().flex().justify_end().child(send)),
                     ),
             );

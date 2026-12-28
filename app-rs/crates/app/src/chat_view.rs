@@ -1997,7 +1997,7 @@ impl Focusable for ChatView {
 
 impl Render for ChatView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        cards::fit_verbs(window);
+        cards::fit_verbs(window, cx);
         let theme = cx.theme().clone();
         self.sync_placeholder(window, cx);
         // Following the answer: the end stays in view as it grows, and as the box, a question
@@ -2154,7 +2154,7 @@ impl ChatView {
                 .gap_2()
                 .border_t_1()
                 .border_color(theme.foreground.opacity(0.08))
-                .text_size(cpx(13.))
+                .text_size(cpx(prefs::step_size(cx)))
                 .text_color(theme.danger)
                 .child(ic::ic("Error", 14., theme.danger))
                 .child(div().flex_1().min_w_0().child(e))
@@ -2205,7 +2205,7 @@ impl ChatView {
                 .gap(cpx(8.))
                 .border_t_1()
                 .border_color(theme.foreground.opacity(0.08))
-                .text_size(cpx(13.))
+                .text_size(cpx(prefs::step_size(cx)))
                 .text_color(theme.muted_foreground)
         };
         // `.btn` (parts.css): 32px × `--dens`, 0 13px, radius 8, `--fill` (hover `--fill2`),
@@ -2466,17 +2466,14 @@ impl ChatView {
                             }))
                             .relative()
                             .when(collapsed, |d| d.flex_1().min_w_0())
-                            // `.cc textarea`: `--chat-size`.
-                            .text_size(cpx(prefs::chat_size(cx)))
                             .child(md_box::draw(
                                 &self.composer,
                                 // Taller on the first screen (`first.rs`).
                                 if self.first.tall { 3 } else { 1 }..=10,
-                                window,
                                 cx,
                             ))
                             .child(self.geo.measure(place::Part::Text))
-                            .map(|d| self.fold_text(d, window)),
+                            .map(|d| self.fold_text(d, window, cx)),
                     )
                     .child(
                         div()

@@ -220,7 +220,7 @@ pub(super) fn working_row(
         .flex()
         .items_center()
         .gap(cpx(9.))
-        .text_size(cpx(13.))
+        .text_size(cpx(super::prefs::step_size(cx)))
         .when_some(tip, |d, scale| {
             use super::timeline::{spine, LINE_X};
             let s = spine(crate::tokens::zoom(), scale, 26., 5.);
@@ -244,7 +244,7 @@ pub(super) fn working_row(
         .when(elapsed >= 2000, |d| {
             d.child(
                 div()
-                    .text_size(cpx(12.))
+                    .text_size(cpx(super::prefs::note_size(cx)))
                     .text_color(crate::theme::faint(cx))
                     .child(beekumi_chat::present::format_duration(elapsed as f64)),
             )

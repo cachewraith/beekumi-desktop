@@ -420,7 +420,7 @@ pub(crate) const PAGES: &[Page] = &[
                 sw("slashSkills", mark!("Skills in the / menu"), Some(mark!("Off: Beekumi and built-in commands only. Typing $ still lists codex skills."))),
             ]),
             sec(Some(mark!("Conversation")), &[
-                pick("chatTextSize", mark!("Text size"), &[mark!("From theme"), "13 px", "14 px", "15 px", "16 px", "17 px"], None),
+                pick("chatTextSize", mark!("Text size"), &[mark!("From theme"), "11 px", "12 px", "13 px", "14 px", "15 px", "16 px", "17 px"], None),
                 pick("thinkingView", mark!("Thinking"), &[mark!("Collapsed"), mark!("Hidden"), mark!("state", "Open")], None),
                 pick("toolView", mark!("Tool calls"), &[mark!("Collapsed"), mark!("state", "Open")], None),
                 pick("chatToolCalls", mark!("Tool calls shown"), &[mark!("All"), mark!("Hide successful"), mark!("Zen"), mark!("Hide all")], Some(mark!("Zen keeps only the answers, questions, failures and the files changed. Hide all keeps a line per run."))),
