@@ -24,6 +24,7 @@ pub(crate) use footer::known_pr;
 mod history;
 mod last;
 mod merge;
+mod place;
 pub(crate) mod repos;
 mod review;
 pub(crate) use review::gh;
@@ -383,9 +384,6 @@ pub struct ChangesPanel {
     comments: comments::Comments,
     markdown: HashMap<String, Entity<TextViewState>>,
     files: files_tab::Files,
-    /// The tab the panel came up with, there at once; from the next one on they fade in.
-    came_with: Option<Tab>,
-    fades: bool,
     _poll: Task<()>,
     _subs: Vec<Subscription>,
 }
@@ -490,8 +488,6 @@ impl ChangesPanel {
             comments,
             markdown: HashMap::new(),
             files: None,
-            came_with: None,
-            fades: false,
             _poll: poll,
             _subs: foot_subs.into_iter().chain(tasks_subs).collect(),
         };
@@ -555,7 +551,7 @@ impl ChangesPanel {
                 }
                 self.repos.pick = p.repo.clone();
                 self.repos.fold = p.fold.clone();
-                self.place();
+                self.settle();
             }
             let elsewhere = was != (self.cwd.clone(), self.repos.all());
             let moved = moved || elsewhere;
@@ -1243,6 +1239,10 @@ impl ChangesPanel {
 impl Render for ChangesPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.rebuild();
+        // Just opened, all of it is there at once (#310); another tab fades in.
+        let mut fresh = false;
+        window.use_keyed_state("changes-fresh", cx, |_, _| fresh = true);
+        let _there = crate::motion::still_when(fresh);
         let p = ui::pal(cx);
         let repo = self.pane.is_some() || !self.followed;
         let all = repo && self.repos.all();
@@ -1266,7 +1266,6 @@ impl Render for ChangesPanel {
             }
         };
         let comments = shows_repo.then(|| self.comments_bar(&p, cx)).flatten();
-        self.fades |= *self.came_with.get_or_insert(self.tab) != self.tab;
         let body = div()
             .id("changes-body")
             .role(Role::TabPanel)
@@ -1275,17 +1274,13 @@ impl Render for ChangesPanel {
             .flex()
             .flex_col()
             .child(body);
-        let body = if self.fades {
-            crate::motion::animate(
-                body,
-                SharedString::from(format!("changes-body-{:?}", self.tab)),
-                120,
-                crate::motion::ui_ease(),
-                |d, t| d.opacity(t),
-            )
-        } else {
-            body.into_any_element()
-        };
+        let body = crate::motion::animate(
+            body,
+            SharedString::from(format!("changes-body-{:?}", self.tab)),
+            120,
+            crate::motion::ui_ease(),
+            |d, t| d.opacity(t),
+        );
         let footer = (self.pane.is_some() && (self.repo() || all) && self.wants_footer())
             .then(|| self.footer(&p, window, cx));
         div()

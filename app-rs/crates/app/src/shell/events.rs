@@ -11,7 +11,7 @@ use std::time::Duration;
 use beekumi_core::config::{ScheduleRun, ScheduleTarget, ScheduleWhen, ScheduledJob};
 use beekumi_core::paths::{current_user_data_dir, home_dir, resolve_user_path};
 use beekumi_core::types::ChatMode;
-use beekumi_schedule::events::{pre_run, run_prompt, Engine, Event, JobHere, Tools};
+use beekumi_schedule::events::{pre_run, run_prompt, Engine, Event, JobHere};
 use beekumi_schedule::{after_event_run, last_run, reset_of, with_run, RunStart};
 use beekumi_schedule::{RESET_GRACE_MS, SETTLE_AFTER_MS, WAIT_RETRY_MS};
 use gpui_kit::*;
@@ -130,16 +130,8 @@ impl Shell {
                 .background_spawn(async move {
                     let env = crate::runtime::spawn_env_now();
                     let path = env.get(if cfg!(windows) { t!("Path") } else { "PATH" });
-                    let tools = Tools {
-                        git: &beekumi_git::GitCli::default(),
-                        // A failed check's log comes whole; only its end is kept.
-                        gh: &beekumi_git::GitCli {
-                            max_buffer: beekumi_git::LOG_BUFFER,
-                            ..beekumi_git::gh_cli(path.cloned())
-                        },
-                        home: &home_dir(),
-                    };
-                    looked.step(&here, &tools, beekumi_usage::now_ms())
+                    let jobs = crate::forge::Jobs::new(path.cloned());
+                    looked.step(&here, &jobs, beekumi_usage::now_ms())
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {

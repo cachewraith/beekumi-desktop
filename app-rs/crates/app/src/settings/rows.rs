@@ -658,8 +658,8 @@ impl SettingsView {
             }
             Hand::Web => self.web_row(window, cx),
             Hand::Integrations => row(
-                t!("Issue trackers"),
-                t!("GitHub issues need nothing here: they are read through gh. Linear and Jira need a token you make there. It goes to your system keyring, or where there is none, to a file only your user account can read. It is sent only to that tracker, never to Beekumi's server, and is left out of exported settings."),
+                t!("Issue trackers and Gitea"),
+                t!("GitHub needs nothing here: it is read through gh. Linear, Jira and Gitea need a token you make there. It goes to your system keyring, or where there is none, to a file only your user account can read. It is sent only to that service, never to Beekumi's server, and is left out of exported settings."),
                 cx,
             )
             .child(self.integrations.clone())

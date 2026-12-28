@@ -97,8 +97,10 @@ pub(super) struct Tabs {
     drawn: Rc<RefCell<HashMap<String, Bounds<Pixels>>>>,
     focus: HashMap<String, FocusHandle>,
     menu: Option<(TabMenu, Point<Pixels>)>,
-    /// How wide the buttons at the end of the window's top right row are (CSS px, last frame).
+    /// How wide the buttons at the end of the window's top right row are (CSS px, last frame):
+    /// the row's own, and the ones that move into the tool panel's row while that is open.
     corner_w: Rc<Cell<f32>>,
+    end_w: Rc<Cell<f32>>,
     rename: Option<Rename>,
 }
 
@@ -133,7 +135,7 @@ fn walk(
     };
     match node {
         LayoutNode::Pane { pane_id, .. } => out.push(place(pane_id.clone())),
-        LayoutNode::Empty { slot_id } => out.push(place(grid_motion::slot_key(slot_id))),
+        LayoutNode::Empty { slot_id } => out.push(place(grid_boxes::slot_key(slot_id))),
         LayoutNode::Split { dir, children, .. } => {
             let (across, last) = (*dir == SplitDir::Row, children.len().saturating_sub(1));
             for (i, c) in children.iter().enumerate() {
@@ -182,13 +184,8 @@ fn side(x: f32, y: f32) -> Option<(SplitDir, bool)> {
 }
 
 impl Shell {
-    /// This frame's places: `boxes` are the layout's, `zoomed` the pane shown alone.
-    pub(super) fn lay_tabs(
-        &mut self,
-        node: Option<&LayoutNode>,
-        zoomed: Option<&str>,
-        boxes: Option<&grid_motion::Boxes>,
-    ) {
+    /// This frame's places: `zoomed` is the pane shown alone.
+    pub(super) fn lay_tabs(&mut self, node: Option<&LayoutNode>, zoomed: Option<&str>) {
         let zoom = self.config().settings.ui_zoom as f32;
         let mut out = vec![];
         if let Some(n) = node {
@@ -197,9 +194,7 @@ impl Shell {
         let only = out.len() == 1;
         for (key, place) in &mut out {
             place.only = only;
-            place.width = boxes
-                .and_then(|b| b.get(key))
-                .map(|(b, _)| f32::from(b.size.width) / zoom);
+            place.width = (self.grid.get(key)).map(|b| f32::from(b.size.width) / zoom);
             if let Some(z) = zoomed {
                 (place.top, place.corner, place.start) = (key == z, key == z, key == z);
             }
@@ -429,10 +424,10 @@ impl Shell {
     /// Where the dragged tab would go now; None where letting go changes nothing.
     pub(super) fn drop_spot(&self) -> Option<Spot> {
         let d = self.pane_drag.as_ref().filter(|d| d.active)?;
-        let grid = self.grid_motion.bounds.get()?;
+        let grid = self.grid.bounds()?;
         let at = d.at - grid.origin;
         let bar = px(BAR * self.config().settings.ui_zoom as f32);
-        let (key, b) = self.grid_motion.over(at)?;
+        let (key, b) = self.grid.over(at)?;
         if let Some(slot) = key.strip_prefix("slot:") {
             return Some(Spot::Slot(slot.to_string()));
         }
@@ -488,7 +483,7 @@ impl Shell {
             .bg(p.tx.opacity(FILL));
         let area = match &spot {
             Spot::Join(k) if k == key => area.inset_0(),
-            Spot::Slot(s) if grid_motion::slot_key(s) == key => area.inset_0(),
+            Spot::Slot(s) if grid_boxes::slot_key(s) == key => area.inset_0(),
             Spot::Beside(k, SplitDir::Row, true) if k == key => {
                 area.left_0().top_0().bottom_0().w(half)
             }
@@ -597,23 +592,7 @@ impl Shell {
                 cx,
             )
         });
-        let corner = place.corner.then(|| {
-            let (seen, zoom) = (self.tabs.corner_w.clone(), self.zoom_scale());
-            let measure = canvas(
-                move |b, window, cx| {
-                    let now = f32::from(b.size.width) / zoom;
-                    if (seen.replace(now) - now).abs() > 0.5 {
-                        crate::page::redraw_soon(window, cx);
-                    }
-                },
-                |_, _, _, _| {},
-            );
-            div()
-                .relative()
-                .flex_none()
-                .child(measure.absolute().size_full())
-                .child(self.corner(window, cx))
-        });
+        let corner = place.corner.then(|| self.corner(window, cx));
         let start = (place.start)
             .then(|| self.menu_button(window, cx))
             .flatten();
@@ -626,10 +605,10 @@ impl Shell {
             } else {
                 32.
             };
-            let ends = if place.corner {
-                self.tabs.corner_w.get()
-            } else {
-                0.
+            let ends = match (place.corner, self.panel_place(window)) {
+                (true, None) => self.tabs.corner_w.get() + 2. + self.tabs.end_w.get(),
+                (true, Some(_)) => self.tabs.corner_w.get(),
+                (false, _) => 0.,
             };
             56. + tools + ends + if start.is_some() { 32. } else { 0. }
         };
@@ -638,9 +617,7 @@ impl Shell {
         let tight = room - MORE_W < TIGHT;
         let fit = fitting(&place.tabs, key, room);
         let behind = place.tabs.len() - fit.len();
-        crate::motion::in_row(&place.row, &place.tabs);
 
-        let frame = Rc::new(Cell::new(Bounds::default()));
         let into = match self.drop_spot() {
             Some(Spot::Among(k, at)) if k == key => Some(at),
             _ => None,
@@ -665,7 +642,7 @@ impl Shell {
                 list = list.child(self.gap_line(&p));
             }
             others += usize::from(!mine);
-            if let Some(tab) = self.tab(id, id == key, lit, &place, &frame, window, cx) {
+            if let Some(tab) = self.tab(id, id == key, lit, cx) {
                 list = list.child(tab);
             }
         }
@@ -711,7 +688,6 @@ impl Shell {
         } else {
             blank
         };
-        let own = frame.clone();
         div()
             .id(SharedString::from(place.row.clone()))
             .group(group)
@@ -723,12 +699,6 @@ impl Shell {
             .items_center()
             .gap(z(2.))
             .text_size(z(TEXT_UI))
-            // First, so every tab knows where its row is.
-            .child(
-                canvas(move |b, _, _| own.set(b), |_, _, _, _| {})
-                    .absolute()
-                    .size_full(),
-            )
             .when(pane.is_some(), |d| {
                 let id = key.to_string();
                 d.on_mouse_down(
@@ -758,17 +728,7 @@ impl Shell {
             .bg(p.tx)
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn tab(
-        &mut self,
-        id: &str,
-        on: bool,
-        lit: bool,
-        place: &Place,
-        frame: &Rc<Cell<Bounds<Pixels>>>,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    fn tab(&mut self, id: &str, on: bool, lit: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
         let p = pal(cx);
         let pane = self.pane_by_id(id)?.1.clone();
         if let Some(r) = self.tabs.rename.as_ref().filter(|r| r.pane == id) {
@@ -958,21 +918,7 @@ impl Shell {
                         })
                     }),
             );
-        // The fade's box gives way as the tab in it does (44px at least).
-        let shown = crate::motion::fade(
-            div().min_w(z(44.)).child(tab),
-            SharedString::from(format!("tab-in-{id}")),
-            140,
-        );
-        Some(
-            crate::motion::glide(
-                own,
-                SharedString::from(place.row.clone()),
-                frame.clone(),
-                shown,
-            )
-            .into_any_element(),
-        )
+        Some(tab.into_any_element())
     }
 
     /// A 26px button of the row that opens one of its menus under itself.
@@ -1286,24 +1232,27 @@ impl Shell {
             out.push(self.usage_pill(false, cx).into_any_element());
         }
         out.push(self.layout_menu_button(window, cx));
-        if self.panel_place(window).is_none() {
-            out.extend(self.window_end(window, cx));
-        }
+        let own = div()
+            .relative()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(z(2.))
+            .child(wide_as(&self.tabs.corner_w, self.zoom_scale()))
+            .children(out);
+        let end = (self.panel_place(window).is_none()).then(|| self.window_end(window, cx));
         div()
             .flex_none()
             .flex()
             .items_center()
             .gap(z(2.))
-            .children(out)
+            .child(own)
+            .children(end)
             .into_any_element()
     }
 
     /// The tool panel's button and the window's own, at the top right of the window.
-    pub(super) fn window_end(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
+    pub(super) fn window_end(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let open = self.panel_place(window).is_some();
         let tip = t!(
             "{open} files and changes ({diff})",
@@ -1312,12 +1261,34 @@ impl Shell {
         );
         let panel = self
             .bar_btn("tool-panel".into(), "SideChat", tip, open, cx)
-            .on_click(cx.listener(|this, _, window, cx| this.toggle_changes(window, cx)))
-            .into_any_element();
-        let mut out = vec![panel];
-        out.extend(self.window_controls(window, cx));
-        out
+            .on_click(cx.listener(|this, _, window, cx| this.toggle_changes(window, cx)));
+        div()
+            .relative()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(z(2.))
+            .child(wide_as(&self.tabs.end_w, self.zoom_scale()))
+            .child(panel)
+            .children(self.window_controls(window, cx))
     }
+}
+
+/// An invisible layer that keeps how wide its parent is (CSS px), and asks for another frame
+/// when that changed: the tabs beside it were laid out for the old width.
+fn wide_as(seen: &Rc<Cell<f32>>, zoom: f32) -> impl IntoElement {
+    let seen = seen.clone();
+    canvas(
+        move |b, window, cx| {
+            let now = f32::from(b.size.width) / zoom;
+            if (seen.replace(now) - now).abs() > 0.5 {
+                crate::page::redraw_soon(window, cx);
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .size_full()
 }
 
 #[cfg(test)]

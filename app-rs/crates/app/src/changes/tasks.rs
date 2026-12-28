@@ -1,8 +1,9 @@
-//! The Changes panel's Tasks tab (#276, #303): GitHub issues (through the user's `gh`), Linear
-//! and Jira in one list (`tasks/list.rs`), the ones a chat has first; and one issue with its
-//! comments as a page over the list (`tasks/page.rs`). A chat is started from either, here or on
-//! a branch of its own, the issue in its box and never sent. A tracker is asked only while the
-//! tab is open, when the choice changes, and on Refresh; never because a chat's state changed.
+//! The Changes panel's Tasks tab (#276, #303): the issues of the folder's repository (GitHub's
+//! through the user's `gh`, or its Gitea server's: `crate::forge`), Linear and Jira in one list
+//! (`tasks/list.rs`), the ones a chat has first; and one issue with its comments as a page over
+//! the list (`tasks/page.rs`). A chat is started from either, here or on a branch of its own,
+//! the issue in its box and never sent. A tracker is asked only while the tab is open, when the
+//! choice changes, and on Refresh; never because a chat's state changed.
 //! The clients and the common model are `beekumi-tasks`; Settings → Integrations
 //! (`integrations_row.rs`) connects them.
 //!
@@ -11,7 +12,7 @@
 
 use beekumi_i18n::t;
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -21,13 +22,12 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use beekumi_core::task_link::{TaskScope, TaskSource};
-use beekumi_git::GitCli;
 use beekumi_tasks::{
-    branch, chats_of, prompt, ChatState, Connection, Fail, Filter, Github, Integrations, IssueChat,
-    Query, Row, Task as Issue, Tracker as _,
+    branch, chats_of, prompt, ChatState, Connection, Fail, Filter, Integrations, IssueChat, Query,
+    Row, Task as Issue,
 };
 
-use super::review::gh;
+use super::repos::Reader;
 use super::ui::{z, Pal};
 use super::ChangesPanel;
 use crate::shell::tasks::TaskChat;
@@ -36,7 +36,7 @@ mod list;
 mod page;
 mod repos;
 
-use repos::Item;
+use repos::{Item, EACH};
 
 /// Typing in the search asks Linear and Jira once it has rested this long.
 const REST: Duration = Duration::from_millis(400);
@@ -64,6 +64,9 @@ impl<T> Default for Slot<T> {
 }
 
 pub struct Tasks {
+    /// Where the folder's own issues are, once that is known: GitHub or Gitea. On All `EACH`.
+    repo: Option<TaskSource>,
+    /// Linear and Jira.
     connections: Slot<Vec<Connection>>,
     /// By source, and on All by repository.
     lists: HashMap<ListOf, Slot<Result<Vec<Row>, String>>>,
@@ -118,16 +121,23 @@ fn row_id(i: &Item) -> String {
     format!("tk-{}-{repo}-{}", i.row.source.as_str(), i.row.key)
 }
 
+/// Whether `source` is asked about the folder's repository.
+pub(super) fn of_folder(source: TaskSource) -> bool {
+    matches!(source, TaskSource::Github | TaskSource::Gitea)
+}
+
 /// One issue with its comments, or why it can't be read.
-fn read_issue(source: TaskSource, key: &str, cwd: &Path) -> Result<Issue, String> {
-    if source == TaskSource::Github {
-        Github::here(GitCli::default(), gh(), cwd).task(key)
-    } else {
-        Integrations::open()
-            .service(source)
-            .and_then(|s| s.task(key))
+fn read_issue(
+    source: TaskSource,
+    key: &str,
+    (reader, cwd): &(Reader, PathBuf),
+) -> Result<Issue, String> {
+    if of_folder(source) {
+        return crate::forge::issues(&reader.git()?, cwd, |t| t.task(key));
     }
-    .map_err(|f: Fail| f.say(source))
+    let open = Integrations::open().service(source);
+    open.and_then(|s| s.task(key))
+        .map_err(|f: Fail| f.say(source))
 }
 
 impl Tasks {
@@ -139,6 +149,7 @@ impl Tasks {
             }
         });
         let tasks = Tasks {
+            repo: None,
             connections: Slot::default(),
             lists: HashMap::new(),
             round: None,
@@ -169,6 +180,7 @@ impl Tasks {
 
     /// Another folder: its issues, and its project's team. The choices stay.
     pub fn reset(&mut self) {
+        self.repo = None;
         self.lists.clear();
         self.whole.clear();
         self.issue = Slot::default();
@@ -177,6 +189,19 @@ impl Tasks {
         self.slid = None;
         self.start_error = None;
         self.list_scroll.set_offset(Point::default());
+    }
+
+    /// Another repository of the same folder: what the last one's place said is not of this one.
+    pub(super) fn elsewhere(&mut self) {
+        self.repo = None;
+        self.lists
+            .retain(|(s, repo), _| repo.is_some() || !of_folder(*s));
+        let its = |i: &Item| i.repo.is_none() && of_folder(i.row.source);
+        if self.page.as_ref().is_some_and(its) {
+            self.open = false;
+            self.page = None;
+            self.slid = None;
+        }
     }
 
     /// Refresh or another choice: why a chat didn't start is over with.
@@ -198,9 +223,21 @@ impl Tasks {
         self.connections.value.as_deref().unwrap_or(&[])
     }
 
-    /// GitHub first, then what is connected.
+    /// A choice of a source that isn't there any more is let go; that of the folder's own
+    /// repository is of the next one's too.
+    fn check_source(&mut self) {
+        if self.source.is_some_and(of_folder) {
+            self.source = self.repo.or(self.source);
+        }
+        if self.repo.is_some() && self.source.is_some_and(|s| !self.sources().contains(&s)) {
+            self.source = None;
+        }
+    }
+
+    /// The folder's repository first, then what is connected.
     fn sources(&self) -> Vec<TaskSource> {
-        std::iter::once(TaskSource::Github)
+        let own = self.repo.or(self.source.filter(|s| of_folder(*s)));
+        std::iter::once(own.unwrap_or(TaskSource::Github))
             .chain(self.connected().iter().map(|c| c.source))
             .collect()
     }
@@ -245,18 +282,30 @@ fn fetch<T: Send + 'static>(
 
 impl ChangesPanel {
     pub(super) fn ensure_tasks(&mut self, cx: &mut Context<Self>) {
+        self.ensure_place(cx);
+        // Another chat of the same folder: what is known of it stays till it is asked again.
+        let repo = if self.repos.all() {
+            Some(EACH)
+        } else {
+            self.place().map(|p| p.source)
+        };
+        if repo.is_some() && self.tasks.repo != repo {
+            self.tasks.repo = repo;
+            self.tasks.check_source();
+        }
         let made = cx.try_global::<Connected>().map_or(0, |c| c.0);
         let key = format!("{made}:{}", self.nonce);
         fetch(
             self,
             key,
             |t| &mut t.connections,
-            || Integrations::open().connections(),
+            || {
+                let mut all = Integrations::open().connections();
+                all.retain(|c| !of_folder(c.source));
+                all
+            },
             |this, cx| {
-                let known = this.tasks.sources();
-                if this.tasks.source.is_some_and(|s| !known.contains(&s)) {
-                    this.tasks.source = None;
-                }
+                this.tasks.check_source();
                 this.ensure_tasks(cx)
             },
             cx,
@@ -264,11 +313,11 @@ impl ChangesPanel {
         if let Some(item) = self.tasks.page.clone().filter(|_| self.tasks.open) {
             return self.ensure_issue(item, made, cx);
         }
-        if self.tasks.connections.value.is_none() {
+        if self.tasks.connections.value.is_none() || self.tasks.repo.is_none() {
             return;
         }
         for source in self.tasks.shown_sources() {
-            let github = source == TaskSource::Github;
+            let (github, own) = (source == TaskSource::Github, of_folder(source));
             let q = Query {
                 // GitHub's rows are searched here, as they were typed.
                 text: if github {
@@ -280,36 +329,33 @@ impl ChangesPanel {
                 mine: self.tasks.mine,
                 scope: self.scope_of(source).map(|s| s.id),
             };
-            if github && self.repos.all() {
-                self.ask_every_repo(&q, cx);
+            if own && self.repos.all() {
+                self.ask_every_repo(&q, made, cx);
                 continue;
             }
-            let place = if github {
+            let place = if own {
                 self.cwd.display().to_string()
             } else {
-                made.to_string()
+                String::new()
             };
-            let key = format!("{place}:{}:{q:?}", self.nonce);
-            let cwd = self.cwd.clone();
+            let key = format!("{place}:{made}:{}:{q:?}", self.nonce);
+            let (reader, cwd) = (self.reader(), self.cwd.clone());
             fetch(
                 self,
                 key,
                 move |t| t.lists.entry((source, None)).or_default(),
                 move || {
-                    if github {
-                        Github::here(GitCli::default(), gh(), &cwd).list(&q)
-                    } else {
-                        Integrations::open()
-                            .service(source)
-                            .and_then(|s| s.list(&q))
+                    if own {
+                        return crate::forge::issues(&reader.git()?, &cwd, |t| t.list(&q));
                     }
-                    .map_err(|f| f.say(source))
+                    let open = Integrations::open().service(source);
+                    open.and_then(|s| s.list(&q)).map_err(|f| f.say(source))
                 },
                 |_, _| {},
                 cx,
             );
         }
-        if let Some(source) = self.tasks.source.filter(|s| *s != TaskSource::Github) {
+        if let Some(source) = self.tasks.source.filter(|s| !of_folder(*s)) {
             fetch(
                 self,
                 format!("{made}:{}", self.nonce),
@@ -328,13 +374,13 @@ impl ChangesPanel {
 
     fn ensure_issue(&mut self, item: Item, made: u64, cx: &mut Context<Self>) {
         let (source, key) = (item.row.source, item.row.key);
-        let cwd = self.home_dir_of(item.repo.as_deref());
-        let stamp = format!("{made}:{}:{source:?}:{key}:{}", self.nonce, cwd.display());
+        let at = self.home_of(item.repo.as_deref());
+        let stamp = format!("{made}:{}:{source:?}:{key}:{}", self.nonce, at.1.display());
         fetch(
             self,
             stamp,
             |t| &mut t.issue,
-            move || read_issue(source, &key, &cwd),
+            move || read_issue(source, &key, &at),
             |_, _| {},
             cx,
         );
@@ -459,7 +505,7 @@ impl ChangesPanel {
 
     /// The folder a chat about the issue starts in; None: the pane's own.
     fn chat_dir(&self, repo: Option<&str>) -> Option<PathBuf> {
-        (repo.is_some() || self.found().is_some()).then(|| self.home_dir_of(repo))
+        (repo.is_some() || self.found().is_some()).then(|| self.home_of(repo).1)
     }
 
     /// Start chat on a row: the issue's words are read first, for the message box.
@@ -471,7 +517,7 @@ impl ChangesPanel {
             return;
         }
         let (source, key, repo) = (item.row.source, item.row.key.clone(), item.repo.clone());
-        let cwd = self.home_dir_of(repo.as_deref());
+        let at = self.home_of(repo.as_deref());
         self.tasks.starting = Some(Starting {
             source,
             key: key.clone(),
@@ -483,7 +529,7 @@ impl ChangesPanel {
         cx.spawn_in(window, async move |this, cx| {
             let asked = key.clone();
             let got = cx
-                .background_spawn(async move { read_issue(source, &asked, &cwd) })
+                .background_spawn(async move { read_issue(source, &asked, &at) })
                 .await;
             let _ = this.update_in(cx, |this, window, cx| match got {
                 Ok(t) => this.start_chat(pane, &t, repo, false, window, cx),

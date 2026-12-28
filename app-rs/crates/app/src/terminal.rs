@@ -271,7 +271,7 @@ impl EventListener for Listener {
 static TIMING: LazyLock<bool> =
     LazyLock::new(|| std::env::var("BEEKUMI_TERM_TIMING").is_ok_and(|v| v == "1"));
 static EPOCH: LazyLock<Instant> = LazyLock::new(Instant::now);
-/// The pane grid is moving (a divider drag, a split / close / zoom tween, #209).
+/// A divider of the pane grid is being dragged (#209), or the sidebar folds beside it.
 static HOLD: AtomicBool = AtomicBool::new(false);
 /// Pty resizes sent, for `shell/bench.rs`.
 static RESIZES: AtomicU64 = AtomicU64::new(0);
@@ -280,8 +280,8 @@ pub fn resizes_sent() -> u64 {
     RESIZES.load(Ordering::Relaxed)
 }
 
-/// While the grid moves, terminals keep drawing at their grid size (clipped or padded) and
-/// resize the grid and the pty once, on the first frame after it stops.
+/// While a divider is dragged or the sidebar folds, terminals keep drawing at their grid size (clipped or padded) and
+/// resize the grid and the pty once, on the first frame after that.
 pub fn hold_resizes(on: bool) {
     HOLD.store(on, Ordering::Relaxed);
 }
@@ -589,9 +589,6 @@ pub struct TerminalView {
     rang_at: Option<Instant>,
     /// What shows until its program does (#296, `start.rs`).
     starting: Option<start::Starting>,
-    /// Drawn at its final size from its first frame on, though the grid still moves: it may
-    /// start before that ends.
-    at_final_size: bool,
     _pump: Task<()>,
     _starting: Task<()>,
     _blink: Task<()>,
@@ -699,7 +696,6 @@ impl TerminalView {
             bells: 0,
             rang_at: None,
             starting: None,
-            at_final_size: false,
             _pump: pump,
             _starting: waits,
             _blink: blink,
@@ -710,11 +706,6 @@ impl TerminalView {
     pub fn starting(mut self, starting: start::Starting) -> Self {
         self.starting = Some(starting);
         self
-    }
-
-    /// The grid draws it at the size it will have, so it needn't wait for the grid to stop.
-    pub fn is_at_final_size(&mut self) {
-        self.at_final_size = true;
     }
 
     /// What the program asked for since the last frame: a copy (OSC 52), notifications
@@ -1268,9 +1259,9 @@ impl TerminalView {
             f32::from(cell_width).round() as u16,
             f32::from(line_height) as u16,
         );
-        // A moving grid resizes nothing (a reflow of the whole scrollback and a pty resize per
-        // frame); a pane that never started waits to start at its final size.
-        let held = HOLD.load(Ordering::Relaxed) && !(self.starter.is_some() && self.at_final_size);
+        // A dragged divider or a folding sidebar resizes nothing (a reflow of the whole scrollback and a pty resize
+        // per frame); a pane that never started waits to start at its final size.
+        let held = HOLD.load(Ordering::Relaxed);
         if (cols, rows) != self.size && !held {
             self.size = (cols, rows);
             self.core.term.lock().resize(GridSize { cols, rows });

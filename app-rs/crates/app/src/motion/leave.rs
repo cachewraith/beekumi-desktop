@@ -24,8 +24,6 @@ pub const TOUCH: Times = Times { come: 120, go: 120 };
 pub const POP: Times = Times { come: 130, go: 110 };
 /// Dialogs and the dimmed layer under them.
 pub const DIALOG: Times = Times { come: 200, go: 140 };
-/// The right panel and the space it takes.
-pub const PANEL: Times = Times { come: 180, go: 150 };
 
 /// How far (0-1) something is toward on, turning back from where it is when that changes.
 #[derive(Clone, Copy, Debug)]

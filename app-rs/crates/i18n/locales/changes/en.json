@@ -203,9 +203,7 @@
   "Send all {n} to agent": "Changes panel",
   "Hide resolved": "Changes panel",
   "Show {resolved} resolved": "Changes panel",
-  "{more_threads} more threads are on GitHub.": "Changes panel",
   "· Not submitted": "Changes panel",
-  "{more} more comments are on GitHub.": "Changes panel: explanation",
   "Replying…": "Changes panel",
   "Resolving…": "Changes panel",
   "Unresolve": "Changes panel",
@@ -281,7 +279,6 @@
   "Commit, and push {branch} to its remote?": "Changes panel, commit and push",
   "Committed, not pushed: {e}": "Changes panel, commit and push",
   "Commit and push": "Changes panel, commit and push; Changes panel, commit and push: button",
-  "GitHub has no “In progress”": "Changes panel, Tasks: title of the empty list",
   "Its issues are only open or done. Linear and Jira have it.": "Changes panel, Tasks: line under “GitHub has no “In progress””",
   "No issue here matches “{text}”.": "Changes panel, Tasks: line in the empty list",
   "No matches": "Changes panel, Tasks: title of the empty list",
@@ -329,5 +326,14 @@
   "{n} repository with nothing in progress | {n} repositories with nothing in progress": "Changes panel, Tasks, a folder with several repositories: the last line. {n} is the count",
   "{n} repository with nothing done | {n} repositories with nothing done": "Changes panel, Tasks, a folder with several repositories: the last line. {n} is the count",
   "{n} repository with nothing assigned to you | {n} repositories with nothing assigned to you": "Changes panel, Tasks, a folder with several repositories: the last line. {n} is the count",
-  "No checkpoint of this turn, so its changes can’t be told.": "Under a repository's name in Last turn."
+  "No checkpoint of this turn, so its changes can’t be told.": "Under a repository's name in Last turn.",
+  "This Gitea server isn’t connected, so this opens its compare page instead. Connect it in Settings → Integrations to make pull requests here.": "Note over the question whether to open the page in the browser",
+  "This repository is on a Gitea server that isn’t connected. Connect it in Settings → Integrations to see {issues} here.": "{issues}: “issues” or “the pull request”",
+  "This repository isn’t on GitHub or a connected server. If its server is a Gitea, connect it in Settings → Integrations to see {issues} here.": "{issues}: “issues” or “the pull request”",
+  "Asking {name}…": "{name}: a Gitea server’s address",
+  "Asking {name} about threads and merging…": "{name}: a Gitea server’s address",
+  "{label} has no “In progress”": "Changes panel, Tasks: {label} is GitHub or Gitea",
+  "{more_threads} more threads are on {label}.": "Changes panel. {label}: GitHub or a Gitea server’s address",
+  "{more} more comments are on {label}.": "Changes panel: explanation. {label}: GitHub or a Gitea server’s address",
+  "Repositories": "Tasks, a folder with several repositories: the source that is their own issues, next to Linear and Jira"
 }

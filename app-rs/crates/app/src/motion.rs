@@ -17,10 +17,12 @@ use beekumi_themes::ThemeMotion;
 use gpui_kit::*;
 
 mod leave;
+mod once;
 mod press;
 pub mod system;
 
-pub use leave::{inert, kept, kept_open, leaving, Away, Level, Pop, DIALOG, PANEL};
+pub use leave::{inert, kept, kept_open, leaving, Away, Level, Pop, DIALOG};
+pub use once::still_when;
 pub use press::{chosen, press};
 
 use leave::TOUCH;
@@ -107,7 +109,8 @@ pub fn ms(base: u64) -> Option<Duration> {
     (x > 0.).then(|| Duration::from_millis(((base as f32 * x).round() as u64).max(1)))
 }
 
-/// `el` animated by `f` over `base_ms` (eased); with motion off, its end state at once.
+/// `el` animated by `f` over `base_ms` (eased) the first time it is drawn; with motion off, or in
+/// a view that was only out of sight ([`still_when`]), its end state at once.
 pub fn animate<E: IntoElement + 'static>(
     el: E,
     id: impl Into<ElementId>,
@@ -116,9 +119,7 @@ pub fn animate<E: IntoElement + 'static>(
     f: impl Fn(E, f32) -> E + 'static,
 ) -> AnyElement {
     match ms(base_ms) {
-        Some(d) => el
-            .with_animation(id, Animation::new(d).with_easing(ease), f)
-            .into_any_element(),
+        Some(d) => once::once(el, id.into(), d, move |el, t| f(el, ease(t))).into_any_element(),
         None => f(el, 1.).into_any_element(),
     }
 }
@@ -353,7 +354,7 @@ fn ticking(on: bool) -> impl IntoElement {
     .size_0()
 }
 
-/// Keeps frames coming for a tween drawn by hand (the pane grid's, `shell/grid_motion.rs`).
+/// Keeps frames coming for a tween drawn by hand (the bee's, `auth_gate/bee.rs`).
 pub fn keep_ticking() -> impl IntoElement {
     ticking(true)
 }
@@ -531,154 +532,6 @@ impl Element for Glow {
     }
 }
 
-/// Where something in a row was last put (x from the row's left edge), and the move under way.
-#[derive(Clone)]
-struct Slid {
-    row: SharedString,
-    width: Pixels,
-    x: Pixels,
-    from: f32,
-    at: std::time::Instant,
-}
-
-thread_local! {
-    static SLIDES: RefCell<HashMap<SharedString, Slid>> = RefCell::new(HashMap::new());
-}
-
-/// The things now in `row`: what left it is forgotten, so it doesn't glide in from its old
-/// place when it comes back.
-pub fn in_row(row: &str, keys: &[String]) {
-    SLIDES.with(|s| {
-        s.borrow_mut()
-            .retain(|k, v| v.row.as_ref() != row || keys.iter().any(|x| x.as_str() == k.as_ref()))
-    });
-}
-
-/// `child` gliding (160ms) to its new place when the order of its row changes: tabs making
-/// room for one that opened, closed or was moved. `frame` is the row's own box, recorded
-/// before its children are placed; when the row itself changes size nothing glides.
-pub fn glide(
-    key: impl Into<SharedString>,
-    row: impl Into<SharedString>,
-    frame: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>,
-    child: impl IntoElement,
-) -> Glide {
-    Glide {
-        key: key.into(),
-        row: row.into(),
-        frame,
-        child: child.into_any_element(),
-    }
-}
-
-pub struct Glide {
-    key: SharedString,
-    row: SharedString,
-    frame: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>,
-    child: AnyElement,
-}
-
-/// How far from `to` something still is, `ran` (0-1) into its move from `from` px away.
-fn left_to_go(from: f32, ran: f32) -> f32 {
-    from * (1. - ui_ease()(ran))
-}
-
-impl Glide {
-    /// How far from its place it is drawn now, and whether it still moves.
-    fn off(&self, x: Pixels) -> (f32, bool) {
-        let (now, width) = (std::time::Instant::now(), self.frame.get().size.width);
-        let time = ms(crate::tokens::MID);
-        SLIDES.with(|s| {
-            let mut s = s.borrow_mut();
-            let ran = |v: &Slid| {
-                time.map_or(1., |d| {
-                    (v.at.elapsed().as_secs_f32() / d.as_secs_f32()).min(1.)
-                })
-            };
-            let new = Slid {
-                row: self.row.clone(),
-                width,
-                x,
-                from: 0.,
-                at: now,
-            };
-            let v = s.entry(self.key.clone()).or_insert(new.clone());
-            if v.row != self.row || v.width != width {
-                *v = new;
-            } else if v.x != x {
-                // From where it is drawn now, also in the middle of a move.
-                let from = f32::from(v.x) + left_to_go(v.from, ran(v)) - f32::from(x);
-                *v = Slid { from, ..new };
-            }
-            let t = ran(v);
-            (left_to_go(v.from, t), t < 1. && v.from != 0.)
-        })
-    }
-}
-
-impl IntoElement for Glide {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
-impl Element for Glide {
-    type RequestLayoutState = ();
-    type PrepaintState = bool;
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-        None
-    }
-
-    fn request_layout(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (LayoutId, ()) {
-        (self.child.request_layout(window, cx), ())
-    }
-
-    fn prepaint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) -> bool {
-        let (off, moving) = self.off(bounds.origin.x - self.frame.get().origin.x);
-        window.with_element_offset(point(px(off.round()), px(0.)), |window| {
-            self.child.prepaint(window, cx);
-        });
-        moving
-    }
-
-    fn paint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        _: Bounds<Pixels>,
-        _: &mut (),
-        moving: &mut bool,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        self.child.paint(window, cx);
-        if *moving {
-            window.request_animation_frame();
-        }
-    }
-}
-
 /// The ink that goes with [`hover_fill`]'s fade under `key`: `rest`, and `lit` while hovered.
 pub fn hover_ink(key: impl Into<SharedString>, rest: Hsla, lit: Hsla) -> Hsla {
     mix(rest, lit, fill_progress(&key.into(), None).0)
@@ -793,14 +646,11 @@ pub fn rise_in(child: impl IntoElement, id: impl Into<ElementId>, ms: u64, dy: f
     rise(div().child(child), id, ms, dy, ease_out())
 }
 
-/// [`fade_in`] of a box the caller made, so it can say how that box is laid out.
-pub fn fade(el: Div, id: impl Into<ElementId>, ms: u64) -> AnyElement {
-    animate(el, id, ms, ease_out(), |el, t| el.opacity(t))
-}
-
 /// Wraps `child` so it fades in over `ms` (menus, the dialog scrim).
 pub fn fade_in(child: impl IntoElement, id: impl Into<ElementId>, ms: u64) -> AnyElement {
-    fade(div().child(child), id, ms)
+    animate(div().child(child), id, ms, ease_out(), |el, t| {
+        el.opacity(t)
+    })
 }
 
 /// Pops in on the spring (`chat-pop-in` 0.25s, `chat-pop`): a fade and 3px of travel, as

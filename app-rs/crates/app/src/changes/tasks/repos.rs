@@ -11,15 +11,17 @@ use futures::StreamExt as _;
 use gpui_kit::*;
 
 use beekumi_core::task_link::TaskSource;
-use beekumi_git::{few_at_once, GhState, GitCli};
-use beekumi_tasks::{gh_note, grouped, matching, Fail, Filter, Github, IssueChat, Query, Row};
-use beekumi_tasks::{ChatState, Tracker as _};
+use beekumi_git::{few_at_once, GhState};
+use beekumi_tasks::{gh_note, grouped, matching, ChatState, Fail, Filter, IssueChat, Query, Row};
 
 use super::super::groups::key_of;
-use super::super::repos::{Repo, Repos};
-use super::super::review::gh;
+use super::super::repos::{Reader, Repo, Repos};
 use super::super::{ChangesPanel, Tab};
-use super::Tasks;
+use super::{of_folder, Tasks};
+
+/// What the issues of the folder's repositories are kept and chosen under together. Each is where
+/// its own remote says, GitHub or a server: its rows tell which.
+pub(super) const EACH: TaskSource = TaskSource::Github;
 
 /// So many issues of a repository show at first.
 const FIRST: usize = 5;
@@ -111,7 +113,8 @@ pub(super) fn lines(groups: &[Group], searching: bool) -> (Vec<Line>, Vec<usize>
 }
 
 /// A problem that isn't one repository's: `gh` is missing or signed out, or every one of them
-/// says the same. It is said once, over the list.
+/// says the same. It is said once, over the list. A connected server's trouble is each of its
+/// repositories': another one may be somewhere else.
 pub(super) fn same_for_all(groups: &[Group]) -> Option<String> {
     let ours = || groups.iter().filter(|g| g.repo.is_some());
     let failed = |g: &Group| match &g.said {
@@ -127,6 +130,9 @@ pub(super) fn same_for_all(groups: &[Group]) -> Option<String> {
         return Some(why);
     }
     let first = failed(ours().next()?)?;
+    if !first.starts_with("GitHub: ") && gh_note(GhState::OtherHost) != Some(&first) {
+        return None;
+    }
     (ours().count() > 1 && ours().all(|g| failed(g).as_ref() == Some(&first))).then_some(first)
 }
 
@@ -195,7 +201,7 @@ impl Tasks {
         };
         let mut out = vec![];
         for source in self.shown_sources() {
-            if source != TaskSource::Github {
+            if !of_folder(source) {
                 // No folder has a name with a `/` in it: a repository may be called Linear.
                 let mut g = group(
                     key_of(Tab::Tasks, &format!("/{}", source.as_str())),
@@ -225,19 +231,23 @@ impl Tasks {
 }
 
 impl ChangesPanel {
-    /// Where the issue's repository is: its own on All, else the one the panel is on.
-    pub(super) fn home_dir_of(&self, repo: Option<&str>) -> PathBuf {
-        let named = repo.and_then(|name| self.repos.named(name));
-        named.map_or_else(|| self.cwd.clone(), |r| r.at.dir.clone())
+    /// Where the issue's repository is, and the git to ask it with: its own on All, else the one
+    /// the panel is on.
+    pub(super) fn home_of(&self, repo: Option<&str>) -> (Reader, PathBuf) {
+        match repo.and_then(|name| self.repos.named(name)) {
+            Some(r) => (Reader::of(Some(&r.at)), r.at.dir.clone()),
+            None => (self.reader(), self.cwd.clone()),
+        }
     }
 
-    /// Asks GitHub about every repository, a few at a time. Another choice stops the last
-    /// round: those not asked yet are only asked the new one.
-    pub(super) fn ask_every_repo(&mut self, q: &Query, cx: &mut Context<Self>) {
+    /// Asks about every repository's issues where each has them, a few at a time. Another choice
+    /// stops the last round: those not asked yet are only asked the new one. `made`: how often
+    /// the connected servers changed.
+    pub(super) fn ask_every_repo(&mut self, q: &Query, made: u64, cx: &mut Context<Self>) {
         let (mut ask, mut new) = (vec![], false);
         for r in &self.repos.list {
-            let key = format!("{}:{}:{q:?}", r.at.dir.display(), self.nonce);
-            let list = (TaskSource::Github, Some(r.at.name.clone()));
+            let key = format!("{}:{made}:{}:{q:?}", r.at.dir.display(), self.nonce);
+            let list = (EACH, Some(r.at.name.clone()));
             let slot = self.tasks.lists.entry(list).or_default();
             new |= slot.key != key;
             // One the last round is stopped before belongs to this one.
@@ -261,9 +271,8 @@ impl ChangesPanel {
                 if stop.load(Ordering::Relaxed) {
                     return;
                 }
-                let got = Github::here(GitCli::default(), gh(), &at.dir)
-                    .list(&q)
-                    .map_err(|f| f.say(TaskSource::Github));
+                let git = Reader::of(Some(&at)).git();
+                let got = git.and_then(|git| crate::forge::issues(&git, &at.dir, |t| t.list(&q)));
                 let _ = tx.unbounded_send((at.name, key, got));
             });
         })
@@ -271,7 +280,7 @@ impl ChangesPanel {
         cx.spawn(async move |this, cx| {
             while let Some((name, key, got)) = rx.next().await {
                 let there = this.update(cx, |this, cx| {
-                    let list = (TaskSource::Github, Some(name));
+                    let list = (EACH, Some(name));
                     let slot = this.tasks.lists.get_mut(&list);
                     if let Some(slot) = slot.filter(|s| s.key == key) {
                         slot.busy = false;
@@ -293,7 +302,7 @@ impl ChangesPanel {
         let lists = &self.tasks.lists;
         let chats = &self.tasks.chats;
         let of = |r: &Repo| {
-            let slot = lists.get(&(TaskSource::Github, Some(r.at.name.clone())))?;
+            let slot = lists.get(&(EACH, Some(r.at.name.clone())))?;
             slot.value.as_ref()
         };
         let busy = |r: &&Repo| {
@@ -434,11 +443,47 @@ mod tests {
         assert_eq!(same_for_all(&g(Said::Nothing)), None);
         assert_eq!(same_for_all(&g(rows(1))), None);
         assert_eq!(same_for_all(&g(failed("no remote"))), None);
+        // A server's is under each heading, also when all are on it.
+        let down = || Said::Failed("git.acme.test can\u{2019}t be reached.".into());
+        let g = [group("a", Some(0), down()), group("b", Some(1), down())];
+        assert_eq!(same_for_all(&g), None);
         // A tracker's own trouble is not the repositories'.
         assert_eq!(
             same_for_all(&[group("Linear", None, failed("offline"))]),
             None
         );
+    }
+
+    /// One folder with a repository on GitHub, one on a Gitea, and one without a remote.
+    #[test]
+    fn repositories_on_different_servers_are_listed_alike() {
+        let gitea = Said::Rows(vec![Row {
+            source: TaskSource::Gitea,
+            ..row(7)
+        }]);
+        let none = "GitHub: This repository has no remote.".to_string();
+        let mut g = vec![
+            group("one", Some(0), rows(1)),
+            group("three", Some(1), Said::Failed(none)),
+            group("two", Some(2), gitea),
+        ];
+        assert_eq!(same_for_all(&g), None);
+        let all = [
+            "head 0",
+            "0 #1 Some(\"one\")",
+            "head 1",
+            "1 failed",
+            "head 2",
+            "2 #7 Some(\"two\")",
+        ];
+        assert_eq!(shape(&lines(&g, false).0), all);
+        // Signed out of gh: said once, and the server's repository keeps its issues.
+        let out = gh_note(GhState::SignedOut).unwrap();
+        let out = Fail::Said(out.into()).say(TaskSource::Github);
+        g[0].said = Said::Failed(out.clone());
+        assert_eq!(same_for_all(&g), Some(out));
+        g[2].said = Said::Failed("git.acme.test can\u{2019}t be reached.".into());
+        assert!(shape(&lines(&g, false).0).contains(&"2 failed".into()));
     }
 
     #[test]

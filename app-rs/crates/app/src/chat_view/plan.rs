@@ -213,7 +213,7 @@ impl ChatView {
             .border_b_1()
             .border_color(theme.border)
             // `.cplan-h`: 11.5px `--fa`; the title `--mu` at 500.
-            .text_size(cpx(12.))
+            .text_size(cpx(super::prefs::note_size(cx)))
             .text_color(fa)
             .child(
                 div()
@@ -315,7 +315,7 @@ impl ChatView {
                         .py(cpx(6.))
                         .border_t_1()
                         .border_color(theme.border)
-                        .text_size(cpx(12.))
+                        .text_size(cpx(super::prefs::note_size(cx)))
                         .text_color(theme.muted_foreground)
                         .cursor_pointer()
                         .hover(|d| d.text_color(theme.foreground))

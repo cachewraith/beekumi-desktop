@@ -405,11 +405,12 @@ impl ChangesPanel {
     }
 
     /// Where git runs, after another choice or another list; true if that is somewhere else.
-    pub(super) fn place(&mut self) -> bool {
+    pub(super) fn settle(&mut self) -> bool {
         let to = self.found().map_or(&self.folder, |f| &f.dir);
         let moved = *to != self.cwd;
         if moved {
             self.cwd = to.clone();
+            self.tasks.elsewhere();
         }
         moved
     }
@@ -421,7 +422,7 @@ impl ChangesPanel {
         if !self.repos.set(found.unwrap_or_default()) {
             return false;
         }
-        let moved = self.place() || was_all != self.repos.all();
+        let moved = self.settle() || was_all != self.repos.all();
         if moved {
             // A chat's View diff may have asked for its last turn before the list was read.
             let source = self.source;
@@ -612,7 +613,7 @@ impl ChangesPanel {
             let id = p.id.clone();
             self.with_shell(cx, move |s, cx| s.keep_repo(&id, name, cx));
         }
-        self.place();
+        self.settle();
         self.reset(cx);
         self.refresh(cx);
         self.ensure_loads(cx);

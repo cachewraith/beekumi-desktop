@@ -612,5 +612,19 @@
   "no longer in this folder.": "não está mais nesta pasta.",
   "only the first {n} repositories have checkpoints.": "só os primeiros {n} repositórios têm pontos de restauração.",
   "The folder has changed since: open this again.": "A pasta mudou desde então: abra isto de novo.",
-  "Nothing was rewound. {why}": "Nada voltou atrás. {why}"
+  "Nothing was rewound. {why}": "Nada voltou atrás. {why}",
+  "access token": "token de acesso",
+  "The access token for {name} lacks a permission: {scope}. Make one with it, then connect again in Settings → Integrations.": "Falta uma permissão ao token de acesso de {name}: {scope}. Crie um com ela e conecte de novo em Configurações → Integrações.",
+  "{name} doesn’t have this, or your account may not see it. Ask for access to its repository if you should.": "{name} não tem isso, ou sua conta não pode ver. Peça acesso ao repositório se deveria ter.",
+  "{name} sends you on to {to}, and the token isn’t sent there. If that is your server, connect it with that address in Settings → Integrations.": "{name} leva você a {to}, e o token não é enviado para lá. Se esse é o seu servidor, conecte-o com esse endereço em Configurações → Integrações.",
+  "the repository has another name or owner now. Set the remote to its new address.": "o repositório agora tem outro nome ou dono. Aponte o remoto para o novo endereço.",
+  "Type your server’s address, like {example}.": "Digite o endereço do seu servidor, como {example}.",
+  "This repository’s server isn’t connected. Connect it in Settings → Integrations.": "O servidor deste repositório não está conectado. Conecte-o em Configurações → Integrações.",
+  "Pull requests open for GitHub, GitLab and Gitea remotes only. If {host} is a Gitea server, connect it in Settings → Integrations.": "Pull requests abrem só para remotos do GitHub, do GitLab e do Gitea. Se {host} é um servidor Gitea, conecte-o em Configurações → Integrações.",
+  "This repository isn’t on GitHub or a connected server. If its server is a Gitea, connect it in Settings → Integrations.": "Este repositório não está no GitHub nem em um servidor conectado. Se o servidor dele é um Gitea, conecte-o em Configurações → Integrações.",
+  "the method chosen for it": "o método escolhido para ele",
+  "It has conflicts with {base}, or the server is still checking it.": "Tem conflitos com {base}, ou o servidor ainda está verificando.",
+  "{name} tells only the repository’s admins who has write access. Connect it with an admin’s token, or let anyone’s events start the job.": "{name} só conta aos administradores do repositório quem tem acesso de escrita. Conecte com o token de um administrador ou deixe que eventos de qualquer pessoa iniciem a tarefa.",
+  "{name} sent more than Beekumi reads at once. Open it there instead.": "{name} enviou mais do que o Beekumi lê de uma vez. Abra lá mesmo.",
+  "more checks than Beekumi reads": "mais verificações do que o Beekumi lê"
 }

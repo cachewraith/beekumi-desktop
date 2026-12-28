@@ -608,5 +608,19 @@
   "no longer in this folder.": "លែងមាននៅក្នុងថតនេះហើយ។",
   "only the first {n} repositories have checkpoints.": "មានតែ repository {n} ដំបូងប៉ុណ្ណោះដែលមានចំណុចរក្សាទុក។",
   "The folder has changed since: open this again.": "ថតនេះបានផ្លាស់ប្តូរតាំងពីពេលនោះ៖ សូមបើកវាម្តងទៀត។",
-  "Nothing was rewound. {why}": "គ្មានអ្វីត្រូវបានត្រឡប់ថយទេ។ {why}"
+  "Nothing was rewound. {why}": "គ្មានអ្វីត្រូវបានត្រឡប់ថយទេ។ {why}",
+  "access token": "access token",
+  "The access token for {name} lacks a permission: {scope}. Make one with it, then connect again in Settings → Integrations.": "access token សម្រាប់ {name} ខ្វះសិទ្ធិមួយ៖ {scope}។ បង្កើតមួយដែលមានសិទ្ធិនោះ រួចភ្ជាប់ម្តងទៀតក្នុង «ការកំណត់» → «សមាហរណកម្ម»។",
+  "{name} doesn’t have this, or your account may not see it. Ask for access to its repository if you should.": "{name} គ្មានវាទេ ឬគណនីរបស់អ្នកមើលវាមិនឃើញ។ សុំសិទ្ធិចូល repository របស់វា បើអ្នកគួរតែមាន។",
+  "{name} sends you on to {to}, and the token isn’t sent there. If that is your server, connect it with that address in Settings → Integrations.": "{name} បញ្ជូនអ្នកទៅ {to} ហើយ token មិនត្រូវបានផ្ញើទៅទីនោះទេ។ បើនោះជា server របស់អ្នក ភ្ជាប់វាដោយអាសយដ្ឋាននោះក្នុង «ការកំណត់» → «សមាហរណកម្ម»។",
+  "the repository has another name or owner now. Set the remote to its new address.": "repository មានឈ្មោះ ឬម្ចាស់ផ្សេងឥឡូវនេះ។ ដាក់ remote ទៅអាសយដ្ឋានថ្មីរបស់វា។",
+  "Type your server’s address, like {example}.": "វាយអាសយដ្ឋាន server របស់អ្នក ដូចជា {example}។",
+  "This repository’s server isn’t connected. Connect it in Settings → Integrations.": "server របស់ repository នេះមិនទាន់ភ្ជាប់ទេ។ ភ្ជាប់វាក្នុង «ការកំណត់» → «សមាហរណកម្ម»។",
+  "Pull requests open for GitHub, GitLab and Gitea remotes only. If {host} is a Gitea server, connect it in Settings → Integrations.": "pull request បើកបានតែសម្រាប់ remote របស់ GitHub, GitLab និង Gitea ប៉ុណ្ណោះ។ បើ {host} ជា server Gitea ភ្ជាប់វាក្នុង «ការកំណត់» → «សមាហរណកម្ម»។",
+  "This repository isn’t on GitHub or a connected server. If its server is a Gitea, connect it in Settings → Integrations.": "repository នេះមិននៅលើ GitHub ឬ server ដែលបានភ្ជាប់ទេ។ បើ server របស់វាជា Gitea ភ្ជាប់វាក្នុង «ការកំណត់» → «សមាហរណកម្ម»។",
+  "the method chosen for it": "វិធីដែលបានជ្រើសសម្រាប់វា",
+  "It has conflicts with {base}, or the server is still checking it.": "វាមានការប៉ះទង្គិចជាមួយ {base} ឬ server កំពុងពិនិត្យវានៅឡើយ។",
+  "{name} tells only the repository’s admins who has write access. Connect it with an admin’s token, or let anyone’s events start the job.": "{name} ប្រាប់តែអ្នកគ្រប់គ្រង repository ថានរណាមានសិទ្ធិសរសេរ។ ភ្ជាប់វាដោយ token របស់អ្នកគ្រប់គ្រង ឬអនុញ្ញាតឱ្យព្រឹត្តិការណ៍របស់អ្នកណាក៏បានចាប់ផ្តើមការងារ។",
+  "{name} sent more than Beekumi reads at once. Open it there instead.": "{name} បានផ្ញើច្រើនជាងអ្វីដែល Beekumi អានក្នុងពេលតែមួយ។ សូមបើកវានៅទីនោះជំនួសវិញ។",
+  "more checks than Beekumi reads": "check ច្រើនជាងអ្វីដែល Beekumi អាន"
 }

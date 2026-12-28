@@ -145,7 +145,7 @@ pub(super) fn cqueue_row(
         .border_t_1()
         .border_b_1()
         .border_color(p.hair)
-        .text_size(cpx(13.))
+        .text_size(cpx(super::prefs::step_size(cx)))
         .text_color(p.fa)
         .child(super::ic::ic("Clock", 14., p.fa))
         .child(
@@ -162,7 +162,7 @@ pub(super) fn cqueue_row(
             div()
                 .flex_none()
                 .whitespace_nowrap()
-                .text_size(cpx(12.))
+                .text_size(cpx(super::prefs::code_size(cx)))
                 .font_family(crate::terminal::mono(cx))
                 .child(when),
         )

@@ -63,7 +63,8 @@ How to use the app, one part at a time. New here? Start with [First steps](#firs
    see what changed in that pane's folder since the last commit, file by file. Drag the
    panel's left edge to resize it (saved); double-click the edge to reset. Below the diff,
    write a message and press **Commit all** (`Ctrl+Enter`), then **Push** and **Pull
-   request** (opens the GitHub or GitLab page for the branch); both ask first. **Pull**
+   request** (made here on GitHub and on a connected [Gitea server](#gitea), otherwise the
+   server's page for the branch); both ask first. **Pull**
    fetches and pulls with your git's own merge/rebase setting (it asks first over uncommitted
    changes). The **History** tab shows every branch and tag as a commit graph; click a commit
    for its files and diff. Closing the last
@@ -89,6 +90,35 @@ How to use the app, one part at a time. New here? Start with [First steps](#firs
 10. **Account folders.** On the Accounts page (the account button at the bottom of the sidebar →
     **Manage accounts**), **+** creates a folder (double-click to rename). Drag an account onto a
     folder to move it in, or onto the list to take it out.
+
+## Gitea
+
+Repositories on your own Gitea server get what GitHub ones have: pull requests with their
+checks, reviews and merge, issues in **Tasks**, and scheduled jobs that start when something
+happens. GitHub keeps working through `gh`; both can be used side by side.
+
+1. On your server: your picture → **Settings → Applications → Generate New Token**, with access
+   to all repositories and these permissions: `issue: Read and Write`,
+   `repository: Read and Write`, `user: Read`.
+2. In Beekumi: **Settings → Integrations → Gitea → Connect**. Type the address as you open it in
+   the browser, with its port and path if it has them (`https://git.example.com/gitea`), paste
+   the token, and connect. **Test** tries it again later. **Connect another server** adds more.
+
+- The token is kept in the system's keyring, or in a file only you can read. It is sent to that
+  address only, never follows a redirect, and is not in exported settings. The address must be
+  `https://`; `http://` works for a server on this computer only.
+- A folder belongs to a server when its remote's address does. An SSH remote may have another
+  host and port than the web address: the server is asked for its own. A host that is only a
+  name in your `~/.ssh/config` isn't recognised; use the server's real name in the remote.
+- A certificate from your company's own authority must be trusted by this computer.
+- **Scheduled chats**: leave **Repository** empty for the project's own, or type its whole
+  address (`https://git.example.com/owner/name`). Failed checks are looked for on the 30 open
+  pull requests changed last. "People with write access" needs a token of a repository admin:
+  Gitea tells nobody else who that is.
+- Works with **Gitea 1.20 and later**. What an older server can't do isn't shown: a failed
+  check's log needs 1.25, resolving a review thread 1.26, answering one 1.27. Forgejo has the
+  same API and may work, but isn't tested.
+- Without a connection, **Pull request** still opens the server's own page for the branch.
 
 ## Chat
 
@@ -295,8 +325,8 @@ rest:
   per CLI. Never prompts, code, file paths, terminal output or error messages. Turn it off under
   **Settings → Data and storage → Share usage statistics**: nothing is recorded or sent then.
 - **Little else on the network.** Besides your Beekumi account, the only network activity is opening links you click, in your browser
-  (http and https only), the optional release check, which you can turn off, and the
-  claudemod.com mod list, read from that site and from GitHub only when you pick it under
+  (http and https only), the optional release check, which you can turn off, the trackers and Gitea
+  servers you connect under **Settings → Integrations**, and the claudemod.com mod list, read from that site and from GitHub only when you pick it under
   **Claude mods → Browse**. Git pushes, mod downloads (`git clone` from GitHub) and mod installs run
   only when you click them.
 - **A native app.** The window is drawn natively in Rust (GPUI); no web page runs the app. Only

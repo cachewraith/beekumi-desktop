@@ -74,6 +74,7 @@ pub mod plugins;
 pub mod prefs;
 mod quotes;
 mod rewind;
+mod room;
 pub mod saved;
 mod script;
 mod sent;
@@ -297,6 +298,12 @@ pub struct ChatView {
     jp: jump::JumpState,
     /// The message box's width last frame, for its narrow look (`ccrow` breakpoints).
     box_w: std::rc::Rc<std::cell::Cell<f32>>,
+    /// The room its pane gave it, and whether the side chat was in it (`set_room`).
+    room: Option<(Size<Pixels>, bool)>,
+    /// The layout around it changed in this frame (`set_room`).
+    relaid: bool,
+    /// Not on screen the frame before (`step_fresh`).
+    came_back: bool,
     /// The pane, box and open chip as last drawn: where the box's pop-ups open (#260).
     geo: place::Geo,
     /// A pane in the grid that isn't the one in use: its empty box is one row (`refresh.css`).
@@ -430,6 +437,9 @@ impl ChatView {
             side: None,
             rw: None,
             box_w: Default::default(),
+            room: None,
+            relaid: false,
+            came_back: true,
             geo: Default::default(),
             idle_pane: false,
             box_fold: Default::default(),
@@ -737,6 +747,23 @@ impl ChatView {
             && self.x.quotes.is_empty()
             && self.x.notes.is_empty()
             && matches!(self.voice.state, voice::VoiceState::Idle)
+    }
+
+    /// The room its pane gives it this frame. What the chat lays out by its own size (the narrow
+    /// chips, the first screen) would otherwise follow one frame late (#310); what it measures
+    /// as drawn takes over from there. `moved`: other panes came or went around it. In a new
+    /// layout the message box is folded or open at once (`step_box`).
+    pub fn set_room(&mut self, room: Size<Pixels>, moved: bool) {
+        let side = self.side.is_some();
+        let new = self.room.replace((room, side)) != Some((room, side));
+        self.relaid = new || moved;
+        if !new {
+            return;
+        }
+        let zoom = crate::tokens::zoom();
+        let (chat, boxed) = room::of(f32::from(room.width), zoom, prefs::lane_box().into(), side);
+        self.box_w.set(boxed);
+        self.first_room(size(px(chat), room.height));
     }
 
     /// The window says whether this pane is one you aren't using (in a grid, not the focused
@@ -1881,6 +1908,7 @@ impl ChatView {
     /// (`--chat-col`, 760px) centred in the pane, 12px apart; items that draw nothing take
     /// no room.
     fn list_entry(&mut self, ix: usize, scale: f32, cx: &mut Context<Self>) -> AnyElement {
+        let _there = crate::motion::still_when(self.came_back);
         let plan = self.plan.rows.get(ix).cloned().unwrap_or_default();
         let head = self.plan.heads.get(&ix).cloned();
         let row = if ix < self.thread.items.len() {
@@ -1997,7 +2025,9 @@ impl Focusable for ChatView {
 
 impl Render for ChatView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        cards::fit_verbs(window);
+        self.step_fresh(window, cx);
+        let _there = crate::motion::still_when(self.came_back);
+        cards::fit_verbs(window, cx);
         let theme = cx.theme().clone();
         self.sync_placeholder(window, cx);
         // Following the answer: the end stays in view as it grows, and as the box, a question
@@ -2008,7 +2038,7 @@ impl Render for ChatView {
         self.sync_plan();
         self.sync_find(cx);
         let collapsed = self.box_collapsed(window, cx);
-        self.step_box(collapsed, window, cx);
+        self.step_box(collapsed, window);
         self.sync_first_box(self.fold().folded());
         self.sync_memory();
         // While a list is open, a move of the box or pane draws again so it follows (#260).
@@ -2154,7 +2184,7 @@ impl ChatView {
                 .gap_2()
                 .border_t_1()
                 .border_color(theme.foreground.opacity(0.08))
-                .text_size(cpx(13.))
+                .text_size(cpx(prefs::step_size(cx)))
                 .text_color(theme.danger)
                 .child(ic::ic("Error", 14., theme.danger))
                 .child(div().flex_1().min_w_0().child(e))
@@ -2205,7 +2235,7 @@ impl ChatView {
                 .gap(cpx(8.))
                 .border_t_1()
                 .border_color(theme.foreground.opacity(0.08))
-                .text_size(cpx(13.))
+                .text_size(cpx(prefs::step_size(cx)))
                 .text_color(theme.muted_foreground)
         };
         // `.btn` (parts.css): 32px × `--dens`, 0 13px, radius 8, `--fill` (hover `--fill2`),
@@ -2382,7 +2412,7 @@ impl ChatView {
                         let w = self.box_w.clone();
                         canvas(
                             |_, _, _| {},
-                            move |bounds, _, window, _| {
+                            move |bounds, _, window, cx| {
                                 let now = f32::from(bounds.size.width) / crate::tokens::zoom();
                                 let was = w.replace(now);
                                 let narrow = extras::NARROW_CARD_BOX;
@@ -2391,7 +2421,7 @@ impl ChatView {
                                     || (was <= narrow) != (now <= narrow)
                                     || (was <= extras::TIGHT_BOX) != (now <= extras::TIGHT_BOX)
                                 {
-                                    window.refresh();
+                                    crate::page::redraw_soon(window, cx);
                                 }
                             },
                         )
@@ -2466,17 +2496,14 @@ impl ChatView {
                             }))
                             .relative()
                             .when(collapsed, |d| d.flex_1().min_w_0())
-                            // `.cc textarea`: `--chat-size`.
-                            .text_size(cpx(prefs::chat_size(cx)))
                             .child(md_box::draw(
                                 &self.composer,
                                 // Taller on the first screen (`first.rs`).
                                 if self.first.tall { 3 } else { 1 }..=10,
-                                window,
                                 cx,
                             ))
                             .child(self.geo.measure(place::Part::Text))
-                            .map(|d| self.fold_text(d, window)),
+                            .map(|d| self.fold_text(d, window, cx)),
                     )
                     .child(
                         div()

@@ -16,12 +16,12 @@ use gpui_kit::*;
 
 use beekumi_git::draft::{DraftKind, DraftText};
 use beekumi_git::{
-    commit_all, commit_files, create_pull_request, pr_draft, pull_branch, pull_request_link,
-    push_branch, Found, GhState, GitCli, PrDraft, PrRequest, PrState, PR_TITLE_MAX,
+    commit_all, commit_files, pull_branch, push_branch, Found, GhState, GitCli, PrDraft, PrRequest,
+    PrState, PR_TITLE_MAX,
 };
 
 use super::draft::Drafts;
-use super::review::gh;
+use super::repos::Reader;
 use super::ui::{self, z, Btn, Pal};
 use super::{ChangesPanel, GitAsk};
 use crate::a11y::A11y as _;
@@ -62,6 +62,7 @@ fn gh_note(gh: GhState) -> Option<&'static str> {
         GhState::SignedOut => Some(
             t!("gh isn\u{2019}t signed in (gh auth status failed), so this opens the compare page instead."),
         ),
+        GhState::GiteaAway => Some(t!("This Gitea server isn’t connected, so this opens its compare page instead. Connect it in Settings → Integrations to make pull requests here.")),
         _ => None,
     }
 }
@@ -123,9 +124,10 @@ fn known_key(cwd: &std::path::Path, branch: &str) -> String {
     format!("{}\n{branch}", cwd.display())
 }
 
-/// The number at the end of a pull request's link (`…/pull/42`), or None (`prNumberOf`).
+/// The number at the end of a pull request's link (`…/pull/42`, Gitea's `…/pulls/42`), or None
+/// (`prNumberOf`).
 fn pr_number_of(url: &str) -> Option<u64> {
-    let (_, rest) = url.rsplit_once("/pull/")?;
+    let (_, rest) = (url.rsplit_once("/pull/")).or_else(|| url.rsplit_once("/pulls/"))?;
     let digits = rest.split(['/', '?', '#']).next()?;
     (!digits.is_empty() && digits.len() <= 9 && digits.bytes().all(|b| b.is_ascii_digit()))
         .then(|| digits.parse().ok())
@@ -366,6 +368,7 @@ impl ChangesPanel {
         self.foot.busy = Some(what);
         self.foot.result = None;
         let cwd: PathBuf = self.act_dir().to_path_buf();
+        let reader = Reader::of(self.act_at());
         let (repo, epoch) = (self.act_name().map(String::from), self.foot.epoch);
         let home = self.act_at().map(|at| at.dir.clone());
         cx.spawn(async move |this, cx| {
@@ -388,7 +391,10 @@ impl ChangesPanel {
                         Act::Push => push_branch(&git, &cwd),
                         Act::Pull => pull_branch(&git, &cwd),
                         // The remote's own compare page, opened in the browser.
-                        Act::Pr => return pull_request_link(&git, &cwd).map(Done::Open),
+                        Act::Pr => {
+                            let forge = crate::forge::of(reader.git()?, &cwd)?;
+                            return forge.new_pr_page(&cwd).map(Done::Open);
+                        }
                     }
                     .map(Done::Said)
                 })
@@ -454,10 +460,13 @@ impl ChangesPanel {
         self.foot.made = None;
         self.foot.busy = Some(Act::Pr);
         let (cwd, epoch) = (self.act_dir().to_path_buf(), self.foot.epoch);
+        let reader = Reader::of(self.act_at());
         let handle = window.window_handle();
         cx.spawn(async move |this, cx| {
             let r = cx
-                .background_spawn(async move { pr_draft(&GitCli::default(), &gh(), &cwd) })
+                .background_spawn(
+                    async move { crate::forge::of(reader.git()?, &cwd)?.pr_draft(&cwd) },
+                )
                 .await;
             let _ = handle.update(cx, |_, window, cx| {
                 let _ = this.update(cx, |this, cx| {
@@ -553,7 +562,8 @@ impl ChangesPanel {
             let key_cwd = cwd.clone();
             let r = cx
                 .background_spawn(async move {
-                    create_pull_request(&GitCli::default(), &gh(), &cwd, &req)
+                    // It pushes: with the user's own git, as Push does.
+                    crate::forge::of(GitCli::default(), &cwd)?.create_pr(&cwd, &req)
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -1131,6 +1141,7 @@ mod tests {
         assert_eq!(n("https://github.com/o/r/pull/x1"), None);
         assert_eq!(n("https://github.com/o/r/pull/1234567890"), None);
         assert_eq!(n("https://github.com/o/r/issues/3"), None);
+        assert_eq!(n("https://git.example.com/x/o/r/pulls/12"), Some(12));
     }
 
     #[test]

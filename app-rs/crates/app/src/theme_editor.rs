@@ -23,7 +23,7 @@ use beekumi_themes::{
     all_themes, contrast_issues, drawn_theme, resolve_draft, save_theme, theme_file_text,
     theme_slug, AppTheme, MonoFont, TerminalPalette, ThemeBorder, ThemeColor, ThemeDensity,
     ThemeDepth, ThemeFile, ThemeLayout, ThemeMotion, ThemeName, ThemeRadius, ThemeStyle, UiFont,
-    CHAT_TEXT_MAX, CHAT_TEXT_MIN, THEMES_FILE_MAX,
+    CHAT_TEXT_DEFAULT, CHAT_TEXT_MAX, CHAT_TEXT_MIN, THEMES_FILE_MAX,
 };
 use serde_json::Value;
 
@@ -345,7 +345,7 @@ impl ThemeEditor {
                 .min(f32::from(CHAT_TEXT_MIN))
                 .max(f32::from(CHAT_TEXT_MAX))
                 .step(1.)
-                .default_value(f32::from(st.chat_text_size.unwrap_or(15)))
+                .default_value(f32::from(st.chat_text_size.unwrap_or(CHAT_TEXT_DEFAULT)))
         });
         subs.push(
             cx.subscribe_in(&chat, window, |this, _, e: &SliderEvent, window, cx| {
@@ -482,7 +482,7 @@ impl ThemeEditor {
             .into();
         self.mono
             .update(cx, |s, cx| s.set_selected_value(&mono, window, cx));
-        let size = f32::from(st.chat_text_size.unwrap_or(15));
+        let size = f32::from(st.chat_text_size.unwrap_or(CHAT_TEXT_DEFAULT));
         if self.chat.read(cx).value().end() != size {
             self.chat.update(cx, |s, cx| s.set_value(size, window, cx));
         }
@@ -858,7 +858,7 @@ impl Render for ThemeEditor {
                             .child(div().font_family(crate::terminal::mono(cx)).child(
                                 match st.chat_text_size {
                                     Some(n) => format!("{n}px"),
-                                    None => "14.5px".into(),
+                                    None => format!("{CHAT_TEXT_DEFAULT}px"),
                                 },
                             )),
                     ),

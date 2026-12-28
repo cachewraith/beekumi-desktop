@@ -13,6 +13,7 @@ use crate::term::{terminal_theme, TerminalTheme};
 use crate::theme::{
     built_in_themes, pick_theme, theme_vars, with_accent, AppTheme, MonoFont, ThemeBorder,
     ThemeDensity, ThemeDepth, ThemeFile, ThemeMotion, ThemeRadius, ThemeVars, UiFont,
+    CHAT_TEXT_DEFAULT,
 };
 
 /// A color, each channel 0–1 (GPUI's `Rgba` layout).
@@ -407,7 +408,7 @@ impl ResolvedTerminal {
 pub struct ResolvedStyle {
     pub font: UiFont,
     pub mono_font: MonoFont,
-    /// Chat message text, px (14.5 by default).
+    /// Chat message text, px (12 by default).
     pub chat_text_size: f32,
     pub radius: ThemeRadius,
     /// The scale on every rounded corner (`--rs`).
@@ -439,7 +440,7 @@ impl ResolvedStyle {
         ResolvedStyle {
             font: s.font.unwrap_or(UiFont::Geist),
             mono_font: s.mono_font.unwrap_or(MonoFont::JetBrainsMono),
-            chat_text_size: s.chat_text_size.map_or(14.5, f32::from),
+            chat_text_size: f32::from(s.chat_text_size.unwrap_or(CHAT_TEXT_DEFAULT)),
             radius,
             radius_scale: radius.scale() as f32,
             border,

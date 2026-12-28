@@ -85,7 +85,7 @@ pub use theme::{
     theme_slug, theme_terminal, theme_vars, with_accent, AccentColors, AppTheme,
     FullTerminalColors, MonoFont, TerminalColor, ThemeBorder, ThemeColor, ThemeColors,
     ThemeDensity, ThemeDepth, ThemeFile, ThemeLayout, ThemeMotion, ThemeRadius, ThemeStyle,
-    ThemeTerminalColors, ThemeVars, UiFont, ANSI_NAMES, CHAT_TEXT_MAX, CHAT_TEXT_MIN,
-    THEMES_FILE_MAX, THEMES_MAX,
+    ThemeTerminalColors, ThemeVars, UiFont, ANSI_NAMES, CHAT_TEXT_DEFAULT, CHAT_TEXT_MAX,
+    CHAT_TEXT_MIN, THEMES_FILE_MAX, THEMES_MAX,
 };
 pub use validate::parse_theme_file;
