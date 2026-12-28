@@ -462,5 +462,9 @@
   "Show source": "Mostrar código-fonte",
   "Show picture": "Mostrar imagem",
   "Too big to draw as a picture": "Grande demais para desenhar como imagem",
-  "Couldn't be drawn as a picture": "Não foi possível desenhar como imagem"
+  "Couldn't be drawn as a picture": "Não foi possível desenhar como imagem",
+  "Chart": "Gráfico",
+  "Pie chart": "Gráfico de pizza",
+  "Pyramid": "Pirâmide",
+  "Folder tree": "Árvore de pastas"
 }

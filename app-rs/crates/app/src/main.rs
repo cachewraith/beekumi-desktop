@@ -114,7 +114,10 @@ fn main() {
         .nth(1)
         .is_some_and(|a| a == beekumi_diagrams::CHILD_ARG)
     {
-        std::process::exit(beekumi_diagrams::child_main(&fonts::BUNDLED));
+        std::process::exit(beekumi_diagrams::child_main(beekumi_diagrams::Kit {
+            fonts: &fonts::BUNDLED,
+            icon: file_icons::art,
+        }));
     }
     beekumi_home::adopt_old_env();
     runtime::force_gdk_x11();

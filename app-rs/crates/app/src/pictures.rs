@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use beekumi_diagrams::{Drawn, Kind, Look, Painter, Refusal, Request, Rgb, Want};
+use beekumi_diagrams::{Drawn, Kind, Look, Painter, Refusal, Request, Rgb, Spot, Want, ROOM};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::*;
 
@@ -33,6 +33,16 @@ pub struct Key {
     pub room: u32,
 }
 
+/// The room a picture is laid out for, of the `width` CSS px there are: in steps, so that a
+/// pane being resized doesn't ask for a new one with every pixel. 0 for what has a size of its own.
+pub fn room_of(kind: Kind, width: f32) -> u32 {
+    if kind.fits() {
+        (width.clamp(ROOM.0, ROOM.1) / 20.).floor() as u32 * 20
+    } else {
+        0
+    }
+}
+
 /// What its pixels depend on besides: the look, and the pixels for a CSS px (f32 bits).
 #[derive(Clone, PartialEq)]
 struct Sheet {
@@ -47,6 +57,7 @@ pub struct Shape {
     pub height: f32,
     pub smallest: f32,
     pub words: SharedString,
+    pub spots: Arc<[Spot]>,
 }
 
 #[derive(Default)]
@@ -56,8 +67,6 @@ struct Picture {
     bytes: usize,
     /// Asked for, and not here yet.
     asked: bool,
-    /// When it first showed: it fades in then, not each time it is drawn anew.
-    since: Option<Instant>,
     painted: Option<Instant>,
 }
 
@@ -66,6 +75,14 @@ struct Picture {
 pub struct Pictures {
     painter: Option<Painter>,
     known: HashMap<Key, Picture>,
+    seen: HashMap<(Kind, Arc<str>), Seen>,
+}
+
+/// A source that was drawn: when it first showed (it fades in then, not each time it is drawn
+/// anew), and the room of the last one, which stands in until there is one for another room.
+struct Seen {
+    since: Instant,
+    room: u32,
 }
 
 impl Global for Pictures {}
@@ -132,10 +149,23 @@ fn rgb_of(c: Hsla) -> Rgb {
     Rgb(b(c.r) << 16 | b(c.g) << 8 | b(c.b))
 }
 
-/// Its size, once it was drawn, and when it first showed.
-pub fn shape(key: &Key, cx: &App) -> Option<(Shape, Instant)> {
-    let picture = cx.try_global::<Pictures>()?.known.get(key)?;
-    Some((picture.shape.clone()?, picture.since?))
+/// When a source first showed as a picture; None when it hasn't.
+pub fn since(kind: Kind, code: &Arc<str>, cx: &App) -> Option<Instant> {
+    let pictures = cx.try_global::<Pictures>()?;
+    Some(pictures.seen.get(&(kind, code.clone()))?.since)
+}
+
+/// What is known of the picture for this room, or of the last one for another.
+pub fn shape(key: &Key, cx: &App) -> Option<Shape> {
+    let pictures = cx.try_global::<Pictures>()?;
+    let of = |key: &Key| pictures.known.get(key)?.shape.clone();
+    of(key).or_else(|| {
+        let room = pictures.seen.get(&(key.kind, key.code.clone()))?.room;
+        of(&Key {
+            room,
+            ..key.clone()
+        })
+    })
 }
 
 /// Its pixels to paint now, asking for better ones when these are for another look or scale.
@@ -153,14 +183,19 @@ pub fn pixels(
     };
     let pictures = cx.try_global::<Pictures>()?;
     let painter = pictures.painter.clone()?;
-    let picture = cx
-        .global_mut::<Pictures>()
-        .known
-        .entry(key.clone())
-        .or_default();
+    let pictures = cx.global_mut::<Pictures>();
+    let seen = pictures.seen.get(&(key.kind, key.code.clone()));
+    let before = seen
+        .map(|s| Key {
+            room: s.room,
+            ..key.clone()
+        })
+        .filter(|k| k != key);
+    let before = before.and_then(|k| pictures.known.get(&k)?.pixels.clone());
+    let picture = pictures.known.entry(key.clone()).or_default();
     picture.painted = Some(Instant::now());
     let have = picture.pixels.as_ref();
-    let image = have.map(|(_, image)| image.clone());
+    let image = have.or(before.as_ref()).map(|(_, image)| image.clone());
     if picture.asked || have.is_some_and(|(s, _)| *s == sheet) {
         return image;
     }
@@ -195,13 +230,19 @@ fn came(
 ) {
     let now = Instant::now();
     let mut gone = vec![];
-    let known = &mut cx.global_mut::<Pictures>().known;
+    let Pictures { known, seen, .. } = cx.global_mut::<Pictures>();
     match drawn.map(|d| (shape_of(&d), image_of(d))) {
         Ok((shape, Some((image, bytes)))) => {
+            let first = Seen {
+                since: now,
+                room: key.room,
+            };
+            seen.entry((key.kind, key.code.clone()))
+                .or_insert(first)
+                .room = key.room;
             let picture = known.entry(key).or_default();
             picture.asked = false;
             picture.shape = Some(shape);
-            picture.since.get_or_insert(now);
             picture.bytes = bytes;
             gone.extend(picture.pixels.replace((sheet, image)).map(|(_, old)| old));
         }
@@ -220,6 +261,12 @@ fn came(
         }
     }
     gone.extend(over_budget(known, PIXELS_MAX, now));
+    if seen.len() > KNOWN_MAX * 2 {
+        seen.retain(|(kind, code), s| {
+            let (kind, code, room) = (*kind, code.clone(), s.room);
+            known.contains_key(&Key { kind, code, room })
+        });
+    }
     for old in gone {
         cx.drop_image(old, None);
     }
@@ -266,6 +313,7 @@ fn shape_of(d: &Drawn) -> Shape {
         height: d.height,
         smallest: d.smallest,
         words: d.words.clone().into(),
+        spots: d.spots.clone().into(),
     }
 }
 
@@ -287,6 +335,7 @@ mod tests {
             height: 100.,
             smallest,
             words: "".into(),
+            spots: [].into(),
         }
     }
 
@@ -301,6 +350,15 @@ mod tests {
         // Text that is small to begin with grows.
         assert_eq!(shown_scale(&shape(300., 10.), 700., 14.), 1.1);
         assert_eq!(shown_scale(&shape(1400., 0.), 700., 14.), 0.5);
+    }
+
+    #[test]
+    fn only_what_fits_itself_is_laid_out_for_the_room_in_steps() {
+        assert_eq!(room_of(Kind::Flowchart, 700.), 0);
+        assert_eq!(room_of(Kind::Chart, 700.), 700);
+        assert_eq!(room_of(Kind::Pie, 379.), 360);
+        assert_eq!(room_of(Kind::Pyramid, 90.), 240);
+        assert_eq!(room_of(Kind::Chart, 2000.), 720);
     }
 
     #[test]

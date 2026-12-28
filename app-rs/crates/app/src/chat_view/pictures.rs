@@ -3,25 +3,30 @@
 //! written. One that can't be drawn is a code block again, with a line saying so. The Markdown
 //! itself never changes: Copy, Reply and Read aloud have it as written.
 
+use std::cell::Cell;
 use std::collections::{HashMap, VecDeque};
 use std::hash::{Hash as _, Hasher as _};
+use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use beekumi_diagrams::{kind_of, Kind, Look, Refusal};
+use beekumi_diagrams::{kind_of, Kind, Look, Refusal, Spot};
 use beekumi_i18n::t;
 use gpui_kit::component::text::{markdown_ast::Node, MarkdownExtensions, MarkdownNode};
 use gpui_kit::component::ActiveTheme as _;
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::a11y::A11y as _;
-use crate::pictures::{self, Key, Shape};
+use crate::pictures::{self, Key};
 use crate::tokens::cpx;
 
 /// The height of the place a picture takes until it is there, in CSS px.
 const PLACE_H: f32 = 160.;
 /// How long a picture takes to fade in, and its place to get its height.
 const FADE_MS: u64 = 220;
+/// The most lines of values under the pointer.
+const TIP_ROWS: usize = 12;
 /// Sources remembered as shown in code.
 const AS_CODE_MAX: usize = 2_000;
 
@@ -88,7 +93,8 @@ struct Block {
 /// What a code block is while its answer is `streaming`; None is code as ever.
 fn block_of(lang: &str, code: &str, source: &str, streaming: bool) -> Option<Block> {
     let whole = !streaming || closed(source);
-    let kind = kind_of(lang, code);
+    // A tree still being written is as good to read as code; it changes once, at its end.
+    let kind = kind_of(lang, code).filter(|k| whole || *k != Kind::Tree);
     let begun = !whole && lang == "mermaid" && !code.trim_end_matches(' ').contains('\n');
     if kind.is_none() && !begun {
         return None;
@@ -135,6 +141,10 @@ pub(super) fn name_of(kind: Option<Kind>) -> &'static str {
         Some(Kind::Mindmap) => t!("Mind map"),
         Some(Kind::Timeline) => t!("Timeline"),
         Some(Kind::Gantt) => t!("Gantt chart"),
+        Some(Kind::Chart) => t!("Chart"),
+        Some(Kind::Pie) => t!("Pie chart"),
+        Some(Kind::Pyramid) => t!("Pyramid"),
+        Some(Kind::Tree) => t!("Folder tree"),
         None => t!("Diagram"),
     }
 }
@@ -160,10 +170,10 @@ pub(super) fn known(streaming: bool, cx: &App) -> MarkdownExtensions {
                     .markdown(source.to_string()),
             )
         })
-        .block_renderer("picture", |node, _, cx| draw(node, cx))
+        .block_renderer("picture", draw)
 }
 
-fn draw(node: &MarkdownNode, cx: &mut App) -> AnyElement {
+fn draw(node: &MarkdownNode, window: &mut Window, cx: &mut App) -> AnyElement {
     let Some(block) = node.data::<Block>() else {
         return div().into_any_element();
     };
@@ -171,24 +181,25 @@ fn draw(node: &MarkdownNode, cx: &mut App) -> AnyElement {
     let Some(kind) = block.kind.filter(|_| block.whole) else {
         return place(name, None, cx);
     };
-    let key = Key {
-        kind,
-        code: block.code.clone(),
-        room: 0,
-    };
-    let look = Arc::new(pictures::look(super::prefs::chat_size(cx), cx));
-    let Some((shape, since)) = pictures::shape(&key, cx) else {
-        return place(name, Some(Frame::new(key, look, None)), cx);
-    };
     // The same picture may be in an answer twice.
     let at = node.source_range().map_or(0, |r| r.start);
+    let frame = Frame {
+        kind,
+        code: block.code.clone(),
+        look: Arc::new(pictures::look(super::prefs::chat_size(cx), cx)),
+        come: 1.,
+        place: (window.current_view().as_u64(), at),
+    };
+    let Some(since) = pictures::since(kind, &block.code, cx) else {
+        return place(name, Some(frame), cx);
+    };
     let id = SharedString::from(format!("pic-{at}"));
     let come = crate::motion::ms(FADE_MS).map_or(1., |ms| {
         (since.elapsed().as_secs_f32() / ms.as_secs_f32()).min(1.)
     });
     let come = crate::motion::ease_out()(come);
-    let label = format!("{name}. {}", shape.words);
-    let bar = bar(&id, &key, cx);
+    let label = said(&name, &frame.key(0), cx);
+    let bar = bar(&id, kind, &block.code, cx);
     div()
         .group(id.clone())
         .relative()
@@ -206,10 +217,30 @@ fn draw(node: &MarkdownNode, cx: &mut App) -> AnyElement {
                 .overflow_x_scroll()
                 .restrict_scroll_to_axis()
                 .opacity(come)
-                .child(Frame::new(key, look, Some((shape, come)))),
+                .child(Frame { come, ..frame }),
         )
         .child(bar)
         .into_any_element()
+}
+
+/// What a screen reader says of a picture: its kind, its words, and a chart's exact values.
+fn said(name: &str, key: &Key, cx: &App) -> String {
+    let Some(shape) = pictures::shape(key, cx) else {
+        return name.to_string();
+    };
+    let mut said = format!("{name}. {}", shape.words);
+    for spot in shape.spots.iter() {
+        if said.len() > 1_000 {
+            break;
+        }
+        let rows: Vec<String> = spot
+            .rows
+            .iter()
+            .map(|r| format!("{} {}", r.name, r.value))
+            .collect();
+        said += &format!(". {}: {}", spot.title, rows.join(", "));
+    }
+    said
 }
 
 /// The quiet place of a picture still written or drawn.
@@ -234,9 +265,9 @@ fn place(name: SharedString, frame: Option<Frame>, cx: &App) -> AnyElement {
 }
 
 /// A picture's buttons, at its top right while it is pointed at.
-fn bar(group: &SharedString, key: &Key, cx: &App) -> AnyElement {
+fn bar(group: &SharedString, kind: Kind, code: &Arc<str>, cx: &App) -> AnyElement {
     let theme = cx.theme();
-    let (code, id) = (key.code.clone(), id_of(key.kind, &key.code));
+    let (code, id) = (code.clone(), id_of(kind, code));
     div()
         .absolute()
         .top(cpx(4.))
@@ -316,17 +347,40 @@ pub(super) fn head_note(code: &str, lang: &str, cx: &App) -> Option<AnyElement> 
     Some(note.into_any_element())
 }
 
+thread_local! {
+    /// The spot the pointer is on: of which picture (its view and place), and which one.
+    static OVER: Cell<Option<((u64, usize), usize)>> = const { Cell::new(None) };
+}
+
 /// The picture's pixels: as wide as the room allows, asked for in the size they are shown.
 struct Frame {
-    key: Key,
+    kind: Kind,
+    code: Arc<str>,
     look: Arc<Look>,
-    /// Its shape, and how far it has come in, 0 to 1. None: not drawn yet, so this only asks.
-    shown: Option<(Shape, f32)>,
+    /// How far it has come in, 0 to 1.
+    come: f32,
+    place: (u64, usize),
+}
+
+/// What is painted: the pixels and where, and the spot pointed at with what it says.
+struct Painted {
+    image: Arc<RenderImage>,
+    at: Bounds<Pixels>,
+    hitbox: Hitbox,
+    /// Window px for a px of the picture's own.
+    scale: f32,
+    spots: Arc<[Spot]>,
+    lit: Option<Bounds<Pixels>>,
+    tip: Option<AnyElement>,
 }
 
 impl Frame {
-    fn new(key: Key, look: Arc<Look>, shown: Option<(Shape, f32)>) -> Self {
-        Frame { key, look, shown }
+    fn key(&self, room: u32) -> Key {
+        Key {
+            kind: self.kind,
+            code: self.code.clone(),
+            room,
+        }
     }
 }
 
@@ -339,8 +393,9 @@ impl IntoElement for Frame {
 }
 
 impl Element for Frame {
-    type RequestLayoutState = ();
-    type PrepaintState = Option<(Bounds<Pixels>, Arc<RenderImage>)>;
+    /// The width there is, in CSS px, once it was asked for.
+    type RequestLayoutState = Rc<Cell<Option<f32>>>;
+    type PrepaintState = Option<Painted>;
 
     fn id(&self) -> Option<ElementId> {
         None
@@ -355,35 +410,43 @@ impl Element for Frame {
         _: Option<&GlobalElementId>,
         _: Option<&InspectorElementId>,
         window: &mut Window,
-        _: &mut App,
-    ) -> (LayoutId, ()) {
-        let shown = self.shown.clone();
-        let text = self.look.text_px();
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        let given = Rc::new(Cell::new(None));
         let mut style = Style {
             flex_shrink: 0.,
             ..Default::default()
         };
-        if shown.is_none() {
+        if pictures::since(self.kind, &self.code, cx).is_none() {
             style.size = size(relative(1.).into(), relative(1.).into());
+            return (window.request_layout(style, [], cx), given);
         }
-        let id = window.request_measured_layout(style, move |known, available, _, _| {
-            let Some((shape, come)) = &shown else {
-                return size(px(0.), px(0.));
-            };
+        let (key, text, come, room_given) =
+            (self.key(0), self.look.text_px(), self.come, given.clone());
+        let id = window.request_measured_layout(style, move |known, available, _, cx| {
             let zoom = crate::tokens::zoom();
             let room = match known
                 .width
                 .map_or(available.width, AvailableSpace::Definite)
             {
-                AvailableSpace::Definite(w) => f32::from(w) / zoom,
-                AvailableSpace::MaxContent => shape.width,
-                AvailableSpace::MinContent => 0.,
+                AvailableSpace::Definite(w) => Some(f32::from(w) / zoom),
+                _ => None,
             };
-            let scale = pictures::shown_scale(shape, room, text);
+            let of = Key {
+                room: pictures::room_of(key.kind, room.unwrap_or(f32::MAX)),
+                ..key.clone()
+            };
+            let Some(shape) = pictures::shape(&of, cx) else {
+                return size(px(0.), px(0.));
+            };
+            if room.is_some() {
+                room_given.set(room);
+            }
+            let scale = pictures::shown_scale(&shape, room.unwrap_or(shape.width), text);
             let height = PLACE_H + (shape.height * scale - PLACE_H) * come;
             size(cpx(shape.width * scale), cpx(height))
         });
-        (id, ())
+        (id, given)
     }
 
     fn prepaint(
@@ -391,36 +454,64 @@ impl Element for Frame {
         _: Option<&GlobalElementId>,
         _: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
-        _: &mut (),
+        given: &mut Self::RequestLayoutState,
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
         // Beyond the edge of the screen it isn't drawn.
-        if window.content_mask().bounds.intersect(&bounds).is_empty() {
+        let seen = window.content_mask().bounds.intersect(&bounds);
+        if seen.is_empty() {
             return None;
+        }
+        if self.come < 1. {
+            window.request_animation_frame();
         }
         let screen = window.scale_factor();
         let zoom = crate::tokens::zoom();
-        let scale = match &self.shown {
-            Some((shape, come)) => {
-                if *come < 1. {
-                    window.request_animation_frame();
-                }
-                f32::from(bounds.size.width) / (shape.width * zoom)
-            }
-            None => 1.,
-        };
-        let image = pictures::pixels(&self.key, &self.look, scale * zoom * screen, refused, cx)?;
-        let (shape, _) = self.shown.as_ref()?;
+        let room = given.get().unwrap_or(f32::from(bounds.size.width) / zoom);
+        let key = self.key(pictures::room_of(self.kind, room));
+        let shape = pictures::shape(&key, cx);
+        // Window px for a px of its own.
+        let scale = shape
+            .as_ref()
+            .map_or(zoom, |s| f32::from(bounds.size.width) / s.width);
+        let image = pictures::pixels(&key, &self.look, scale * screen, refused, cx)?;
+        let shape = shape?;
         // On whole pixels of the screen, so none is mixed with its neighbour.
         let snap = |v: Pixels| px((f32::from(v) * screen).round() / screen);
         let origin = point(snap(bounds.origin.x), snap(bounds.origin.y));
-        let whole = size(bounds.size.width, cpx(shape.height * scale));
+        let whole = size(bounds.size.width, px(shape.height * scale));
         let drawn = image.size(0).map(|d| px(d.0 as f32 / screen));
         let close = |a: Pixels, b: Pixels| f32::from(a - b).abs() * screen < 2.;
         let exact = close(drawn.width, whole.width) && close(drawn.height, whole.height);
-        let size = if exact { drawn } else { whole };
-        Some((Bounds { origin, size }, image))
+        let at = Bounds {
+            origin,
+            size: if exact { drawn } else { whole },
+        };
+        let over = OVER.get().filter(|(place, _)| *place == self.place);
+        let spot = over.and_then(|(_, i)| shape.spots.get(i));
+        let lit = spot.and_then(|s| match s.at {
+            beekumi_diagrams::Area::Box([x, y, w, h]) => Some(Bounds {
+                origin: origin + point(px(x * scale), px(y * scale)),
+                size: size(px(w * scale), px(h * scale)),
+            }),
+            _ => None,
+        });
+        let tip = spot.map(|s| {
+            let [x, y] = s.at.top();
+            let mut tip = tip(s, origin + point(px(x * scale), px(y * scale)), cx);
+            tip.prepaint_as_root(origin, AvailableSpace::min_size(), window, cx);
+            tip
+        });
+        Some(Painted {
+            image,
+            at,
+            hitbox: window.insert_hitbox(seen, HitboxBehavior::Normal),
+            scale,
+            spots: shape.spots,
+            lit,
+            tip,
+        })
     }
 
     fn paint(
@@ -428,19 +519,104 @@ impl Element for Frame {
         _: Option<&GlobalElementId>,
         _: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
-        _: &mut (),
+        _: &mut Self::RequestLayoutState,
         painted: &mut Self::PrepaintState,
         window: &mut Window,
-        _: &mut App,
+        cx: &mut App,
     ) {
-        let Some((at, image)) = painted.take() else {
+        let Some(painted) = painted.take() else {
             return;
         };
         // While its place grows, the rest of it waits.
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
+            if let Some(lit) = painted.lit {
+                let wash = cx.theme().foreground.opacity(crate::tokens::FILL);
+                let round = Corners::all(cpx(crate::tokens::R1));
+                window.paint_quad(fill(lit, wash).corner_radii(round));
+            }
+            let (at, image) = (painted.at, painted.image);
             let _ = window.paint_image(at, at, Corners::default(), image, 0, false);
         });
+        if let Some(mut tip) = painted.tip {
+            tip.paint(window, cx);
+        }
+        if painted.spots.is_empty() {
+            return;
+        }
+        let (place, view) = (self.place, window.current_view());
+        let (at, scale, spots, hitbox) = (painted.at, painted.scale, painted.spots, painted.hitbox);
+        window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
+            if phase != DispatchPhase::Bubble {
+                return;
+            }
+            let to = (e.position - at.origin).map(|v| f32::from(v) / scale);
+            let on = spots.iter().position(|s| s.at.has(to.x, to.y));
+            let on = on.filter(|_| hitbox.is_hovered(window)).map(|i| (place, i));
+            let was = OVER.get();
+            if on != was && (on.is_some() || was.is_some_and(|(p, _)| p == place)) {
+                OVER.set(on);
+                cx.notify(view);
+            }
+        });
+        window.on_mouse_event(move |_: &MouseExitEvent, _, _, cx| {
+            if OVER.get().is_some_and(|(p, _)| p == place) {
+                OVER.set(None);
+                cx.notify(view);
+            }
+        });
     }
+}
+
+/// A spot's exact values, over what they are of: the number first, then whose it is.
+fn tip(spot: &Spot, over: Point<Pixels>, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    let muted = theme.muted_foreground;
+    let more = spot.rows.len().saturating_sub(TIP_ROWS);
+    let rows = spot.rows.iter().take(TIP_ROWS).map(|row| {
+        div()
+            .flex()
+            .items_center()
+            .gap(cpx(7.))
+            .children(row.colour.map(|c| {
+                let key = div().flex_none().w(cpx(10.)).h(cpx(3.));
+                key.rounded(cpx(2.)).bg(rgb(c.0))
+            }))
+            .child(
+                div()
+                    .flex_none()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(row.value.clone()),
+            )
+            .child(div().truncate().text_color(muted).child(row.name.clone()))
+    });
+    let card = div()
+        .max_w(cpx(280.))
+        .mb(cpx(6.))
+        .px(cpx(10.))
+        .py(cpx(7.))
+        .flex()
+        .flex_col()
+        .gap(cpx(3.))
+        .rounded(crate::tokens::r2())
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.popover)
+        .text_color(theme.popover_foreground)
+        .text_size(cpx(crate::tokens::TEXT_META))
+        .child(div().truncate().text_color(muted).child(spot.title.clone()))
+        .children(rows)
+        .when(more > 0, |d| {
+            d.child(div().text_color(muted).child(format!("+{more}")))
+        });
+    deferred(
+        anchored()
+            .anchor(Anchor::BottomCenter)
+            .position(over)
+            .snap_to_window_with_margin(px(8.))
+            .child(card),
+    )
+    .with_priority(1)
+    .into_any_element()
 }
 
 #[cfg(test)]
@@ -486,6 +662,10 @@ mod tests {
         let begun = of("", "```mermaid", true).unwrap();
         assert!(begun.kind.is_none() && !begun.whole);
         assert!(of("flowch", "```mermaid\nflowch", true).is_some());
+        // Half a tree reads as it is written.
+        let tree = "src/\n├── a.rs\n└── b.rs";
+        assert!(block_of("", tree, &format!("```\n{tree}"), true).is_none());
+        assert!(block_of("", tree, &format!("```\n{tree}\n```"), true).is_some());
         // Not one that is drawn, and ordinary code.
         assert!(of("gitGraph\n commit", "```mermaid\ngitGraph\n commit", true).is_none());
         assert!(block_of("rust", FLOW, &whole, false).is_none());

@@ -22,10 +22,24 @@ pub enum Kind {
     Mindmap,
     Timeline,
     Gantt,
+    /// Bars and lines (`xychart-beta`) and shares (`pie`), of Mermaid's words but drawn here.
+    Chart,
+    Pie,
+    /// Beekumi's own block: a level per line.
+    Pyramid,
+    /// A folder tree typed with characters.
+    Tree,
+}
+
+impl Kind {
+    /// Whether it is laid out for the width there is, instead of being made smaller.
+    pub fn fits(self) -> bool {
+        matches!(self, Kind::Chart | Kind::Pie | Kind::Pyramid)
+    }
 }
 
 /// The first word of a Mermaid source, and what it is.
-const MERMAID: [(&str, Kind); 11] = [
+const MERMAID: [(&str, Kind); 14] = [
     ("flowchart", Kind::Flowchart),
     ("graph", Kind::Flowchart),
     ("sequenceDiagram", Kind::Sequence),
@@ -37,12 +51,20 @@ const MERMAID: [(&str, Kind); 11] = [
     ("mindmap", Kind::Mindmap),
     ("timeline", Kind::Timeline),
     ("gantt", Kind::Gantt),
+    ("xychart-beta", Kind::Chart),
+    ("xychart", Kind::Chart),
+    ("pie", Kind::Pie),
 ];
 
 /// What a code block draws, by its language and first line; None is an ordinary code block.
 pub fn kind_of(lang: &str, code: &str) -> Option<Kind> {
-    if !matches!(lang.to_ascii_lowercase().as_str(), "mermaid" | "mmd") {
-        return None;
+    match lang.to_ascii_lowercase().as_str() {
+        "mermaid" | "mmd" => {}
+        "pyramid" => return Some(Kind::Pyramid),
+        "" | "text" | "txt" | "plaintext" | "tree" | "bash" | "sh" => {
+            return crate::tree::is_tree(code).then_some(Kind::Tree);
+        }
+        _ => return None,
     }
     let first = body(code).find(|l| !l.is_empty() && !l.starts_with("%%"))?;
     let word = first
@@ -82,6 +104,9 @@ pub fn clean(kind: Kind, code: &str) -> Result<String, Refusal> {
         .chars()
         .filter(|c| matches!(c, '\n' | '\t') || !c.is_control())
         .collect();
+    if matches!(kind, Kind::Pyramid | Kind::Tree) {
+        return Ok(code);
+    }
     let mut out = String::with_capacity(code.len());
     let mut directive = false;
     let mut kept = code.lines().peekable();
@@ -126,7 +151,7 @@ fn plain(kind: Kind, line: &str) -> Option<String> {
         Kind::Class => &["style", "classDef", "cssClass", "click", "link", "callback"],
         Kind::Sequence => &["link", "links", "properties", "details"],
         Kind::Gantt => &["click"],
-        Kind::Mindmap | Kind::Timeline => &[],
+        _ => &[],
     };
     if styled.contains(&word) && statement {
         return None;
@@ -191,11 +216,17 @@ mod tests {
             ("%% why\nsequenceDiagram\n", Kind::Sequence),
             ("---\ntitle: x\n---\ngantt", Kind::Gantt),
             ("%%{init: {}}%%\nstateDiagram-v2", Kind::State),
+            ("xychart-beta horizontal\n", Kind::Chart),
+            ("pie title Pets", Kind::Pie),
         ] {
             assert_eq!(kind_of("mermaid", code), Some(kind), "{code}");
         }
         assert_eq!(kind_of("Mermaid", "mindmap\n x"), Some(Kind::Mindmap));
+        assert_eq!(kind_of("pyramid", ""), Some(Kind::Pyramid));
+        let tree = "src/\n├── a.rs\n└── b.rs";
+        assert_eq!(kind_of("", tree), Some(Kind::Tree));
         for (lang, code) in [
+            ("rust", tree),
             ("text", "graph TD"),
             ("", "graph TD"),
             ("mermaid", ""),

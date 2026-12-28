@@ -441,5 +441,9 @@
   "Show source": "Tampilkan sumber",
   "Show picture": "Tampilkan gambar",
   "Too big to draw as a picture": "Terlalu besar untuk digambar",
-  "Couldn't be drawn as a picture": "Tidak bisa digambar"
+  "Couldn't be drawn as a picture": "Tidak bisa digambar",
+  "Chart": "Grafik",
+  "Pie chart": "Diagram lingkaran",
+  "Pyramid": "Piramida",
+  "Folder tree": "Pohon folder"
 }

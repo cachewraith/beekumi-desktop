@@ -399,5 +399,9 @@
   "Show source": "Chat: button on a picture in an answer",
   "Show picture": "Chat: button on a code block that was a picture",
   "Too big to draw as a picture": "Chat: on a diagram shown as code",
-  "Couldn't be drawn as a picture": "Chat: on a diagram shown as code"
+  "Couldn't be drawn as a picture": "Chat: on a diagram shown as code",
+  "Chart": "Chat: name of a picture in an answer",
+  "Pie chart": "Chat: name of a picture in an answer",
+  "Pyramid": "Chat: name of a picture in an answer",
+  "Folder tree": "Chat: name of a picture in an answer"
 }

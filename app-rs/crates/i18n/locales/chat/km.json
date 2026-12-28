@@ -441,5 +441,9 @@
   "Show source": "បង្ហាញកូដដើម",
   "Show picture": "បង្ហាញរូបភាព",
   "Too big to draw as a picture": "ធំពេកមិនអាចគូរជារូបភាពបាន",
-  "Couldn't be drawn as a picture": "មិនអាចគូរជារូបភាពបានទេ"
+  "Couldn't be drawn as a picture": "មិនអាចគូរជារូបភាពបានទេ",
+  "Chart": "គំនូសតាង",
+  "Pie chart": "គំនូសតាងរង្វង់",
+  "Pyramid": "ពីរ៉ាមីត",
+  "Folder tree": "មែកធាងថត"
 }

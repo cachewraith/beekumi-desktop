@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::fonts::Fonts;
-use crate::{Drawn, Refusal, Request};
+use crate::{Drawn, Kit, Refusal, Request};
 
 /// The hidden command: `beekumi diagram-draw`.
 pub const CHILD_ARG: &str = "diagram-draw";
@@ -28,21 +28,20 @@ const STACK: usize = 16 * 1024 * 1024;
 #[cfg(unix)]
 const MEMORY: u64 = 1024 * 1024 * 1024;
 
-/// All the child does: nothing of the app is started. `fonts`: the app's own, `Geist` and
-/// `JetBrains Mono`. Ends the process with what this returns.
-pub fn child_main(fonts: &'static [&'static [u8]]) -> i32 {
+/// All the child does: nothing of the app is started. Ends the process with what this returns.
+pub fn child_main(kit: Kit) -> i32 {
     limit_self();
     // The same stack on every system: Windows gives a main thread 1 MB.
     std::thread::Builder::new()
         .stack_size(STACK)
-        .spawn(move || serve(fonts))
+        .spawn(move || serve(kit))
         .ok()
         .and_then(|serving| serving.join().ok())
         .unwrap_or(1)
 }
 
-fn serve(fonts: &[&'static [u8]]) -> i32 {
-    let fonts = Arc::new(Fonts::new(fonts));
+fn serve(kit: Kit) -> i32 {
+    let fonts = Arc::new(Fonts::new(kit.fonts));
     let (mut input, mut output) = (io::stdin().lock(), io::stdout().lock());
     // The app ends a child that is too slow. If the app is gone, nobody would.
     let (busy, watched) = mpsc::channel::<bool>();
@@ -60,7 +59,7 @@ fn serve(fonts: &[&'static [u8]]) -> i32 {
         let _ = busy.send(true);
         let drawn = match serde_json::from_slice::<Request>(&sent) {
             Ok(request) => {
-                let draw = || crate::draw(&request, &fonts);
+                let draw = || crate::draw(&request, &fonts, kit.icon);
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(draw))
                     .unwrap_or(Err(Refusal::Wrong))
             }

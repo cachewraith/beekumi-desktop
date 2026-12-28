@@ -40,6 +40,14 @@ pub(crate) fn look() -> Look {
     }
 }
 
+fn no_icon(_: &str, _: bool) -> Option<Art> {
+    Some(Art {
+        body: r##"<linearGradient id="a"><stop offset="0"/></linearGradient><path fill="url(#a)" d="M0 0h16v16z"/>"##,
+        view: [0., 0., 16., 16.],
+        lines: false,
+    })
+}
+
 fn request(kind: Kind, code: &str, want: Want) -> Request {
     Request {
         kind,
@@ -101,7 +109,7 @@ const GOOD: [(Kind, &str, &[&str]); 9] = [
 fn every_kind_becomes_a_picture_with_its_words() {
     for (kind, code, words) in GOOD {
         assert_eq!(kind_of("mermaid", code), Some(kind));
-        let drawn = draw(&request(kind, code, Want::Pixels(1.5)), fonts())
+        let drawn = draw(&request(kind, code, Want::Pixels(1.5)), fonts(), no_icon)
             .unwrap_or_else(|e| panic!("{kind:?}: {e:?}"));
         for word in words {
             assert!(
@@ -122,12 +130,17 @@ fn every_kind_becomes_a_picture_with_its_words() {
 
 #[test]
 fn a_saved_picture_has_its_canvas_and_can_be_read_again() {
-    let png = draw(&request(Kind::Flowchart, FLOW, Want::Png(2.)), fonts()).unwrap();
+    let png = draw(
+        &request(Kind::Flowchart, FLOW, Want::Png(2.)),
+        fonts(),
+        no_icon,
+    )
+    .unwrap();
     assert!(png.bytes.starts_with(b"\x89PNG"));
     let pixels = resvg::tiny_skia::Pixmap::decode_png(&png.bytes).unwrap();
     let corner = pixels.pixel(0, 0).unwrap();
     assert_eq!((corner.red(), corner.alpha()), (0x11, 255));
-    let svg = draw(&request(Kind::Flowchart, FLOW, Want::Svg), fonts()).unwrap();
+    let svg = draw(&request(Kind::Flowchart, FLOW, Want::Svg), fonts(), no_icon).unwrap();
     let svg = String::from_utf8(svg.bytes).unwrap();
     assert!(svg.contains("#111111") && svg.contains("Signed in?"));
     check::safe(&svg).unwrap();
@@ -169,7 +182,11 @@ fn wrong_and_huge_sources_are_refused_quickly() {
         ("nested", nested, true),
     ] {
         let start = Instant::now();
-        let drawn = draw(&request(Kind::Flowchart, &code, Want::Pixels(1.)), fonts());
+        let drawn = draw(
+            &request(Kind::Flowchart, &code, Want::Pixels(1.)),
+            fonts(),
+            no_icon,
+        );
         assert!(fine || drawn.is_err(), "{what} was drawn");
         assert!(
             start.elapsed() < Duration::from_secs(20),
@@ -194,7 +211,7 @@ fn nothing_in_a_picture_opens_loads_or_runs() {
     let mut drawn = 0;
     for code in evil {
         // Refusing it is as good as drawing it without.
-        let Ok(svg) = draw(&request(Kind::Flowchart, code, Want::Svg), fonts()) else {
+        let Ok(svg) = draw(&request(Kind::Flowchart, code, Want::Svg), fonts(), no_icon) else {
             continue;
         };
         drawn += 1;
@@ -248,5 +265,104 @@ fn an_agent_is_told_of_every_kind_in_a_line_any_shell_takes() {
     }
     // What the Windows guard refuses in an argument.
     assert!(!TOLD.contains(['&', '|', '<', '>', '^', '%', '"', '\n']));
-    assert!(TOLD.len() < 400, "{}", TOLD.len());
+    assert!(TOLD.len() < 450, "{}", TOLD.len());
+}
+
+const TREE: &str = "app/\n├── src/\n│   ├── main.rs  # starts it\n│   └── lib.rs\n└── Cargo.toml";
+const BARS: &str = "xychart-beta\n title \"Sales\"\n x-axis [jan, feb, mar]\n y-axis \"Euro\"\n bar \"2025\" [5000, 6250.5, 7000]\n line \"2026\" [6000, 7100, -300]";
+const PIE: &str = "pie title Pets\n \"Dogs\" : 386\n \"Cats & co\" : 85\n \"Rats\" : 15";
+const PYRAMID: &str = "End to end | few, slow\nIntegration\nUnit tests | many, fast, and close to the code they are about";
+
+/// A picture of ours at every width a chat has: inside its edges, with its words.
+#[test]
+fn charts_pyramids_and_trees_fit_the_room_there_is() {
+    for (lang, code, words) in [
+        (
+            "mermaid",
+            BARS,
+            vec!["Sales", "Euro", "2025", "2026", "mar"],
+        ),
+        ("mermaid", PIE, vec!["Pets", "Cats & co", "17.5%"]),
+        (
+            "pyramid",
+            PYRAMID,
+            vec!["End to end", "Integration", "few, slow"],
+        ),
+        ("", TREE, vec!["src/", "main.rs", "starts it"]),
+    ] {
+        let kind = kind_of(lang, code).unwrap();
+        for room in [240, 360, 720] {
+            for text in [110, 170] {
+                let mut request = request(kind, code, Want::Pixels(1.));
+                (request.room, request.look.text) = (room, text);
+                let drawn = draw(&request, fonts(), no_icon).unwrap();
+                let what = format!("{kind:?} at {room}, text {text}");
+                for word in &words {
+                    assert!(
+                        drawn.words.contains(word),
+                        "{what}: {word} in {}",
+                        drawn.words
+                    );
+                }
+                assert!(drawn.smallest >= 11., "{what}: {}", drawn.smallest);
+                assert!(
+                    !kind.fits() || drawn.width <= room as f32 + 1.,
+                    "{what}: {}",
+                    drawn.width
+                );
+                // Nothing touches its left and right edge, where it would be cut.
+                let (w, h) = drawn.pixels;
+                let inked =
+                    |x: u32| (0..h).any(|y| drawn.bytes[((y * w + x) * 4 + 3) as usize] > 60);
+                assert!(!inked(w - 1), "{what}: cut at the right");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_chart_says_its_exact_values_under_the_pointer() {
+    let bars = draw(
+        &request(Kind::Chart, BARS, Want::Pixels(1.)),
+        fonts(),
+        no_icon,
+    )
+    .unwrap();
+    assert_eq!(bars.spots.len(), 3);
+    let feb = &bars.spots[1];
+    let said: Vec<_> = feb
+        .rows
+        .iter()
+        .map(|r| (r.value.as_str(), r.name.as_str()))
+        .collect();
+    assert_eq!(
+        (feb.title.as_str(), said),
+        ("feb", vec![("6,250.5", "2025"), ("7,100", "2026")])
+    );
+    let pie = draw(&request(Kind::Pie, PIE, Want::Pixels(1.)), fonts(), no_icon).unwrap();
+    // Each slice, and its line beside the ring.
+    assert_eq!(pie.spots.len(), 6);
+    let [x, y] = pie.spots[0].at.top();
+    let hit = pie.spots.iter().find(|s| s.at.has(x, y)).unwrap();
+    assert_eq!(hit.rows[0].value, "386");
+    // The smallest of many are together, and none is lost.
+    let many = (1..=9).fold(String::from("pie\n"), |s, i| {
+        s + &format!("\"n{i}\" : {i}\n")
+    });
+    let many = draw(
+        &request(Kind::Pie, &many, Want::Pixels(1.)),
+        fonts(),
+        no_icon,
+    )
+    .unwrap();
+    let rest = many.spots.iter().find(|s| s.title == "+4").unwrap();
+    assert_eq!(rest.rows.len(), 4);
+}
+
+#[test]
+fn words_in_our_own_pictures_are_only_words() {
+    let evil = "<script>alert(1)</script> | <a href=\"https://evil.example\">x</a>&#x41;";
+    let svg = draw(&request(Kind::Pyramid, evil, Want::Svg), fonts(), no_icon).unwrap();
+    let svg = String::from_utf8(svg.bytes).unwrap();
+    assert!(svg.contains("&lt;script&gt;") && !svg.contains("<script") && !svg.contains("<a "));
 }
