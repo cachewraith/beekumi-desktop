@@ -310,5 +310,12 @@
   "In a git worktree, on {branch}": "Changes panel, Tasks: tooltip of “On a new branch”",
   "{done} of {all} done": "Changes panel, Tasks: how much of an issue’s checklist is done",
   "This repository has issues turned off on GitHub.": "Changes panel, Tasks: error",
-  "No chat yet": "Changes panel, Tasks: heading over the issues without a chat, under “In a chat”"
+  "No chat yet": "Changes panel, Tasks: heading over the issues without a chat, under “In a chat”",
+  "All repositories": "Changes panel, a folder with several repositories: the choice that shows them all",
+  "Which repository?": "Changes panel, a folder with several repositories: over the list to choose one from",
+  "can’t be read": "Changes panel, a folder with several repositories: beside a repository's name, in place of its branch",
+  "{branch} in {repo}": "Changes panel, a folder with several repositories: a branch in the questions of push and pull",
+  "Commit to {repo}": "Changes panel, a folder with several repositories: button",
+  "Commit to {repo} ({n})": "Changes panel, a folder with several repositories: button, {n} is how many files",
+  "Create in {repo}": "Changes panel, a folder with several repositories: button that creates the pull request"
 }

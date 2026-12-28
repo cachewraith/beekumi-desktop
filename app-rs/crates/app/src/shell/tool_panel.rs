@@ -129,6 +129,11 @@ fn saved<'a>(ws: &'a Workspace, key: &str) -> Option<&'a Value> {
     ws.extra.get(KEY)?.get(key)
 }
 
+/// The repository its panel shows, of those in the folder (#308); None: all of them.
+pub(super) fn shown_repo(ws: &Workspace) -> Option<String> {
+    Some(saved(ws, "repo")?.as_str()?.to_string())
+}
+
 fn save(ws: &mut Workspace, key: &str, value: Value) {
     let all = ws.extra.entry(KEY.to_string()).or_insert_with(|| json!({}));
     if !all.is_object() {
@@ -483,6 +488,16 @@ impl Shell {
         self.update(cx, |c| {
             if let Some(w) = c.workspaces.iter_mut().find(|w| w.id == ws) {
                 save(w, "tab", name.into());
+            }
+        });
+    }
+
+    /// The panel shows another repository of the folder `pane` is on: its project remembers it.
+    pub(crate) fn keep_repo(&mut self, pane: &str, repo: Option<String>, cx: &mut Context<Self>) {
+        self.update(cx, |c| {
+            let on = |w: &&mut Workspace| w.panes.iter().any(|p| p.id == pane);
+            if let Some(w) = c.workspaces.iter_mut().find(on) {
+                save(w, "repo", repo.into());
             }
         });
     }

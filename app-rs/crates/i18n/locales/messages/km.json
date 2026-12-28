@@ -599,5 +599,8 @@
   "Couldn't start the speech model: {e}": "មិនអាចចាប់ផ្តើមម៉ូដែលសំឡេងបានទេ៖ {e}",
   "Couldn't turn the speech into text: {e}": "មិនអាចប្តូរសំឡេងទៅជាអក្សរបានទេ៖ {e}",
   "Windows doesn’t allow <>:\"|?* in a name.": "Windows មិនអនុញ្ញាត <>:\"|?* ក្នុងឈ្មោះទេ។",
-  "{cli} is not signed in for this account. Use Login on the Accounts page, then Restart in this chat's menu.": "{cli} មិនទាន់ចូលគណនីនេះទេ។ ប្រើ «ចូលគណនី» នៅទំព័រគណនី រួច «ចាប់ផ្តើមឡើងវិញ» ក្នុងម៉ឺនុយនៃការជជែកនេះ។"
+  "{cli} is not signed in for this account. Use Login on the Accounts page, then Restart in this chat's menu.": "{cli} មិនទាន់ចូលគណនីនេះទេ។ ប្រើ «ចូលគណនី» នៅទំព័រគណនី រួច «ចាប់ផ្តើមឡើងវិញ» ក្នុងម៉ឺនុយនៃការជជែកនេះ។",
+  "Its git settings can’t be read safely.": "ការកំណត់ git របស់វាមិនអាចអានដោយសុវត្ថិភាពបានទេ។",
+  "Its files are in another folder: {folder}": "ឯកសាររបស់វានៅក្នុងថតផ្សេង៖ {folder}",
+  "git took longer than {secs} seconds.": "git ប្រើពេលលើសពី {secs} វិនាទី។"
 }

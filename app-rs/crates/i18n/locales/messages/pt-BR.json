@@ -603,5 +603,8 @@
   "Couldn't start the speech model: {e}": "Não foi possível iniciar o modelo de voz: {e}",
   "Couldn't turn the speech into text: {e}": "Não foi possível transformar a fala em texto: {e}",
   "Windows doesn’t allow <>:\"|?* in a name.": "O Windows não permite <>:\"|?* em um nome.",
-  "{cli} is not signed in for this account. Use Login on the Accounts page, then Restart in this chat's menu.": "{cli} não está conectado nesta conta. Use Login na página Contas e depois Reiniciar no menu deste chat."
+  "{cli} is not signed in for this account. Use Login on the Accounts page, then Restart in this chat's menu.": "{cli} não está conectado nesta conta. Use Login na página Contas e depois Reiniciar no menu deste chat.",
+  "Its git settings can’t be read safely.": "As configurações do git dele não podem ser lidas com segurança.",
+  "Its files are in another folder: {folder}": "Os arquivos dele estão em outra pasta: {folder}",
+  "git took longer than {secs} seconds.": "O git demorou mais de {secs} segundos."
 }

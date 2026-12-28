@@ -77,15 +77,39 @@ fn confirm_text(what: Act, branch: &str, changed: usize) -> String {
 }
 
 /// The commit button's words.
-fn commit_label(busy: bool, files: Option<usize>, changed: usize) -> String {
+fn commit_label(busy: bool, files: Option<usize>, changed: usize, repo: Option<&str>) -> String {
     if busy {
         return t!("Committing\u{2026}").into();
+    }
+    if let Some(repo) = repo.map(short_name) {
+        return match files.unwrap_or(changed) {
+            0 => t!("Commit to {repo}", repo = repo),
+            n => t!("Commit to {repo} ({n})", repo = repo, n = n),
+        };
     }
     match files {
         Some(n) => tn!(n, "Commit {n} file", "Commit {n} files"),
         None if changed > 0 => t!("Commit all ({changed})", changed = changed),
         None => t!("Commit all").into(),
     }
+}
+
+/// The branch a question is about, in the repository it names when there are others.
+fn branch_of(branch: &str, repo: Option<&str>) -> String {
+    match repo {
+        Some(repo) => t!("{branch} in {repo}", branch = branch, repo = repo),
+        None => branch.to_string(),
+    }
+}
+
+/// A repository's name in a button: a long one ends in \u{2026}, its question has it whole.
+fn short_name(name: &str) -> String {
+    const MOST: usize = 24;
+    if name.chars().count() <= MOST {
+        return name.to_string();
+    }
+    let start: String = name.chars().take(MOST - 1).collect();
+    format!("{start}\u{2026}")
 }
 
 /// Pull requests made here, by folder and branch (`pr-known.ts`), for View pull request.
@@ -223,6 +247,11 @@ pub struct Footer {
     copied: bool,
     /// A commit went through: the box empties at the next frame (it needs the window).
     clear_message: bool,
+    /// The repository of several the message is for, and what was typed for the others (#308).
+    message_for: Option<PathBuf>,
+    kept: HashMap<PathBuf, String>,
+    /// Moves with every reset: an answer that comes after one is not for what shows now.
+    epoch: u64,
 }
 
 impl Footer {
@@ -256,6 +285,9 @@ impl Footer {
                 made: None,
                 copied: false,
                 clear_message: false,
+                message_for: None,
+                kept: HashMap::new(),
+                epoch: 0,
             },
             vec![sub],
         )
@@ -270,6 +302,7 @@ impl Footer {
         self.drafts.reset();
         self.note = None;
         self.made = None;
+        self.epoch += 1;
         let _ = cx;
     }
 
@@ -293,7 +326,7 @@ impl ChangesPanel {
         let commits = matches!(what, Act::Commit | Act::Both);
         if commits
             && (message.is_empty()
-                || self.status.changed == 0
+                || self.act_status().changed == 0
                 || files.as_ref().is_some_and(Vec::is_empty))
         {
             return;
@@ -304,7 +337,9 @@ impl ChangesPanel {
         self.foot.asking = None;
         self.foot.busy = Some(what);
         self.foot.result = None;
-        let cwd: PathBuf = self.cwd.clone();
+        let cwd: PathBuf = self.act_dir().to_path_buf();
+        let (repo, epoch) = (self.act_name().map(String::from), self.foot.epoch);
+        let home = self.act_at().map(|at| at.dir.clone());
         cx.spawn(async move |this, cx| {
             let r = cx
                 .background_spawn(async move {
@@ -331,18 +366,23 @@ impl ChangesPanel {
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                this.foot.busy = None;
-                this.foot.note = None;
-                this.foot.result = Some(match r {
+                let late = this.foot.epoch != epoch;
+                if !late {
+                    this.foot.busy = None;
+                    this.foot.note = None;
+                }
+                let (ok, said) = match r {
                     Ok(Done::Open(url)) => {
                         cx.open_url(&url);
                         (true, t!("Opened in your browser").into())
                     }
                     Ok(done) => {
-                        if commits {
+                        if commits && this.foot.message_for == home {
                             this.foot.placeholder_for = None;
                             this.foot.clear_message = true;
                             this.foot.drafts.committed();
+                        } else if let Some(home) = home.filter(|_| commits) {
+                            this.foot.kept.remove(&home);
                         }
                         let (ok, out) = match done {
                             Done::NotPushed(e) => (false, t!("Committed, not pushed: {e}", e = e)),
@@ -359,7 +399,13 @@ impl ChangesPanel {
                         )
                     }
                     Err(e) => (false, e),
+                };
+                // Another repository shows by now: say whose it is.
+                this.foot.result = Some(match repo.filter(|_| late) {
+                    Some(repo) => (ok, format!("{repo}: {said}")),
+                    None => (ok, said),
                 });
+                this.read_repos(cx);
                 this.refresh(cx);
                 // The top bar's Git button (branch · changed · ahead) at once, not next poll.
                 if what != Act::Pr {
@@ -380,7 +426,7 @@ impl ChangesPanel {
         self.foot.result = None;
         self.foot.made = None;
         self.foot.busy = Some(Act::Pr);
-        let cwd = self.cwd.clone();
+        let (cwd, epoch) = (self.act_dir().to_path_buf(), self.foot.epoch);
         let handle = window.window_handle();
         cx.spawn(async move |this, cx| {
             let r = cx
@@ -388,6 +434,9 @@ impl ChangesPanel {
                 .await;
             let _ = handle.update(cx, |_, window, cx| {
                 let _ = this.update(cx, |this, cx| {
+                    if this.foot.epoch != epoch {
+                        return;
+                    }
                     this.foot.busy = None;
                     match r {
                         Err(e) => this.foot.result = Some((false, e)),
@@ -471,7 +520,8 @@ impl ChangesPanel {
         self.foot.drafts.stop(DraftKind::Pr);
         self.foot.busy = Some(Act::Pr);
         self.foot.result = None;
-        let cwd = self.cwd.clone();
+        let cwd = self.act_dir().to_path_buf();
+        let (repo, epoch) = (self.act_name().map(String::from), self.foot.epoch);
         cx.spawn(async move |this, cx| {
             let key_cwd = cwd.clone();
             let r = cx
@@ -480,6 +530,18 @@ impl ChangesPanel {
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
+                // Another repository shows by now: say whose it is.
+                if let Some(repo) = repo.filter(|_| this.foot.epoch != epoch) {
+                    let (ok, said) = match r {
+                        Ok(c) => {
+                            made_pr(&key_cwd, &branch, &c.url);
+                            (true, c.url)
+                        }
+                        Err(e) => (false, e),
+                    };
+                    this.foot.result = Some((ok, format!("{repo}: {said}")));
+                    return cx.notify();
+                }
                 this.foot.busy = None;
                 match r {
                     Err(e) => this.foot.result = Some((false, e)),
@@ -508,9 +570,23 @@ impl ChangesPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let changed = self.status.changed;
+        let changed = self.act_status().changed;
         let busy = self.foot.busy;
-        let branch = self.status.branch.clone();
+        let branch = self.act_status().branch.clone();
+        let repo = self.act_name().map(String::from);
+        let home = self.act_at().map(|at| at.dir.clone());
+        // Another repository of the folder: a message belongs to the one it was typed for.
+        if home != self.foot.message_for {
+            let typed = self.foot.message.read(cx).value().to_string();
+            let before = std::mem::replace(&mut self.foot.message_for, home.clone());
+            if !std::mem::take(&mut self.foot.clear_message) {
+                self.foot.kept.insert(before.unwrap_or_default(), typed);
+            }
+            let kept = self.foot.kept.remove(&home.unwrap_or_default());
+            self.foot.message.update(cx, |s, cx| {
+                s.set_value(kept.unwrap_or_default(), window, cx)
+            });
+        }
         let files = self.commit_list();
         let can_commit = changed > 0 && files.as_ref().is_none_or(|f| !f.is_empty());
         // The placeholder says whether there is anything to commit; a commit empties the box.
@@ -537,7 +613,7 @@ impl ChangesPanel {
             known()
                 .lock()
                 .unwrap()
-                .get(&known_key(&self.cwd, b))
+                .get(&known_key(self.act_dir(), b))
                 .cloned()
         });
         // The Pull request tab only offers to make one.
@@ -574,6 +650,10 @@ impl ChangesPanel {
                 .is_some_and(|b| f.draft.bases.iter().any(|x| *x == b.as_ref()));
             let can = title_ok && base_ok && busy.is_none();
             let is_draft = f.is_draft;
+            let create_label = match &repo {
+                Some(repo) => t!("Create in {repo}", repo = short_name(repo)),
+                None => t!("Create").into(),
+            };
             ft = ft.child(
                 div()
                     .id("dp-pr")
@@ -650,9 +730,9 @@ impl ChangesPanel {
                                 ui::btn(
                                     "dp-pr-create",
                                     if busy == Some(Act::Pr) {
-                                        t!("Creating\u{2026}")
+                                        t!("Creating\u{2026}").to_string()
                                     } else {
-                                        t!("Create")
+                                        create_label.clone()
                                     },
                                     Btn::Pri,
                                     can,
@@ -672,7 +752,8 @@ impl ChangesPanel {
                     text.push('\n');
                 }
             }
-            text.push_str(&confirm_text(asking, &branch, changed));
+            let of = branch_of(&branch, repo.as_deref());
+            text.push_str(&confirm_text(asking, &of, changed));
             let label = match asking {
                 Act::Push => t!("Push"),
                 Act::Both => t!("Commit and push"),
@@ -705,9 +786,11 @@ impl ChangesPanel {
         } else {
             let has_branch = branch.is_some() && busy.is_none();
             let commit_ok = can_commit && !message.is_empty() && busy.is_none();
-            let s = &self.status;
+            let s = self.act_status();
             let (ahead, behind) = (s.ahead, s.behind);
-            let confirm_push = self.prefs.confirm_push;
+            // With others to mistake it for, the question that names it always comes.
+            let named = repo.is_some();
+            let confirm_push = self.prefs.confirm_push || named;
             let tip = |text: String| {
                 let text = SharedString::from(text);
                 move |window: &mut Window, cx: &mut App| {
@@ -747,6 +830,7 @@ impl ChangesPanel {
                                     busy == Some(Act::Commit),
                                     files.as_ref().map(Vec::len),
                                     changed,
+                                    repo.as_deref(),
                                 ),
                                 Btn::Pri,
                                 commit_ok,
@@ -799,7 +883,7 @@ impl ChangesPanel {
                             .tooltip(tip(pull_tip))
                             .when(has_branch, |d| {
                                 d.on_click(cx.listener(move |this, _, _, cx| {
-                                    if changed > 0 {
+                                    if changed > 0 || named {
                                         this.foot.asking = Some(Act::Pull);
                                         cx.notify();
                                     } else {
@@ -951,8 +1035,8 @@ impl ChangesPanel {
 #[cfg(test)]
 mod tests {
     use super::{
-        commit_label, confirm_text, gh_note, known, known_key, known_pr, made_pr, pr_number_of,
-        remember_pr, Act, PrState,
+        branch_of, commit_label, confirm_text, gh_note, known, known_key, known_pr, made_pr,
+        pr_number_of, remember_pr, short_name, Act, PrState,
     };
     use beekumi_git::GhState;
 
@@ -1001,11 +1085,12 @@ mod tests {
 
     #[test]
     fn the_buttons_and_confirms_say_what_happens() {
-        assert_eq!(commit_label(false, None, 3), "Commit all (3)");
-        assert_eq!(commit_label(false, None, 0), "Commit all");
-        assert_eq!(commit_label(false, Some(1), 3), "Commit 1 file");
-        assert_eq!(commit_label(false, Some(2), 3), "Commit 2 files");
-        assert_eq!(commit_label(true, Some(2), 3), "Committing\u{2026}");
+        let label = |busy, files, changed| commit_label(busy, files, changed, None);
+        assert_eq!(label(false, None, 3), "Commit all (3)");
+        assert_eq!(label(false, None, 0), "Commit all");
+        assert_eq!(label(false, Some(1), 3), "Commit 1 file");
+        assert_eq!(label(false, Some(2), 3), "Commit 2 files");
+        assert_eq!(label(true, Some(2), 3), "Committing\u{2026}");
         assert_eq!(
             confirm_text(Act::Push, "main", 0),
             "Push main to its remote?"
@@ -1016,5 +1101,21 @@ mod tests {
         );
         assert!(confirm_text(Act::Pull, "main", 1).starts_with("1 uncommitted change in"));
         assert!(gh_note(GhState::Ready).is_none());
+    }
+
+    #[test]
+    fn with_several_repositories_the_one_acted_on_is_named() {
+        let label = |files, changed| commit_label(false, files, changed, Some("api"));
+        assert_eq!(label(None, 3), "Commit to api (3)");
+        assert_eq!(label(Some(1), 3), "Commit to api (1)");
+        assert_eq!(label(None, 0), "Commit to api");
+        assert_eq!(
+            confirm_text(Act::Push, &branch_of("main", Some("api")), 0),
+            "Push main in api to its remote?"
+        );
+        assert_eq!(branch_of("main", None), "main");
+        assert_eq!(short_name("api"), "api");
+        let long = short_name("a-very-long-repository-name-indeed");
+        assert_eq!(long, "a-very-long-repository-\u{2026}");
     }
 }

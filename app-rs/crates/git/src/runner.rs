@@ -39,6 +39,8 @@ pub struct GitError {
     pub stderr: String,
     pub stdout: String,
     pub overflowed: bool,
+    /// Stopped for taking longer than its limit.
+    pub timed_out: bool,
 }
 
 impl GitError {
@@ -106,6 +108,9 @@ pub struct GitCli {
     pub env: Vec<(String, String)>,
     /// The program run: `git`, or `gh` for pull requests (pr.rs); found on PATH (`env`'s, if set).
     pub program: String,
+    /// For a repository only looked at (`found.rs`, which fills it): what keeps its own config
+    /// from starting programs, put before every command. Empty for the user's git as it is.
+    pub careful: Vec<String>,
 }
 
 impl Default for GitCli {
@@ -116,6 +121,7 @@ impl Default for GitCli {
             slow_timeout: Duration::from_secs(180),
             max_buffer: 8 * 1024 * 1024,
             env: Vec::new(),
+            careful: Vec::new(),
         }
     }
 }
@@ -129,8 +135,12 @@ type Buf = Arc<Mutex<Vec<u8>>>;
 impl GitRunner for GitCli {
     fn run(&self, args: &[&str], cwd: &Path, slow: bool) -> Result<String, GitError> {
         let mut cmd = Command::new(&self.program);
-        cmd.args(args)
-            .current_dir(cwd)
+        if self.careful.is_empty() {
+            cmd.args(args);
+        } else {
+            cmd.args(crate::found::with_care(&self.careful, args));
+        }
+        cmd.current_dir(cwd)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -200,6 +210,7 @@ impl GitRunner for GitCli {
                 stderr,
                 stdout,
                 overflowed: true,
+                timed_out: false,
             });
         }
         let message = match status {
@@ -221,6 +232,7 @@ impl GitRunner for GitCli {
             stderr,
             stdout,
             overflowed: false,
+            timed_out: status.is_none(),
         })
     }
 }

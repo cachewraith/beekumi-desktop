@@ -241,6 +241,7 @@ impl Shell {
             remote: ws.machine_id.is_some(),
             status: self.pane_status(&pane.id).unwrap_or_default().to_string(),
             scopes: ws.task_scopes.clone(),
+            repo: super::tool_panel::shown_repo(ws),
         }
     }
 

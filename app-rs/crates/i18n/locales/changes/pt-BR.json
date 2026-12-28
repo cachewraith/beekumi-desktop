@@ -331,5 +331,12 @@
   "In a git worktree, on {branch}": "Em um git worktree, em {branch}",
   "{done} of {all} done": "{done} de {all} concluídos",
   "This repository has issues turned off on GitHub.": "As issues deste repositório estão desativadas no GitHub.",
-  "No chat yet": "Ainda sem chat"
+  "No chat yet": "Ainda sem chat",
+  "All repositories": "Todos os repositórios",
+  "Which repository?": "Qual repositório?",
+  "can’t be read": "não pode ser lido",
+  "{branch} in {repo}": "{branch} em {repo}",
+  "Commit to {repo}": "Commit em {repo}",
+  "Commit to {repo} ({n})": "Commit em {repo} ({n})",
+  "Create in {repo}": "Criar em {repo}"
 }

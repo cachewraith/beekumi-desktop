@@ -473,6 +473,7 @@ impl ChangesPanel {
             prompt: prompt(t),
             link: t.row.link(),
             branch: on_branch.then(|| branch(&t.row)),
+            dir: self.found().map(|at| at.dir.clone()),
         };
         let (source, key) = (t.row.source, t.row.key.clone());
         self.tasks.starting = Some(Starting {

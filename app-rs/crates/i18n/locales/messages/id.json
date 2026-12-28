@@ -599,5 +599,8 @@
   "Couldn't start the speech model: {e}": "Tidak bisa memulai model suara: {e}",
   "Couldn't turn the speech into text: {e}": "Tidak bisa mengubah ucapan menjadi teks: {e}",
   "Windows doesn’t allow <>:\"|?* in a name.": "Windows tidak mengizinkan <>:\"|?* dalam nama.",
-  "{cli} is not signed in for this account. Use Login on the Accounts page, then Restart in this chat's menu.": "{cli} belum masuk untuk akun ini. Gunakan Login di halaman Akun, lalu Mulai ulang di menu chat ini."
+  "{cli} is not signed in for this account. Use Login on the Accounts page, then Restart in this chat's menu.": "{cli} belum masuk untuk akun ini. Gunakan Login di halaman Akun, lalu Mulai ulang di menu chat ini.",
+  "Its git settings can’t be read safely.": "Pengaturan git-nya tidak bisa dibaca dengan aman.",
+  "Its files are in another folder: {folder}": "File-nya ada di folder lain: {folder}",
+  "git took longer than {secs} seconds.": "git berjalan lebih dari {secs} detik."
 }

@@ -22,6 +22,7 @@ mod footer;
 pub(crate) use footer::known_pr;
 mod history;
 mod merge;
+pub(crate) mod repos;
 mod review;
 pub(crate) use review::gh;
 pub(crate) mod rows;
@@ -41,7 +42,7 @@ use gpui_kit::*;
 
 use beekumi_git::comments::{track, Comment, Track};
 use beekumi_git::{
-    branch_diff, git_diff, git_show, git_status, parse_patch, turn_diff, GitChange, GitCli,
+    branch_diff, git_diff, git_show, git_status, parse_patch, turn_diff, Found, GitChange, GitCli,
     GitDiff, GitStatus, Unavailable,
 };
 
@@ -49,6 +50,7 @@ use crate::shell::Shell;
 use diff::{
     file_card, file_views, push_card, totals, FileView, ListKind, Plain, Row, RowKind, Src,
 };
+use repos::{changes_from_outside, from_outside, look_inside, track_in, Reader, Repos};
 use ui::{z, Pal};
 
 /// `DIFF_POLL_MS`: how often an open panel looks for new edits.
@@ -77,6 +79,8 @@ pub struct PaneInfo {
     pub status: String,
     /// Its project's Linear team and Jira projects (Tasks).
     pub scopes: Vec<beekumi_core::task_link::TaskScope>,
+    /// The repository its project's panel shows, of those in the folder (#308).
+    pub repo: Option<String>,
 }
 
 /// The panel's options from Settings (`usePref`).
@@ -206,9 +210,26 @@ const NOTE_NO_TURN: u8 = 2;
 const NOTE_NO_BRANCH: u8 = 3;
 const NOTE_NO_COMMIT: u8 = 4;
 
+/// What to read, and how.
+struct Look {
+    folder: PathBuf,
+    cwd: PathBuf,
+    /// The repository chosen of those in the folder, and the git it is read with.
+    at: Option<Found>,
+    reader: Reader,
+    /// All of them are shown: there is no one repository to read.
+    all: bool,
+    remote: bool,
+    prefs: Prefs,
+    comments: Vec<Comment>,
+}
+
 /// The status and diff of a folder, read off the UI thread.
 struct Snap {
+    folder: PathBuf,
     cwd: PathBuf,
+    /// The repositories in the folder, when it is none itself.
+    found: Option<Vec<Found>>,
     status: GitStatus,
     diff: Option<Result<GitDiff, String>>,
     files: Vec<FileView>,
@@ -216,21 +237,50 @@ struct Snap {
     tracks: HashMap<String, Track>,
 }
 
-fn snapshot(cwd: &Path, ignore_ws: bool, collapsed: bool, comments: &[Comment]) -> Snap {
-    let git = GitCli::default();
-    let status = git_status(&git, cwd);
-    let diff = status.repo.then(|| git_diff(&git, cwd, ignore_ws));
-    let files = match &diff {
-        Some(Ok(d)) => file_views(parse_patch(&d.patch), ListKind::Uncommitted, collapsed),
-        _ => vec![],
+fn snapshot(look: Look) -> Snap {
+    let mut snap = Snap {
+        found: None,
+        status: GitStatus::default(),
+        diff: None,
+        files: vec![],
+        tracks: HashMap::new(),
+        folder: look.folder,
+        cwd: look.cwd,
     };
-    Snap {
-        tracks: track(&git, cwd, comments),
-        cwd: cwd.to_path_buf(),
-        status,
-        diff,
-        files,
+    let inside = look.all || look.at.is_some();
+    if inside {
+        snap.found = look_inside(&snap.folder);
     }
+    if look.all {
+        return snap;
+    }
+    let (cwd, at) = (&snap.cwd, look.at.as_ref());
+    let git = match look.reader.git() {
+        Ok(git) => git,
+        Err(why) => {
+            snap.status.repo = true;
+            snap.diff = Some(Err(why));
+            return snap;
+        }
+    };
+    snap.status = git_status(&git, cwd);
+    if !snap.status.repo && !inside && !look.remote {
+        snap.found = look_inside(&snap.folder);
+    }
+    snap.diff = (snap.status.repo).then(|| git_diff(&git, cwd, look.prefs.ignore_ws));
+    if let Some(Ok(d)) = &mut snap.diff {
+        let collapsed = look.prefs.collapsed;
+        let files = file_views(parse_patch(&d.patch), ListKind::Uncommitted, collapsed);
+        snap.files = from_outside(at, files);
+        if let Some(at) = at {
+            changes_from_outside(at, &mut d.changes);
+        }
+    }
+    snap.tracks = match at {
+        Some(at) => track_in(&git, at, &look.comments),
+        None => track(&git, cwd, &look.comments),
+    };
+    snap
 }
 
 /// A discard deletes the file when the last commit does not have it.
@@ -250,7 +300,11 @@ pub fn now_ms() -> i64 {
 }
 
 pub struct ChangesPanel {
+    /// The pane's folder.
+    folder: PathBuf,
+    /// Where git runs: the folder, or the repository in it that is shown (`repos.rs`).
     cwd: PathBuf,
+    repos: Repos,
     /// In a tab of its own (#291): the diff only. The commit box stays in the tool panel.
     own_tab: bool,
     /// On screen: a tab behind another one doesn't ask git.
@@ -338,22 +392,20 @@ impl ChangesPanel {
         let (foot, foot_subs) = footer::Footer::new(window, cx);
         let (tasks, tasks_subs) = tasks::Tasks::new(window, cx);
         let poll = cx.spawn(async move |this, cx| loop {
-            let Ok((seen, cwd, prefs, comments)) = this.update(cx, |this, _| {
-                let comments = this.comments.to_track();
-                (this.seen, this.cwd.clone(), this.prefs, comments)
+            let Ok((seen, look)) = this.update(cx, |this, cx| {
+                if this.seen && this.repos_due() {
+                    this.read_repos(cx);
+                }
+                (this.seen, this.look())
             }) else {
                 break;
             };
-            let rest = Duration::from_millis(prefs.poll_ms);
+            let rest = Duration::from_millis(look.prefs.poll_ms);
             if !seen {
                 cx.background_executor().timer(rest).await;
                 continue;
             }
-            let snap = cx
-                .background_spawn(async move {
-                    snapshot(&cwd, prefs.ignore_ws, prefs.collapsed, &comments)
-                })
-                .await;
+            let snap = cx.background_spawn(async move { snapshot(look) }).await;
             if this.update(cx, |this, cx| this.apply(snap, cx)).is_err() {
                 break;
             }
@@ -361,7 +413,9 @@ impl ChangesPanel {
         });
         let comments = comments::Comments::new(&cwd, cx);
         ChangesPanel {
+            folder: cwd.clone(),
             cwd,
+            repos: Repos::default(),
             own_tab: false,
             seen: true,
             go_to: None,
@@ -401,8 +455,22 @@ impl ChangesPanel {
         }
     }
 
+    /// The pane's folder.
     pub fn cwd(&self) -> &Path {
-        &self.cwd
+        &self.folder
+    }
+
+    fn look(&self) -> Look {
+        Look {
+            folder: self.folder.clone(),
+            cwd: self.cwd.clone(),
+            at: self.found().cloned(),
+            reader: self.reader(),
+            all: self.repos.all(),
+            remote: self.pane.as_ref().is_some_and(|p| p.remote),
+            prefs: self.prefs,
+            comments: self.comments.to_track(),
+        }
     }
 
     /// The shell's focused pane and the panel's options, every frame; only a change does work.
@@ -426,16 +494,25 @@ impl ChangesPanel {
         if !self.followed || pane != self.pane {
             let moved = match (&self.pane, &pane) {
                 (Some(a), Some(b)) => a.id != b.id || a.dir != b.dir,
-                (None, Some(b)) => self.followed || b.dir != self.cwd,
+                (None, Some(b)) => self.followed || b.dir != self.folder,
                 (_, None) => self.followed && self.pane.is_some(),
             };
             self.followed = true;
             // Another chat of the same folder: its issues are the same ones.
             let same_folder = matches!((&self.pane, &pane), (Some(a), Some(b))
                 if a.dir == b.dir && a.remote == b.remote);
+            // A turn started or ended: the repositories in the folder may have changed with it.
+            let turned = matches!((&self.pane, &pane), (Some(a), Some(b)) if a.status != b.status);
+            let was = (self.cwd.clone(), self.repos.all());
             if let Some(p) = &pane {
-                self.cwd = p.dir.clone();
+                if p.dir != self.folder {
+                    self.folder = p.dir.clone();
+                    self.repos = Repos::default();
+                }
+                self.repos.pick = p.repo.clone();
+                self.place();
             }
+            let moved = moved || was != (self.cwd.clone(), self.repos.all());
             if moved {
                 self.reset(cx);
                 if !same_folder {
@@ -443,6 +520,9 @@ impl ChangesPanel {
                 }
             }
             self.pane = pane;
+            if turned || moved {
+                self.read_repos(cx);
+            }
             if moved {
                 self.refresh(cx);
             } else {
@@ -479,7 +559,7 @@ impl ChangesPanel {
         self.hist = history::History::new();
         self.review.reset();
         self.foot.reset(cx);
-        self.comments.open(&self.cwd, cx);
+        self.comments.open(&self.folder, self.found().cloned(), cx);
     }
 
     fn touch(&mut self) {
@@ -493,21 +573,19 @@ impl ChangesPanel {
     /// Reads the status and diff now (Refresh, another pane, a commit), not at the next poll.
     fn refresh(&mut self, cx: &mut Context<Self>) {
         self.refreshing = true;
-        let (cwd, prefs) = (self.cwd.clone(), self.prefs);
-        let comments = self.comments.to_track();
+        let look = self.look();
         cx.spawn(async move |this, cx| {
-            let snap = cx
-                .background_spawn(async move {
-                    snapshot(&cwd, prefs.ignore_ws, prefs.collapsed, &comments)
-                })
-                .await;
+            let snap = cx.background_spawn(async move { snapshot(look) }).await;
             let _ = this.update(cx, |this, cx| this.apply(snap, cx));
         })
         .detach();
     }
 
     fn apply(&mut self, snap: Snap, cx: &mut Context<Self>) {
-        if snap.cwd != self.cwd {
+        if snap.cwd != self.cwd || snap.folder != self.folder {
+            return;
+        }
+        if self.take_found(snap.found, cx) {
             return;
         }
         self.poll_files(cx);
@@ -576,10 +654,14 @@ impl ChangesPanel {
     /// out: nothing to commit, rather than everything.
     fn commit_list(&self) -> Option<Vec<String>> {
         let changes = self.changes();
+        let at = self.act_at();
         let picked: Vec<String> = changes
             .iter()
             .filter(|c| !self.left_out.contains(&c.path))
-            .map(|c| c.path.clone())
+            .filter_map(|c| match at {
+                Some(at) => at.inner(&c.path).map(String::from),
+                None => Some(c.path.clone()),
+            })
             .collect();
         if self.left_out.is_empty() || (!changes.is_empty() && picked.len() == changes.len()) {
             None
@@ -616,6 +698,13 @@ impl ChangesPanel {
         );
         let (cwd, plain) = (self.cwd.clone(), self.prefs.ignore_ws);
         let collapsed = self.prefs.collapsed;
+        let (reader, at) = (self.reader(), self.found().cloned());
+        let views = move |patch: &str| {
+            from_outside(
+                at.as_ref(),
+                file_views(parse_patch(patch), ListKind::Source, collapsed),
+            )
+        };
         let key;
         let job: Box<dyn FnOnce() -> Result<SourceData, String> + Send> = match self.source {
             Source::Uncommitted => return,
@@ -625,11 +714,10 @@ impl ChangesPanel {
                 };
                 key = format!("{base}:commit:{}", p.sha);
                 Box::new(move || {
-                    let s = git_show(&GitCli::default(), &cwd, &p.sha)?;
-                    let files = parse_patch(&s.patch);
+                    let s = git_show(&reader.git()?, &cwd, &p.sha)?;
                     Ok(SourceData {
                         what: format!("{} \u{b7} {}", p.sha.get(..7).unwrap_or(&p.sha), p.subject),
-                        files: file_views(files, ListKind::Source, collapsed),
+                        files: views(&s.patch),
                         truncated: s.truncated,
                     })
                 })
@@ -637,10 +725,10 @@ impl ChangesPanel {
             Source::Branch => {
                 key = format!("{base}:branch");
                 Box::new(move || {
-                    let d = branch_diff(&GitCli::default(), &cwd, plain)?;
+                    let d = branch_diff(&reader.git()?, &cwd, plain)?;
                     Ok(SourceData {
                         what: t!("Since {base}, committed and uncommitted", base = d.base),
-                        files: file_views(parse_patch(&d.patch), ListKind::Source, collapsed),
+                        files: views(&d.patch),
                         truncated: d.truncated,
                     })
                 })
@@ -653,17 +741,16 @@ impl ChangesPanel {
                     .unwrap_or_default();
                 key = format!("{base}:turn:{pane}:{state}");
                 Box::new(move || {
-                    let d =
-                        turn_diff(&GitCli::default(), &cwd, &pane, plain).map_err(|e| match e {
-                            Unavailable::NotGit => {
-                                t!("This folder isn\u{2019}t a git repository.").to_string()
-                            }
-                            Unavailable::Missing => t!(
-                                "No turn of this chat has a checkpoint yet: send a message first."
-                            )
-                            .to_string(),
-                            Unavailable::Failed(e) => e,
-                        })?;
+                    let d = turn_diff(&reader.git()?, &cwd, &pane, plain).map_err(|e| match e {
+                        Unavailable::NotGit => {
+                            t!("This folder isn\u{2019}t a git repository.").to_string()
+                        }
+                        Unavailable::Missing => {
+                            t!("No turn of this chat has a checkpoint yet: send a message first.")
+                                .to_string()
+                        }
+                        Unavailable::Failed(e) => e,
+                    })?;
                     let at =
                         d.at.and_then(|s| {
                             use chrono::TimeZone;
@@ -680,7 +767,7 @@ impl ChangesPanel {
                                 String::new()
                             }
                         ),
-                        files: file_views(parse_patch(&d.patch), ListKind::Source, collapsed),
+                        files: views(&d.patch),
                         truncated: d.truncated,
                     })
                 })
@@ -774,6 +861,7 @@ impl ChangesPanel {
     fn bump(&mut self, cx: &mut Context<Self>) {
         self.nonce += 1;
         self.tasks.forget_error();
+        self.read_repos(cx);
         self.refresh(cx);
         self.touch();
         cx.notify();
@@ -890,11 +978,12 @@ impl ChangesPanel {
             return;
         };
         d.busy = true;
-        let (cwd, path, stamp) = (
-            self.cwd.clone(),
-            d.change.path.clone(),
-            d.change.stamp.clone(),
-        );
+        let (path, stamp) = (d.change.path.clone(), d.change.stamp.clone());
+        // In the repository the file is in, by its path there.
+        let (cwd, path) = match self.repos.home_of(&path) {
+            Some((at, inner)) => (at.dir.clone(), inner.to_string()),
+            None => (self.cwd.clone(), path),
+        };
         cx.spawn(async move |this, cx| {
             let r = cx
                 .background_spawn(async move {
@@ -906,6 +995,7 @@ impl ChangesPanel {
                     Ok(_) => {
                         this.discard = None;
                         this.nonce += 1;
+                        this.read_repos(cx);
                         this.refresh(cx);
                     }
                     Err(e) => {
@@ -1054,12 +1144,16 @@ impl Render for ChangesPanel {
         self.rebuild();
         let p = ui::pal(cx);
         let repo = self.pane.is_some() || !self.followed;
-        let shows_repo = repo && (!self.loaded || self.status.repo);
+        let which = repo && self.repos.all();
+        let shows_repo = repo && !which && (!self.loaded || self.status.repo);
+        let line = repo.then(|| self.repo_line(&p, cx)).flatten();
         let bar = shows_repo.then(|| self.bar(&p, cx)).flatten();
         let body = if let Some(files) = self.files_body(&p, window, cx) {
             files
         } else if repo && self.tab == Tab::Tasks {
             self.tasks_body(&p, window, cx)
+        } else if which {
+            self.ask_repo(&p, cx)
         } else if !shows_repo || self.tab == Tab::Changes {
             self.changes_body(&p, cx)
         } else {
@@ -1112,6 +1206,7 @@ impl Render for ChangesPanel {
                     cx.listener(|this, _, window, cx| this.choose_done(window, cx)),
                 )
             })
+            .children(line)
             .children(bar)
             .child(crate::motion::animate(
                 div()
@@ -1208,7 +1303,7 @@ impl ChangesPanel {
     /// The folder as the pane followed has it.
     fn folder(&self) -> String {
         let own = self.pane.as_ref().map(|p| p.cwd.clone());
-        own.unwrap_or_else(|| self.cwd.display().to_string())
+        own.unwrap_or_else(|| self.folder.display().to_string())
     }
 
     /// Not committed / Last turn / Branch / One commit.
@@ -1256,15 +1351,16 @@ impl ChangesPanel {
             (!self.followed).then(|| PaneInfo {
                 id: String::new(),
                 title: self
-                    .cwd
+                    .folder
                     .file_name()
                     .map(|n| n.to_string_lossy().into_owned())
                     .unwrap_or_default(),
-                cwd: self.cwd.display().to_string(),
-                dir: self.cwd.clone(),
+                cwd: self.folder.display().to_string(),
+                dir: self.folder.clone(),
                 remote: false,
                 status: String::new(),
                 scopes: vec![],
+                repo: None,
             })
         }) else {
             return note(t!("Focus a pane to see its changes.").into());

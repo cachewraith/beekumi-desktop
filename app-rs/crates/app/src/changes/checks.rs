@@ -51,7 +51,7 @@ impl ChangesPanel {
         cx: &mut Context<Self>,
     ) {
         let h = HandOver {
-            folder: self.cwd.display().to_string(),
+            folder: self.folder.display().to_string(),
             pane: None,
             text,
         };

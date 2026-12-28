@@ -591,5 +591,8 @@
   "Couldn't start the speech model: {e}": "Voice typing: error or notice",
   "Couldn't turn the speech into text: {e}": "Voice typing: error or notice",
   "Windows doesn’t allow <>:\"|?* in a name.": "Files",
-  "{cli} is not signed in for this account. Use Login on the Accounts page, then Restart in this chat's menu.": "Chat messages"
+  "{cli} is not signed in for this account. Use Login on the Accounts page, then Restart in this chat's menu.": "Chat messages",
+  "Its git settings can’t be read safely.": "Git messages: why a repository inside the folder isn't shown",
+  "Its files are in another folder: {folder}": "Git messages: why a repository inside the folder isn't shown",
+  "git took longer than {secs} seconds.": "Git messages: why a repository inside the folder isn't shown"
 }
