@@ -353,8 +353,8 @@ impl IntoElement for Frame {
 }
 
 impl Element for Frame {
-    /// The width there is, in CSS px, once it was asked for.
-    type RequestLayoutState = Rc<Cell<Option<f32>>>;
+    /// The width there is, once it was asked for, and the picture's own in it, in CSS px.
+    type RequestLayoutState = Rc<Cell<Option<(f32, f32)>>>;
     type PrepaintState = Option<Painted>;
 
     fn id(&self) -> Option<ElementId> {
@@ -389,7 +389,9 @@ impl Element for Frame {
                 .width
                 .map_or(available.width, AvailableSpace::Definite)
             {
-                AvailableSpace::Definite(w) => Some(f32::from(w) / zoom),
+                AvailableSpace::Definite(w) => {
+                    Some(pictures::room_asked(room_given.get(), f32::from(w) / zoom))
+                }
                 _ => None,
             };
             let of = Key {
@@ -399,10 +401,10 @@ impl Element for Frame {
             let Some(shape) = pictures::shape(&of, cx) else {
                 return size(px(0.), px(0.));
             };
-            if room.is_some() {
-                room_given.set(room);
-            }
             let scale = pictures::shown_scale(&shape, room.unwrap_or(shape.width), text);
+            if let Some(room) = room {
+                room_given.set(Some((room, shape.width * scale)));
+            }
             let height = PLACE_H + (shape.height * scale - PLACE_H) * come;
             size(cpx(shape.width * scale), cpx(height))
         });
@@ -428,19 +430,22 @@ impl Element for Frame {
         }
         let screen = window.scale_factor();
         let zoom = crate::tokens::zoom();
-        let room = given.get().unwrap_or(f32::from(bounds.size.width) / zoom);
+        let room = given
+            .get()
+            .map_or(f32::from(bounds.size.width) / zoom, |(room, _)| room);
         let key = self.key(pictures::room_of(self.kind, room));
         let shape = pictures::shape(&key, cx);
         // Window px for a px of its own.
-        let scale = shape
-            .as_ref()
-            .map_or(zoom, |s| f32::from(bounds.size.width) / s.width);
+        let wide = f32::from(bounds.size.width) / zoom;
+        let scale = shape.as_ref().map_or(zoom, |s| {
+            pictures::scale_in(s, wide, room, self.look.text_px()) * zoom
+        });
         let image = pictures::pixels(&key, &self.look, scale * screen, refused, cx)?;
         let shape = shape?;
         // On whole pixels of the screen, so none is mixed with its neighbour.
         let snap = |v: Pixels| px((f32::from(v) * screen).round() / screen);
         let origin = point(snap(bounds.origin.x), snap(bounds.origin.y));
-        let whole = size(bounds.size.width, px(shape.height * scale));
+        let whole = size(px(shape.width * scale), px(shape.height * scale));
         let drawn = image.size(0).map(|d| px(d.0 as f32 / screen));
         let close = |a: Pixels, b: Pixels| f32::from(a - b).abs() * screen < 2.;
         let exact = close(drawn.width, whole.width) && close(drawn.height, whole.height);

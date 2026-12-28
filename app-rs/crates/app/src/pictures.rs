@@ -46,6 +46,14 @@ pub fn room_of(kind: Kind, width: f32) -> u32 {
     }
 }
 
+/// The room meant by a layout that asks how high the picture is in `width`. It asks once for the
+/// column, and then again with the width it was told (`last`: that room, and the answer): that is
+/// the same room, not a narrower one with a picture of another height.
+pub fn room_asked(last: Option<(f32, f32)>, width: f32) -> f32 {
+    last.filter(|(_, own)| (own - width).abs() < 0.5)
+        .map_or(width, |(room, _)| room)
+}
+
 /// What its pixels depend on besides: the look, and the pixels for a CSS px (f32 bits).
 #[derive(Clone, PartialEq)]
 struct Sheet {
@@ -161,6 +169,12 @@ pub fn shown_scale(shape: &Shape, room: f32, text: f32) -> f32 {
     } else {
         fits
     }
+}
+
+/// How it is shown in a place `wide` wide that was measured for `room`: the place can be stretched
+/// to the whole column, and a picture that grew with it would lose its foot.
+pub fn scale_in(shape: &Shape, wide: f32, room: f32, text: f32) -> f32 {
+    shown_scale(shape, room, text).min(wide / shape.width)
 }
 
 /// The theme as a picture's look.
@@ -410,6 +424,13 @@ mod tests {
         // Text that is small to begin with grows.
         assert_eq!(shown_scale(&shape(300., 10.), 700., 14.), 1.1);
         assert_eq!(shown_scale(&shape(1400., 0.), 700., 14.), 0.5);
+        // Asked again with the picture's own width, the room stays the column's.
+        assert_eq!(room_asked(None, 398.), 398.);
+        assert_eq!(room_asked(Some((734., 361.)), 398.), 398.);
+        assert_eq!(room_asked(Some((398., 364.)), 364.), 398.);
+        // A place wider than the picture doesn't make it bigger.
+        assert_eq!(scale_in(&shape(480., 13.), 560., 560., 14.), 1.);
+        assert_eq!(scale_in(&shape(480., 13.), 240., 560., 14.), 0.5);
     }
 
     #[test]
