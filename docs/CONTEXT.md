@@ -72,7 +72,7 @@ In `app-rs/crates/`:
 - `git`: status, diff, worktrees, checkpoints, PRs, review threads, comments on lines, drafts, events through gh; `files`: rules of the Files tab
 - `tasks`: Linear/Jira; `secrets`: named tokens in the keyring, else a 0600 file; `schedule`: jobs, also started by events (`events/`)
 - `team`: a team's board (ADR 0009), run by `shell/coordinator.rs`; `bots`: Telegram, Slack; `computer`: computer use (ADR 0010, own test display)
-- `icons`: colour icons, own project icons (outside files are read by `child.rs`, its own process); `themes`, `usage`, `mods`, `remote` (ssh), `cloud` (account), `relay` (web access; `src/testdata/ts-*.json` pin the web app's format), `voice`,
+- `diagrams`: pictures in answers, drawn in its own process (#309); `icons`: colour icons, own project icons (outside files are read by `child.rs`, its own process); `themes`, `usage`, `mods`, `remote` (ssh), `cloud` (account), `relay` (web access; `src/testdata/ts-*.json` pin the web app's format), `voice`,
   `docs` (PDF/DOCX), `process` (starts background programs), `pe-imports` (Windows package check)
 
 Elsewhere:
@@ -142,6 +142,9 @@ Elsewhere:
 - Never `Xvfb -displayfd` (it took over a running Xwayland's socket): `xvfb-run -a`, or `-n <own number>` when several run at once (`-a` can share one). There, first `xrandr --output screen --off` (else the pointer
   stops at x=1279) and unset `DBUS_SESSION_BUS_ADDRESS` (else file dialogs open on the real screen).
 - GPUI answers "how wide do you want to be" with a text's last layout: in a box as wide as its text, no `min_w_0` right around a text view (it is tried at 0 first), and draw it through `chat_view/fitted.rs` (#304).
+- `ChangesPanel.folder` is the pane's folder, `cwd` where git runs; on All, paths start with the repository's name. Found repositories: `careful` git only. Live Gitea test: `GITEA_URL`, `GITEA_TOKEN`, `cargo test -p beekumi-tasks -- --ignored`, a throwaway server.
+- What changes the grid's width over several frames is stepped before `grid()` and holds terminal resizes. `window.refresh()` does nothing while drawing: `page::redraw_soon`.
+- A measured element is asked again with its own width: keep the first room (`pictures::room_asked`). `BEEKUMI_CHAT_SCRIPT` works in debug builds only.
 - `beekumi icon-render` stays first in `main()`. Parse agents' Markdown with `chat::sent::tree` (the crate can panic or overflow the stack).
 - Sidebar motion reads `beat::phase()`: never `with_animation` there (60 fps for the whole window). State `motion` keeps is the app's: two
   windows with one key fight over it and draw non-stop, so key it with `motion::in_view`. `in_window` brings the window to the front.
@@ -152,5 +155,5 @@ Elsewhere:
   that test. Before pushing such changes to main: `gh workflow run gpui.yml --ref <branch>` and wait for green.
 
 ## Current focus
-- v2.22.0 (2026-12-27) is the last release (#300–#303). What nobody has tried yet, and what is left, is in TODO → Now and Next.
+- #304–#310 are on `feat/issues-304-310-20261228`, waiting for the owner. v2.22.0 (2026-12-27) is the last release. What nobody has tried yet, and what is left, is in TODO → Now and Next.
 - #287 waits for fluent speakers (km, pt-BR, id); #291 for a real Mac and Windows PC.
