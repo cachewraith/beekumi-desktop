@@ -146,9 +146,10 @@ impl ChatView {
         }
     }
 
-    /// Once a frame, before the box is built: heads for folded or open.
+    /// Once a frame, before the box is built: heads for folded or open. In a layout that just
+    /// changed it is there at once (#310); it moves when only the focus does.
     pub(super) fn step_box(&mut self, folded: bool, window: &mut Window) {
-        let fresh = self.came_back;
+        let still = self.came_back || std::mem::take(&mut self.relaid);
         let (now, to) = (Instant::now(), if folded { 0. } else { 1. });
         let dur = crate::motion::ms(BOX_MS).unwrap_or_default();
         // The chips' lists go with their chips, moving or not.
@@ -158,7 +159,7 @@ impl ChatView {
             self.x.close_later();
         }
         let tween = match self.box_fold.tween {
-            Some(mut t) if !fresh && !dur.is_zero() => {
+            Some(mut t) if !still && !dur.is_zero() => {
                 t.aim(to, now, dur);
                 t
             }

@@ -271,7 +271,7 @@ impl EventListener for Listener {
 static TIMING: LazyLock<bool> =
     LazyLock::new(|| std::env::var("BEEKUMI_TERM_TIMING").is_ok_and(|v| v == "1"));
 static EPOCH: LazyLock<Instant> = LazyLock::new(Instant::now);
-/// A divider of the pane grid is being dragged (#209).
+/// A divider of the pane grid is being dragged (#209), or the sidebar folds beside it.
 static HOLD: AtomicBool = AtomicBool::new(false);
 /// Pty resizes sent, for `shell/bench.rs`.
 static RESIZES: AtomicU64 = AtomicU64::new(0);
@@ -280,8 +280,8 @@ pub fn resizes_sent() -> u64 {
     RESIZES.load(Ordering::Relaxed)
 }
 
-/// While a divider is dragged, terminals keep drawing at their grid size (clipped or padded) and
-/// resize the grid and the pty once, on the first frame after it is let go.
+/// While a divider is dragged or the sidebar folds, terminals keep drawing at their grid size (clipped or padded) and
+/// resize the grid and the pty once, on the first frame after that.
 pub fn hold_resizes(on: bool) {
     HOLD.store(on, Ordering::Relaxed);
 }
@@ -1259,7 +1259,7 @@ impl TerminalView {
             f32::from(cell_width).round() as u16,
             f32::from(line_height) as u16,
         );
-        // A dragged divider resizes nothing (a reflow of the whole scrollback and a pty resize
+        // A dragged divider or a folding sidebar resizes nothing (a reflow of the whole scrollback and a pty resize
         // per frame); a pane that never started waits to start at its final size.
         let held = HOLD.load(Ordering::Relaxed);
         if (cols, rows) != self.size && !held {

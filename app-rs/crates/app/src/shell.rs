@@ -734,8 +734,8 @@ impl Shell {
         }
         self.subscribe_chat(&view, pane_id.clone(), window, cx);
         self.chats.insert(pane.id.clone(), view.clone());
-        let ctx = self.first_ctx(&pane_id, beekumi_usage::now_ms());
-        view.update(cx, |v, cx| v.set_first_ctx(ctx, cx));
+        // Its account, branch and rows are there in its first frame (#310).
+        self.refresh_chat_later(cx);
         self.show_task_link(&pane.id, cx);
         self.show_computer_line(&pane.id, cx);
         view
@@ -3133,24 +3133,25 @@ impl Shell {
             return;
         }
         if let Some(pane_id) = self.focused.clone() {
-            // A new pane has no view until it is drawn: it is focused on the frame after. Until
-            // then no pane has the keyboard: the one that had it would be the focused one again.
-            // A terminal is made here instead, so what is typed at once reaches it (#296).
+            // At once: what is typed right after reaches it, and its first frame has the caret
+            // (#296, #310). A terminal is made here also behind a page.
             let cli = (self.pane_by_id(&pane_id).map(|(_, p)| p.clone()))
                 .filter(|p| p.view == PaneView::Terminal);
             if let Some(pane) = cli {
-                let view = self.terminal(&pane, cx);
-                window.focus(&view.focus_handle(cx), cx);
+                self.terminal(&pane, cx);
+            }
+            let has_view = self.terminals.contains_key(&pane_id)
+                || self.chats.contains_key(&pane_id)
+                || self.tab_not_drawn(&pane_id).is_some();
+            if has_view {
+                self.focus_pane_view(&pane_id, window, cx);
                 return cx.notify();
             }
-            let drawn = self.terminals.contains_key(&pane_id) || self.chats.contains_key(&pane_id);
-            if !drawn {
-                window.blur(cx);
-            }
-            cx.on_next_frame(window, move |this, window, cx| {
-                if drawn {
-                    return this.focus_pane_view(&pane_id, window, cx);
-                }
+            // A file, a diff or a chat behind a page has no view until it is drawn: it is
+            // focused on the frame after. Until then no pane has the keyboard: the one that had
+            // it would be the focused one again.
+            window.blur(cx);
+            cx.on_next_frame(window, move |_, window, cx| {
                 cx.notify();
                 cx.on_next_frame(window, move |this, window, cx| {
                     this.focus_pane_view(&pane_id, window, cx)
@@ -4255,7 +4256,13 @@ impl Shell {
         !page && !pane_ids(shown_layout(ws.layout.as_ref(), &ids).as_ref()).is_empty()
     }
 
-    fn grid(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    /// `list`: what the sidebar's list takes beside it, and whether that is on its way.
+    fn grid(
+        &mut self,
+        list: (Pixels, bool),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         // React keeps the grid mounted under a page: its chats start (and run) behind it.
         self.start_hidden_chats(window, cx);
         if let Some(view) = &self.settings_view {
@@ -4301,11 +4308,15 @@ impl Shell {
         // Every pane is at its final box in this very frame (#310).
         let alone = zoomed.as_ref().map(|p| p.id.as_str());
         let gap = self.pane_gap(window, cx);
-        let (room, taken) = (window.viewport_size(), self.panel_takes(window, cx));
+        let (room, taken) = (
+            window.viewport_size(),
+            list.0 + self.panel_takes(window, cx),
+        );
         self.grid.lay(layout.as_ref(), alone, gap, room, taken);
         self.lay_tabs(layout.as_ref(), alone);
-        // Terminals keep their size under a dragged divider and resize once when it is let go.
-        let held = self.drag.is_some() || self.drawer_drag.is_some();
+        // Terminals keep their size under a dragged divider and beside a folding sidebar (it
+        // folds for the sixth pane), and resize once when that is over.
+        let held = self.drag.is_some() || self.drawer_drag.is_some() || list.1;
         crate::terminal::hold_resizes(held);
         let looks = (crate::terminal::looks(cx), held);
         self.terms_as_drawn = self.terms_looks.as_ref() == Some(&looks);
@@ -5123,6 +5134,7 @@ impl Shell {
             // A pane you aren't using (in a grid, not the focused one): its empty box is one row.
             let idle = self.focused.as_deref() != Some(pane.id.as_str())
                 && self.solo_pane().as_deref() != Some(pane.id.as_str());
+            let moved = self.grid.moved();
             let room = self.pane_room(&pane.id, cx).map(|r| {
                 let bar = tabs::BAR * self.zoom_scale();
                 let under = self.drawer_takes(pane, f32::from(r.height));
@@ -5131,7 +5143,7 @@ impl Shell {
             view.update(cx, |v, cx| {
                 v.set_idle_pane(idle, cx);
                 if let Some(room) = room {
-                    v.set_room(room);
+                    v.set_room(room, moved);
                 }
             });
             let as_drawn = self.chats_as_drawn && self.terms_as_drawn;
@@ -5453,7 +5465,8 @@ impl Render for Shell {
         let strip = self.frame_strip(window, cx);
         let top_row = self.top_row(window, cx);
         let update_bar = self.live_bars(window, cx);
-        let grid = self.grid(window, cx);
+        let list = self.step_list(window);
+        let grid = self.grid(list, window, cx);
         // A page (Settings, Usage, Running…) rises in as it opens (`refresh-rise`, 180ms
         // ui-ease, 4px); the panes don't move.
         let view = self.side_view();

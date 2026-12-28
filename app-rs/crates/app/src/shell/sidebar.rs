@@ -83,6 +83,8 @@ pub(super) struct SidebarState {
     /// Folding or unfolding: when it started, and the widths it goes between (`.side`'s
     /// `transition: width 120ms cubic-bezier(0.2, 0, 0, 1)`).
     slide: Option<(std::time::Instant, f32, f32)>,
+    /// The list's width this frame (CSS px).
+    list_w: f32,
     /// Whether it was folded last frame, to notice a toggle.
     was_collapsed: Option<bool>,
     menu: Option<Menu>,
@@ -118,6 +120,35 @@ pub(super) struct SidebarState {
     phase: beat::Phase,
     /// The whole sidebar (`aside.side`), for F6.
     area: Option<FocusHandle>,
+}
+
+impl SidebarState {
+    /// This frame's width of the list: a fold starts in the frame that shows it folded. With
+    /// motion off it is instant.
+    fn step(&mut self, narrow: bool, collapsed: bool, width: f32) {
+        let target = if collapsed { 0. } else { width };
+        let toggled = self.was_collapsed.is_some_and(|was| was != collapsed);
+        self.was_collapsed = Some(collapsed);
+        if toggled && !narrow && crate::motion::ms(SIDE_T).is_some() {
+            let from = match self.slide {
+                Some((at, a, b)) => a + (b - a) * slide_t(at),
+                None => width - target,
+            };
+            self.slide = Some((std::time::Instant::now(), from, target));
+        }
+        let now = self.slide.and_then(|(at, a, b)| {
+            let t = slide_t(at);
+            (t < 1.).then_some(a + (b - a) * t)
+        });
+        if now.is_none() {
+            self.slide = None;
+        }
+        self.list_w = now.unwrap_or(target);
+    }
+
+    fn sliding(&self) -> bool {
+        self.slide.is_some()
+    }
 }
 
 struct Menu {
@@ -907,6 +938,24 @@ impl Shell {
         self.open_new_pane(window, cx);
     }
 
+    /// Whether the window is too narrow for the list, whether it is folded (then too), and the
+    /// width it has open.
+    fn list_wants(&self, window: &Window) -> (bool, bool, f32) {
+        let s = &self.config().settings;
+        let narrow = f32::from(window.viewport_size().width) / self.zoom_scale() < NARROW_PX;
+        let width = self.sidebar.drag_width.unwrap_or(s.sidebar_width as f32);
+        (narrow, narrow || s.sidebar_collapsed, width)
+    }
+
+    /// Once a frame, before the panes beside it are laid out: the width the list takes from
+    /// them, in window px, and whether it is folding. Terminals wait for the end of that.
+    pub(super) fn step_list(&mut self, window: &Window) -> (Pixels, bool) {
+        let (narrow, collapsed, width) = self.list_wants(window);
+        self.sidebar.step(narrow, collapsed, width);
+        let taken = px(self.sidebar.list_w * self.zoom_scale());
+        (taken, self.sidebar.sliding())
+    }
+
     /// The sidebar, its resize edge, the narrow window's drawer and its menus and dialogs.
     pub(super) fn render_sidebar(
         &mut self,
@@ -932,40 +981,15 @@ impl Shell {
         let p = pal(cx);
         let zoom = self.config().settings.ui_zoom as f32;
         let viewport = window.viewport_size();
-        let narrow = f32::from(viewport.width) / zoom < NARROW_PX;
+        let (narrow, collapsed, width) = self.list_wants(window);
         if !narrow {
             self.sidebar.drawer = false;
         }
-        let collapsed = narrow || self.config().settings.sidebar_collapsed;
-        let width = self
-            .sidebar
-            .drag_width
-            .unwrap_or(self.config().settings.sidebar_width as f32);
         // Folding moves the edge while the list, kept at its full width, fades and slides 12px
-        // under it; what is beside it never reflows twice. With motion off it is instant.
-        let target = if collapsed { 0. } else { width };
-        let toggled = self
-            .sidebar
-            .was_collapsed
-            .is_some_and(|was| was != collapsed);
-        self.sidebar.was_collapsed = Some(collapsed);
-        if toggled && !narrow && crate::motion::ms(SIDE_T).is_some() {
-            let from = match self.sidebar.slide {
-                Some((at, a, b)) => a + (b - a) * slide_t(at),
-                None => width - target,
-            };
-            self.sidebar.slide = Some((std::time::Instant::now(), from, target));
-        }
-        let sliding = self.sidebar.slide.and_then(|(at, a, b)| {
-            let t = slide_t(at);
-            (t < 1.).then_some(a + (b - a) * t)
-        });
-        if sliding.is_none() {
-            self.sidebar.slide = None;
-        }
-        let list_w = sliding.unwrap_or(target);
+        // under it.
+        let (list_w, sliding) = (self.sidebar.list_w, self.sidebar.sliding());
         let list = (list_w > 0.).then(|| {
-            if sliding.is_some() {
+            if sliding {
                 window.request_animation_frame();
             }
             let shown = (list_w / width.max(1.)).clamp(0., 1.);
@@ -2721,6 +2745,28 @@ mod tests {
     use super::*;
     // `super::*` brings gpui's `test` attribute (through `gpui_kit::*`); these are plain tests.
     use core::prelude::v1::test;
+
+    /// The panes are laid out after this: a fold counts from the frame that shows it folded, so
+    /// their terminals are held in every frame of it and resize once.
+    #[test]
+    fn a_fold_is_known_before_the_panes_are_laid_out() {
+        let mut s = SidebarState::default();
+        s.step(false, false, 240.);
+        assert_eq!((s.list_w, s.sliding()), (240., false));
+        s.step(false, true, 240.);
+        assert!(s.sliding() && s.list_w > 200.);
+        // Over: folded for good, and nothing is held any more.
+        s.slide = s
+            .slide
+            .map(|(at, a, b)| (at - std::time::Duration::from_secs(1), a, b));
+        s.step(false, true, 240.);
+        assert_eq!((s.list_w, s.sliding()), (0., false));
+        // A window grown narrow folds at once.
+        let mut n = SidebarState::default();
+        n.step(false, false, 240.);
+        n.step(true, true, 240.);
+        assert_eq!((n.list_w, n.sliding()), (0., false));
+    }
 
     #[test]
     fn suggests_icons_from_marker_files() {

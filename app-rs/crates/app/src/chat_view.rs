@@ -300,6 +300,8 @@ pub struct ChatView {
     box_w: std::rc::Rc<std::cell::Cell<f32>>,
     /// The room its pane gave it, and whether the side chat was in it (`set_room`).
     room: Option<(Size<Pixels>, bool)>,
+    /// The layout around it changed in this frame (`set_room`).
+    relaid: bool,
     /// Not on screen the frame before (`step_fresh`).
     came_back: bool,
     /// The pane, box and open chip as last drawn: where the box's pop-ups open (#260).
@@ -436,6 +438,7 @@ impl ChatView {
             rw: None,
             box_w: Default::default(),
             room: None,
+            relaid: false,
             came_back: true,
             geo: Default::default(),
             idle_pane: false,
@@ -748,10 +751,13 @@ impl ChatView {
 
     /// The room its pane gives it this frame. What the chat lays out by its own size (the narrow
     /// chips, the first screen) would otherwise follow one frame late (#310); what it measures
-    /// as drawn takes over from there.
-    pub fn set_room(&mut self, room: Size<Pixels>) {
+    /// as drawn takes over from there. `moved`: other panes came or went around it. In a new
+    /// layout the message box is folded or open at once (`step_box`).
+    pub fn set_room(&mut self, room: Size<Pixels>, moved: bool) {
         let side = self.side.is_some();
-        if self.room.replace((room, side)) == Some((room, side)) {
+        let new = self.room.replace((room, side)) != Some((room, side));
+        self.relaid = new || moved;
+        if !new {
             return;
         }
         let zoom = crate::tokens::zoom();

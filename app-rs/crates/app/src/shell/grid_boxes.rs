@@ -83,7 +83,7 @@ pub(super) fn layout_boxes(
 }
 
 /// The grid as it was last drawn: its box in the window, the window's size and the width the
-/// right panel took beside it.
+/// sidebar's list and the right panel took beside it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Drawn {
     bounds: Bounds<Pixels>,
@@ -92,7 +92,7 @@ struct Drawn {
 }
 
 impl Drawn {
-    /// The grid's size in a window of `window` with `taken` of it going to the panel.
+    /// The grid's size in a window of `window` with `taken` of it going to what is beside it.
     fn size_in(&self, window: Size<Pixels>, taken: Pixels) -> Size<Pixels> {
         let was = self.bounds.size;
         size(
@@ -106,6 +106,8 @@ impl Drawn {
 pub(super) struct GridBoxes {
     /// This frame's boxes on screen; a zoomed pane's alone.
     shown: Boxes,
+    /// Other places are on screen than the frame before.
+    moved: bool,
     drawn: Rc<Cell<Option<Drawn>>>,
 }
 
@@ -138,9 +140,12 @@ impl GridBoxes {
         window: Size<Pixels>,
         taken: Pixels,
     ) {
-        self.shown = (self.drawn.get())
+        let shown: Boxes = (self.drawn.get())
             .map(|d| Self::of(layout, zoomed, d.size_in(window, taken), gap))
             .unwrap_or_default();
+        self.moved =
+            shown.len() != self.shown.len() || shown.keys().any(|k| !self.shown.contains_key(k));
+        self.shown = shown;
     }
 
     /// An invisible layer under the grid that keeps its box; one more frame when it isn't the
@@ -164,6 +169,11 @@ impl GridBoxes {
         )
         .absolute()
         .size_full()
+    }
+
+    /// A pane opened, closed, zoomed or gave its place to another tab in this frame.
+    pub(super) fn moved(&self) -> bool {
+        self.moved
     }
 
     /// Where the grid is in the window.
@@ -283,8 +293,12 @@ mod tests {
         assert_eq!(at(&g, "a"), Some((0., 1001., 500.)));
         // Split, zoom and back, close: no frame between.
         g.lay(Some(&two()), None, px(1.), WINDOW, none);
+        assert!(g.moved());
         assert_eq!(at(&g, "a"), Some((0., 500., 500.)));
         assert_eq!(at(&g, "b"), Some((501., 500., 500.)));
+        // The same places again, wider or not: nothing came or went.
+        g.lay(Some(&two()), None, px(1.), WINDOW, px(100.));
+        assert!(!g.moved());
         g.lay(Some(&two()), Some("b"), px(1.), WINDOW, none);
         assert_eq!(at(&g, "b"), Some((0., 1001., 500.)));
         assert_eq!(at(&g, "a"), None);
