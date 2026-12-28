@@ -4,7 +4,7 @@
 //! and its pull request / issues reading through `gh` (review.rs), a failed check's message for an agent (checks.rs), its review threads (threads.rs) and merge
 //! (merge.rs), checkpoints to rewind a chat
 //! turn (and its Last turn diff), what a new worktree is set up
-//! with, races across worktrees (#168) and a team's merges (#282), comments on diff lines (comments.rs, #272), what an agent drafts a commit message from (draft.rs, #275), plus the pure parsing the Changes panel draws from. No UI here;
+//! with, the one interface the screens ask them through (forge.rs, #307), races across worktrees (#168) and a team's merges (#282), comments on diff lines (comments.rs, #272), what an agent drafts a commit message from (draft.rs, #275), plus the pure parsing the Changes panel draws from. No UI here;
 //! every git call is blocking, so callers run it off the UI thread.
 
 pub mod checkpoint;
@@ -18,6 +18,7 @@ pub mod draft;
 mod events;
 mod files;
 mod folder;
+mod forge;
 mod git;
 mod history;
 mod merge;
@@ -52,6 +53,7 @@ pub use files::{commit_files, discard_file, parse_name_status, GitChange};
 pub use folder::{
     folder_facts, FolderCommit, FolderFacts, FolderFile, FolderRepo, FOLDER_REPOS_MAX,
 };
+pub use forge::{Forge, GhForge, Look};
 pub use git::*;
 pub use history::{git_log, git_show, parse_log, GitCommit, GitLog, GitShow, LOG_PAGE};
 pub use merge::{

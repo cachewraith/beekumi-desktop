@@ -14,7 +14,10 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use beekumi_core::config::{ScheduleRun, ScheduleWhen, ScheduledJob};
 use beekumi_core::event_job::{EventKind, EventTrigger};
 use beekumi_core::store::write_file_atomic;
-use beekumi_git::{GitRunner, Polled, RepoEvent};
+use beekumi_git::{
+    failed_checks_message, FailedCheck, FailedLog, Forge, GhForge, GitRunner, Look, Polled,
+    RepoEvent,
+};
 use serde::{Deserialize, Serialize};
 
 use super::event::Event;
@@ -90,6 +93,44 @@ pub struct Tools<'a> {
     pub git: &'a dyn GitRunner,
     pub gh: &'a dyn GitRunner,
     pub home: &'a Path,
+}
+
+/// Where the engine gets a repository from: GitHub with [`Tools`]; the window's also knows the
+/// connected servers (#307).
+pub trait Hub {
+    /// Who to ask about `repo`, or about the folder's own when that is empty, and the name the
+    /// repository goes by from then on.
+    fn open(
+        &self,
+        repo: &str,
+        folder: Option<&Path>,
+    ) -> Result<(String, Box<dyn Forge + '_>), String>;
+    /// Where a program runs for a job without a folder.
+    fn home(&self) -> &Path;
+}
+
+impl Hub for Tools<'_> {
+    fn open(
+        &self,
+        repo: &str,
+        folder: Option<&Path>,
+    ) -> Result<(String, Box<dyn Forge + '_>), String> {
+        let repo = match folder {
+            _ if !repo.is_empty() => repo.to_string(),
+            Some(cwd) => beekumi_git::repo_of_folder(self.git, cwd)?,
+            None => return Err(no_folder()),
+        };
+        Ok((repo, Box::new(GhForge::over(self.git, self.gh))))
+    }
+
+    fn home(&self) -> &Path {
+        self.home
+    }
+}
+
+/// Why a job that names no repository has none.
+pub fn no_folder() -> String {
+    t!("Set the repository: the project has no folder on this computer.").into()
 }
 
 /// A job and its project's folder on this computer, if it has one.
@@ -245,7 +286,7 @@ impl Engine {
     pub fn step(
         self: &Arc<Self>,
         jobs: &[JobHere],
-        tools: &Tools,
+        tools: &dyn Hub,
         now: i64,
     ) -> Vec<(String, ScheduleRun)> {
         self.sync(jobs);
@@ -329,7 +370,7 @@ impl Engine {
     }
 
     /// One job's look at GitHub, when it is due.
-    fn look(&self, here: &JobHere, t: &EventTrigger, tools: &Tools, now: i64) {
+    fn look(&self, here: &JobHere, t: &EventTrigger, tools: &dyn Hub, now: i64) {
         let id = &here.job.id;
         let room = {
             let mut saved = lock(&self.saved);
@@ -385,20 +426,12 @@ impl Engine {
         &self,
         here: &JobHere,
         t: &EventTrigger,
-        tools: &Tools,
+        tools: &dyn Hub,
         room: usize,
     ) -> Result<Found, String> {
         let cwd = here.folder.as_deref().filter(|f| f.is_dir());
-        let repo = if !t.repo.is_empty() {
-            t.repo.clone()
-        } else if let Some(cwd) = cwd {
-            beekumi_git::repo_of_folder(tools.git, cwd)?
-        } else {
-            return Err(
-                t!("Set the repository: the project has no folder on this computer.").into(),
-            );
-        };
-        let cwd = cwd.unwrap_or(tools.home);
+        let (repo, forge) = tools.open(&t.repo, cwd)?;
+        let cwd = cwd.unwrap_or(tools.home());
         let mut seen = lock(&self.saved)
             .jobs
             .get(&here.job.id)
@@ -406,16 +439,14 @@ impl Engine {
             .map(|s| s.seen.clone())
             .unwrap_or_default();
         let since = seen.since.clone();
-        let gh = tools.gh;
-        let polled = match t.on {
-            EventKind::PullRequest => beekumi_git::poll_pulls(gh, cwd, &repo, &since),
-            EventKind::Issue if t.label.is_empty() => {
-                beekumi_git::poll_issues(gh, cwd, &repo, &since)
-            }
-            EventKind::Issue => beekumi_git::poll_labelled(gh, cwd, &repo, &since),
-            EventKind::CheckFailed => beekumi_git::poll_checks(gh, cwd, &repo, &t.branch, &since),
+        let look = match t.on {
+            EventKind::PullRequest => Look::Pulls,
+            EventKind::Issue if t.label.is_empty() => Look::Issues,
+            EventKind::Issue => Look::Labelled,
+            EventKind::CheckFailed => Look::Checks(&t.branch),
             EventKind::Webhook => return Err(t!("Nothing to look at.").into()),
-        }?;
+        };
+        let polled = forge.poll(cwd, &repo, look, &since)?;
         let Polled {
             events,
             newest,
@@ -468,7 +499,7 @@ impl Engine {
                 || match can_write.get(who) {
                     Some(yes) => *yes,
                     None => {
-                        let yes = beekumi_git::has_write(gh, cwd, &repo, who)?;
+                        let yes = forge.has_write(cwd, &repo, who)?;
                         can_write.insert(who.clone(), yes);
                         yes
                     }
@@ -502,7 +533,7 @@ impl Engine {
     }
 
     /// The failed check that is next gets its report, with the log.
-    fn read_report(&self, here: &JobHere, tools: &Tools) {
+    fn read_report(&self, here: &JobHere, tools: &dyn Hub) {
         let id = &here.job.id;
         let front = |saved: &Saved| {
             let e = saved.jobs.get(id)?.pending.front()?.clone();
@@ -511,14 +542,21 @@ impl Engine {
         let Some(e) = front(&lock(&self.saved)) else {
             return;
         };
-        let report = beekumi_git::failed_check_text(
-            tools.gh,
-            tools.home,
-            &e.repo,
-            &e.about(),
-            &e.check,
-            &e.check_link,
-        );
+        let report = match tools.open(&e.repo, None) {
+            Ok((repo, forge)) => {
+                forge.failed_check_text(tools.home(), &repo, &e.about(), &e.check, &e.check_link)
+            }
+            // Its server was disconnected since: the run still gets the check's name and link.
+            Err(why) => failed_checks_message(
+                &e.about(),
+                &[FailedCheck {
+                    name: e.check.clone(),
+                    url: (!e.check_link.is_empty()).then(|| e.check_link.clone()),
+                    log: FailedLog::Unread(why),
+                    ..FailedCheck::default()
+                }],
+            ),
+        };
         {
             let mut saved = lock(&self.saved);
             let s = saved.jobs.get_mut(id).and_then(|s| s.pending.front_mut());

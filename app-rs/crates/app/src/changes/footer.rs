@@ -16,12 +16,11 @@ use gpui_kit::*;
 
 use beekumi_git::draft::{DraftKind, DraftText};
 use beekumi_git::{
-    commit_all, commit_files, create_pull_request, pr_draft, pull_branch, pull_request_link,
-    push_branch, GhState, GitCli, PrDraft, PrRequest, PrState, PR_TITLE_MAX,
+    commit_all, commit_files, pull_branch, push_branch, GhState, GitCli, PrDraft, PrRequest,
+    PrState, PR_TITLE_MAX,
 };
 
 use super::draft::Drafts;
-use super::review::gh;
 use super::ui::{self, z, Btn, Pal};
 use super::{ChangesPanel, GitAsk};
 
@@ -325,7 +324,9 @@ impl ChangesPanel {
                         Act::Push => push_branch(&git, &cwd),
                         Act::Pull => pull_branch(&git, &cwd),
                         // The remote's own compare page, opened in the browser.
-                        Act::Pr => return pull_request_link(&git, &cwd).map(Done::Open),
+                        Act::Pr => {
+                            return crate::forge::of(&cwd)?.new_pr_page(&cwd).map(Done::Open)
+                        }
                     }
                     .map(Done::Said)
                 })
@@ -384,7 +385,7 @@ impl ChangesPanel {
         let handle = window.window_handle();
         cx.spawn(async move |this, cx| {
             let r = cx
-                .background_spawn(async move { pr_draft(&GitCli::default(), &gh(), &cwd) })
+                .background_spawn(async move { crate::forge::of(&cwd)?.pr_draft(&cwd) })
                 .await;
             let _ = handle.update(cx, |_, window, cx| {
                 let _ = this.update(cx, |this, cx| {
@@ -475,9 +476,7 @@ impl ChangesPanel {
         cx.spawn(async move |this, cx| {
             let key_cwd = cwd.clone();
             let r = cx
-                .background_spawn(async move {
-                    create_pull_request(&GitCli::default(), &gh(), &cwd, &req)
-                })
+                .background_spawn(async move { crate::forge::of(&cwd)?.create_pr(&cwd, &req) })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.foot.busy = None;

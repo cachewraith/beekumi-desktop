@@ -12,11 +12,10 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use beekumi_git::{
-    about_pr, reply_to_thread, resolve_thread, thread_place, threads_by_file, threads_message,
-    DiffLineKind, PrWork, ReviewThread,
+    about_pr, thread_place, threads_by_file, threads_message, DiffLineKind, PrWork, ReviewThread,
 };
 
-use super::review::{gh, gh_time, meta_line, section};
+use super::review::{gh_time, meta_line, section};
 use super::ui::{self, z, Btn, Pal};
 use super::{now_ms, ChangesPanel};
 
@@ -96,11 +95,10 @@ impl ChangesPanel {
             let r = {
                 let id = id.clone();
                 cx.background_spawn(async move {
+                    let forge = crate::forge::of(&cwd)?;
                     match act {
-                        Act::Reply => reply_to_thread(&gh(), &cwd, &id, &body),
-                        Act::Resolve => {
-                            resolve_thread(&gh(), &cwd, &id, resolve).map(|()| false)
-                        }
+                        Act::Reply => forge.reply(&cwd, &id, &body),
+                        Act::Resolve => forge.resolve(&cwd, &id, resolve).map(|()| false),
                     }
                 })
                 .await
