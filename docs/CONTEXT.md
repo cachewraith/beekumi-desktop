@@ -7,7 +7,7 @@ URLs, app and package ids, plugin/theme file names, wire names. Don't rename tho
 Desktop app that runs many official agent CLI sessions side by side, one per pane, each with its
 own account and project folder: `claude`, `gemini`, `agy`, `codex`, `opencode`, `cursor-agent`,
 `copilot`, `qwen` (config-dir variables and sign-in isolation in `app-rs/crates/core/src/agent_cli.rs`).
-Windows, Linux, macOS. v2.22.0. Rust only (#211): the GPUI app (`app-rs/crates/app`) + pty host (`host-rs`).
+Windows, Linux, macOS. v2.23.0. Rust only (#211): the GPUI app (`app-rs/crates/app`) + pty host (`host-rs`).
 GPUI since 2.17.0 (ADR 0005); the Electron and Tauri apps before it are at tag `react-reference-2.16`: comments and issues citing `src/...`,
 `*.tsx`, `*.css`, `desktop-rs/...` mean `https://github.com/cachewraith/beekumi-desktop/blob/react-reference-2.16/<path>`.
 
@@ -155,5 +155,5 @@ Elsewhere:
   that test. Before pushing such changes to main: `gh workflow run gpui.yml --ref <branch>` and wait for green.
 
 ## Current focus
-- #304–#310 are on `feat/issues-304-310-20261228`, waiting for the owner. v2.22.0 (2026-12-27) is the last release. What nobody has tried yet, and what is left, is in TODO → Now and Next.
+- v2.23.0 (2026-12-28) is the last release (#304–#310). What nobody has tried yet, and what is left, is in TODO → Now and Next.
 - #287 waits for fluent speakers (km, pt-BR, id); #291 for a real Mac and Windows PC.

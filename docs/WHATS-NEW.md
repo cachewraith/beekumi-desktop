@@ -1,3 +1,28 @@
+# What's new in 2.23.0: answers with real pictures, Gitea, and chats that open at once
+
+*v2.23.0 · 2026-12-28*
+
+On a Mac with Wraithgrid 2.12 or older: that version can't update itself. Quit it, delete Wraithgrid from Applications, then download this version below and open it. From then on it updates itself.
+
+Files named Wraithgrid below are the same downloads, there so that copies installed under the old name can update.
+
+| New | What it does |
+|---|---|
+| Pictures in answers | Diagrams, charts, pyramids and folder trees are drawn as pictures in your theme's colours. Open one large, or save it as PNG or SVG. Turn it off with "Diagrams in answers" in Settings → Chat |
+| Gitea | Connect your own Gitea server, or gitea.com, in Settings → Integrations. Pull requests, checks, reviews and issues then work as they do for GitHub. Needs Gitea 1.20 or newer |
+| Several repositories in one folder | Open a folder with repositories inside, and the right panel shows the changes and issues of all of them, or of the one you choose. Commit and rewind work there too |
+| Opens at once | Chats, terminals, tabs and the right panel open and switch instantly, and the top bar stays still |
+| Message box | Bold, lists, quotes and code are styled while you type. Shift+Enter goes on with a list or a quote |
+| Chat text | A little smaller by default, so more fits side by side. Pick 11 to 17 px in Settings → Chat; a size you chose before stays |
+
+| Fix | What changed |
+|---|---|
+| Sent messages | A message you pasted is as wide as its text again, not one letter per line |
+| New chat | What you type right after opening a chat is no longer lost |
+| Updates | A download goes on after your connection drops, instead of failing |
+
+---
+
 # What's new in 2.22.0: a clearer sidebar, a new Tasks tab, and smooth animation everywhere
 
 *v2.22.0 · 2026-12-27*
