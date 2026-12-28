@@ -749,5 +749,7 @@
   "FIXED": "DIPERBAIKI",
   "Kept in ~/.beekumi/shared/<provider>, first copied from that provider's own home (~/.claude, ~/.codex…), which is left as it is. claude: CLAUDE.md, settings, skills, plugins, agents, commands. codex: AGENTS.md, skills, prompts. Files an account already had are kept as backups.": "Disimpan di ~/.beekumi/shared/<provider>, awalnya disalin dari folder penyedia itu sendiri (~/.claude, ~/.codex…), yang dibiarkan apa adanya. claude: CLAUDE.md, settings, skills, plugins, agents, commands. codex: AGENTS.md, skills, prompts. File yang sudah dimiliki akun disimpan sebagai cadangan.",
   "Run beekumi help for details.": "Jalankan beekumi help untuk detailnya.",
-  "recording": "merekam"
+  "recording": "merekam",
+  "Diagrams in answers": "Diagram dalam jawaban",
+  "Diagrams, charts, pyramids and folder trees are drawn as pictures. New chats are told so in one line.": "Diagram, grafik, piramida, dan pohon folder digambar sebagai gambar. Chat baru diberi tahu dalam satu baris."
 }

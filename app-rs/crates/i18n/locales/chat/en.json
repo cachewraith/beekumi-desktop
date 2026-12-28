@@ -385,5 +385,19 @@
   "Note": "Chat: title of a note in an answer (> [!NOTE])",
   "Tip": "Chat: title of a tip in an answer (> [!TIP])",
   "Important": "Chat: title of an important note in an answer",
-  "Caution": "Chat: title of a note about a danger in an answer"
+  "Caution": "Chat: title of a note about a danger in an answer",
+  "Flowchart": "Chat: name of a picture in an answer",
+  "Sequence diagram": "Chat: name of a picture in an answer",
+  "State diagram": "Chat: name of a picture in an answer",
+  "Class diagram": "Chat: name of a picture in an answer",
+  "Entity diagram": "Chat: name of a picture in an answer (tables and how they relate)",
+  "Mind map": "Chat: name of a picture in an answer",
+  "Timeline": "Chat: name of a picture in an answer",
+  "Gantt chart": "Chat: name of a picture in an answer",
+  "Diagram": "Chat: name of a picture in an answer",
+  "Copy source": "Chat: button on a picture in an answer",
+  "Show source": "Chat: button on a picture in an answer",
+  "Show picture": "Chat: button on a code block that was a picture",
+  "Too big to draw as a picture": "Chat: on a diagram shown as code",
+  "Couldn't be drawn as a picture": "Chat: on a diagram shown as code"
 }

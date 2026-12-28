@@ -1,0 +1,343 @@
+//! The pictures drawn from answers (#309): asked of the process that draws them
+//! (`beekumi_diagrams`), kept, and drawn anew for another theme, zoom or size. The one before
+//! stays until the new one is there, so nothing blinks. Only pictures on screen are asked for,
+//! and only so many pixels are kept; a picture's size is kept longer, so a chat scrolled back
+//! doesn't jump.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use beekumi_diagrams::{Drawn, Kind, Look, Painter, Refusal, Request, Rgb, Want};
+use gpui_kit::component::ActiveTheme as _;
+use gpui_kit::*;
+
+/// Pixels kept, in bytes: some twelve pictures of a wide chat on a sharp screen.
+const PIXELS_MAX: usize = 48 << 20;
+/// Pictures whose size is known; without pixels each is a few bytes and its source.
+const KNOWN_MAX: usize = 1_000;
+/// What was painted this lately is on screen, and stays however big it is.
+const ON_SCREEN: Duration = Duration::from_secs(2);
+/// The smallest a text in a picture is shown, in CSS px.
+const TEXT_MIN: f32 = 11.;
+
+/// Told apart in order by people who see colours differently too (checked for both, #309).
+const SERIES_DARK: [u32; 6] = [0x338ced, 0xe76624, 0x00a888, 0xd28e05, 0xe24d8b, 0x0aac23];
+const SERIES_LIGHT: [u32; 6] = [0x257de0, 0xf47230, 0x00b894, 0xf2a600, 0xee7fac, 0x008a17];
+
+/// One picture: its source, and the room it was laid out for (only for what fits itself).
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub struct Key {
+    pub kind: Kind,
+    pub code: Arc<str>,
+    pub room: u32,
+}
+
+/// What its pixels depend on besides: the look, and the pixels for a CSS px (f32 bits).
+#[derive(Clone, PartialEq)]
+struct Sheet {
+    look: Arc<Look>,
+    scale: u32,
+}
+
+/// A picture as drawn, without its pixels.
+#[derive(Clone)]
+pub struct Shape {
+    pub width: f32,
+    pub height: f32,
+    pub smallest: f32,
+    pub words: SharedString,
+}
+
+#[derive(Default)]
+struct Picture {
+    shape: Option<Shape>,
+    pixels: Option<(Sheet, Arc<RenderImage>)>,
+    bytes: usize,
+    /// Asked for, and not here yet.
+    asked: bool,
+    /// When it first showed: it fades in then, not each time it is drawn anew.
+    since: Option<Instant>,
+    painted: Option<Instant>,
+}
+
+/// Every picture of the app. The painter is only there in the app itself, not in tests.
+#[derive(Default)]
+pub struct Pictures {
+    painter: Option<Painter>,
+    known: HashMap<Key, Picture>,
+}
+
+impl Global for Pictures {}
+
+/// Called once at start.
+pub fn start(cx: &mut App) {
+    let painter = std::env::current_exe().ok().map(Painter::new);
+    cx.set_global(Pictures {
+        painter,
+        ..Default::default()
+    });
+}
+
+/// Whether pictures can be drawn at all.
+pub fn ready(cx: &App) -> bool {
+    cx.try_global::<Pictures>()
+        .is_some_and(|p| p.painter.is_some())
+}
+
+/// How a picture of this natural size is shown in `room`, as a factor: made smaller to fit and
+/// for its text not to be bigger than the chat's (`text`), but never so small that it can't be
+/// read (then it is wider than the room, and scrolls).
+pub fn shown_scale(shape: &Shape, room: f32, text: f32) -> f32 {
+    let fits = (room / shape.width).clamp(0.01, 1.);
+    if shape.smallest > 0. {
+        fits.min(text / shape.smallest)
+            .max(TEXT_MIN / shape.smallest)
+            .min(3.)
+    } else {
+        fits
+    }
+}
+
+/// The theme as a picture's look.
+pub fn look(text: f32, cx: &App) -> Look {
+    let theme = cx.theme();
+    let bg = theme.background;
+    let on = |c: Hsla| rgb_of(bg.blend(c));
+    let ink = |part: f32| on(theme.foreground.opacity(part));
+    let dark = Rgba::from(bg);
+    let dark = 0.299 * dark.r + 0.587 * dark.g + 0.114 * dark.b < 0.5;
+    Look {
+        dark,
+        canvas: rgb_of(bg),
+        surface: ink(crate::tokens::FILL),
+        group: ink(crate::tokens::FILL / 2.),
+        strong: ink(crate::tokens::FILL2),
+        border: on(theme.input),
+        line: ink(0.45),
+        ink: on(theme.foreground),
+        muted: on(theme.muted_foreground),
+        accent: on(crate::theme::accent(cx)),
+        series: if dark { SERIES_DARK } else { SERIES_LIGHT }
+            .map(Rgb)
+            .to_vec(),
+        text: (text * 10.).round() as u32,
+        radius: (crate::tokens::r2().0 * 16.).round() as u32,
+    }
+}
+
+fn rgb_of(c: Hsla) -> Rgb {
+    let c = Rgba::from(c);
+    let b = |v: f32| (v.clamp(0., 1.) * 255.).round() as u32;
+    Rgb(b(c.r) << 16 | b(c.g) << 8 | b(c.b))
+}
+
+/// Its size, once it was drawn, and when it first showed.
+pub fn shape(key: &Key, cx: &App) -> Option<(Shape, Instant)> {
+    let picture = cx.try_global::<Pictures>()?.known.get(key)?;
+    Some((picture.shape.clone()?, picture.since?))
+}
+
+/// Its pixels to paint now, asking for better ones when these are for another look or scale.
+/// `refused` is told why there is none.
+pub fn pixels(
+    key: &Key,
+    look: &Arc<Look>,
+    scale: f32,
+    refused: fn(&Key, Refusal),
+    cx: &mut App,
+) -> Option<Arc<RenderImage>> {
+    let sheet = Sheet {
+        look: look.clone(),
+        scale: scale.to_bits(),
+    };
+    let pictures = cx.try_global::<Pictures>()?;
+    let painter = pictures.painter.clone()?;
+    let picture = cx
+        .global_mut::<Pictures>()
+        .known
+        .entry(key.clone())
+        .or_default();
+    picture.painted = Some(Instant::now());
+    let have = picture.pixels.as_ref();
+    let image = have.map(|(_, image)| image.clone());
+    if picture.asked || have.is_some_and(|(s, _)| *s == sheet) {
+        return image;
+    }
+    picture.asked = true;
+    let request = Request {
+        kind: key.kind,
+        code: key.code.to_string(),
+        look: (**look).clone(),
+        room: key.room,
+        want: Want::Pixels(scale),
+    };
+    let (send, drawn) = futures::channel::oneshot::channel();
+    painter.draw(request, move |drawn| {
+        let _ = send.send(drawn);
+    });
+    let key = key.clone();
+    cx.spawn(async move |cx| {
+        let drawn = drawn.await.unwrap_or(Err(Refusal::Stopped));
+        cx.update(|cx| came(key, sheet, drawn, refused, cx));
+    })
+    .detach();
+    image
+}
+
+/// A picture is there, or isn't going to be.
+fn came(
+    key: Key,
+    sheet: Sheet,
+    drawn: Result<Drawn, Refusal>,
+    refused: fn(&Key, Refusal),
+    cx: &mut App,
+) {
+    let now = Instant::now();
+    let mut gone = vec![];
+    let known = &mut cx.global_mut::<Pictures>().known;
+    match drawn.map(|d| (shape_of(&d), image_of(d))) {
+        Ok((shape, Some((image, bytes)))) => {
+            let picture = known.entry(key).or_default();
+            picture.asked = false;
+            picture.shape = Some(shape);
+            picture.since.get_or_insert(now);
+            picture.bytes = bytes;
+            gone.extend(picture.pixels.replace((sheet, image)).map(|(_, old)| old));
+        }
+        Ok((_, None)) => {
+            known.remove(&key);
+            refused(&key, Refusal::Wrong);
+        }
+        Err(why) => {
+            gone.extend(
+                known
+                    .remove(&key)
+                    .and_then(|p| p.pixels)
+                    .map(|(_, old)| old),
+            );
+            refused(&key, why);
+        }
+    }
+    gone.extend(over_budget(known, PIXELS_MAX, now));
+    for old in gone {
+        cx.drop_image(old, None);
+    }
+    cx.refresh_windows();
+}
+
+/// Drops the pixels longest not painted until the rest fits, but never what is on screen: that
+/// would be asked for again at once, for ever.
+fn over_budget(
+    known: &mut HashMap<Key, Picture>,
+    budget: usize,
+    now: Instant,
+) -> Vec<Arc<RenderImage>> {
+    let on_screen = |p: &Picture| p.painted.is_some_and(|at| now - at < ON_SCREEN);
+    let mut kept: usize = known.values().map(|p| p.bytes).sum();
+    let mut old: Vec<(Option<Instant>, Key)> = known
+        .iter()
+        .filter(|(_, p)| !p.asked && !on_screen(p))
+        .map(|(k, p)| (p.painted, k.clone()))
+        .collect();
+    old.sort_by_key(|(at, _)| *at);
+    let mut many = known.len().saturating_sub(KNOWN_MAX);
+    let mut gone = vec![];
+    for (_, key) in old {
+        if kept <= budget && many == 0 {
+            break;
+        }
+        if let Some(p) = known.get_mut(&key) {
+            kept -= p.bytes;
+            p.bytes = 0;
+            gone.extend(p.pixels.take().map(|(_, image)| image));
+        }
+        if many > 0 {
+            known.remove(&key);
+            many -= 1;
+        }
+    }
+    gone
+}
+
+fn shape_of(d: &Drawn) -> Shape {
+    Shape {
+        width: d.width,
+        height: d.height,
+        smallest: d.smallest,
+        words: d.words.clone().into(),
+    }
+}
+
+fn image_of(d: Drawn) -> Option<(Arc<RenderImage>, usize)> {
+    let bytes = d.bytes.len();
+    let pixels = image::RgbaImage::from_raw(d.pixels.0, d.pixels.1, d.bytes)?;
+    let frame = image::Frame::new(pixels);
+    Some((Arc::new(RenderImage::new(vec![frame])), bytes))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::prelude::v1::test;
+
+    fn shape(width: f32, smallest: f32) -> Shape {
+        Shape {
+            width,
+            height: 100.,
+            smallest,
+            words: "".into(),
+        }
+    }
+
+    #[test]
+    fn a_picture_fits_the_room_until_its_text_would_be_too_small() {
+        assert_eq!(shown_scale(&shape(300., 13.), 700., 14.), 1.);
+        assert_eq!(shown_scale(&shape(800., 13.), 720., 14.), 0.9);
+        // 13px text at 11px, and it scrolls.
+        assert_eq!(shown_scale(&shape(2000., 13.), 400., 14.), 11. / 13.);
+        // 16px text in a 14px chat.
+        assert_eq!(shown_scale(&shape(300., 16.), 700., 14.), 14. / 16.);
+        // Text that is small to begin with grows.
+        assert_eq!(shown_scale(&shape(300., 10.), 700., 14.), 1.1);
+        assert_eq!(shown_scale(&shape(1400., 0.), 700., 14.), 0.5);
+    }
+
+    #[test]
+    fn the_oldest_pixels_go_and_what_is_on_screen_stays() {
+        let now = Instant::now() + Duration::from_secs(60);
+        let key = |n: u32| Key {
+            kind: Kind::Flowchart,
+            code: "x".into(),
+            room: n,
+        };
+        let mut known = HashMap::new();
+        for n in 0..4u32 {
+            let ago = Duration::from_secs([30, 20, 10, 1][n as usize]);
+            let pixels = Drawn {
+                pixels: (1, 1),
+                bytes: vec![0; 4],
+                ..Default::default()
+            };
+            let sheet = Sheet {
+                look: Arc::default(),
+                scale: 0,
+            };
+            let p = Picture {
+                pixels: image_of(pixels).map(|(image, _)| (sheet, image)),
+                shape: Some(shape(1., 0.)),
+                bytes: 40,
+                painted: Some(now - ago),
+                ..Default::default()
+            };
+            known.insert(key(n), p);
+        }
+        assert_eq!(over_budget(&mut known, 100, now).len(), 2);
+        let has = |known: &HashMap<Key, Picture>, n| known[&key(n)].pixels.is_some();
+        assert!(!has(&known, 0) && !has(&known, 1) && has(&known, 2));
+        // Its size is still known.
+        assert!(known[&key(0)].shape.is_some());
+        assert_eq!(over_budget(&mut known, 0, now).len(), 1);
+        assert!(has(&known, 3), "what is on screen went");
+    }
+}

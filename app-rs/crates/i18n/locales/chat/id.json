@@ -427,5 +427,19 @@
   "Note": "Catatan",
   "Tip": "Tips",
   "Important": "Penting",
-  "Caution": "Hati-hati"
+  "Caution": "Hati-hati",
+  "Flowchart": "Diagram alur",
+  "Sequence diagram": "Diagram urutan",
+  "State diagram": "Diagram status",
+  "Class diagram": "Diagram kelas",
+  "Entity diagram": "Diagram entitas",
+  "Mind map": "Peta pikiran",
+  "Timeline": "Garis waktu",
+  "Gantt chart": "Bagan Gantt",
+  "Diagram": "Diagram",
+  "Copy source": "Salin sumber",
+  "Show source": "Tampilkan sumber",
+  "Show picture": "Tampilkan gambar",
+  "Too big to draw as a picture": "Terlalu besar untuk digambar",
+  "Couldn't be drawn as a picture": "Tidak bisa digambar"
 }

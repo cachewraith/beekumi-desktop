@@ -45,7 +45,9 @@ pub(super) fn over(mut style: TextViewStyle, cx: &App) -> TextViewStyle {
     let theme = cx.theme();
     let text = super::prefs::chat_size(cx);
     // Wider than the chat, it scrolls inside itself; until then its cells wrap.
+    // The wheel goes on with the chat.
     style.table.overflow.x = Some(Overflow::Scroll);
+    style.table.restrict_scroll_to_axis = Some(true);
     // Numbers on the right stay clear of the words in the next column.
     style.table_cell = style.table_cell.pr(cpx(20.));
     // The same space under a paragraph, a list, a table, a note and code.

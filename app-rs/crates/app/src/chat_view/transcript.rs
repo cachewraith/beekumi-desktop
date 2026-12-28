@@ -68,6 +68,7 @@ pub(super) fn code_copy(
         (code.as_ref(), lang.as_deref()).hash(&mut h);
         h.finish()
     };
+    let source = code.clone();
     let copied = CODE_COPIED
         .lock()
         .ok()
@@ -117,6 +118,7 @@ pub(super) fn code_copy(
             })
             .detach();
         });
+    let note = super::pictures::head_note(&source, lang.as_deref().unwrap_or(""), cx);
     let head = div()
         .group(own)
         .absolute()
@@ -132,10 +134,14 @@ pub(super) fn code_copy(
         .justify_between()
         .child(
             div()
+                .min_w_0()
+                .flex()
+                .gap(cpx(10.))
                 .font_family(crate::fonts::ui())
                 .text_size(cpx(12.))
                 .text_color(fa)
-                .child(lang.filter(|l| !l.is_empty()).unwrap_or("text".into())),
+                .child(lang.filter(|l| !l.is_empty()).unwrap_or("text".into()))
+                .children(note),
         )
         .child(copy);
     div()
@@ -556,6 +562,7 @@ impl ChatView {
             .line_height(relative(1.6))
             .child(
                 super::file_links::on_links(super::ic::md(TextView::new(&state), text, cx), cx)
+                    .markdown_extensions(super::pictures::known(streaming, cx))
                     .selectable(true)
                     .code_block_actions({
                         let hover = group.clone();

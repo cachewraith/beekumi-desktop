@@ -111,7 +111,7 @@ pub(super) fn md(
         .py(cpx(2.))
         .text_color(theme.muted_foreground);
     view.style(super::md_look::over(md_style(has_diagram(text), cx), cx))
-        .markdown_extensions(super::md_look::notes(Default::default()))
+        .markdown_extensions(super::pictures::known(false, cx))
         .inline_code_style(inline)
         .blockquote_style(quote)
 }
@@ -128,6 +128,8 @@ pub(super) fn md_chips(
     style.inline_code.background_color = Some(cx.theme().foreground.opacity(0.105));
     md(view, text, cx)
         .style(style)
+        // Sent text is shown as it was written, not drawn (#309).
+        .markdown_extensions(super::md_look::notes(Default::default()))
         .inline_code_style(inline_code())
 }
 

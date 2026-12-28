@@ -43,21 +43,25 @@ pub fn change<R>(
     Ok(r)
 }
 
-/// The block a new chat starts with and, for claude, the file holding it; None when the
-/// folder has no notes or Settings → Chat turned memory off.
-pub fn for_start(folder: &str, on: bool) -> (Option<String>, Option<String>) {
-    if !on {
-        return (None, None);
-    }
-    let m = load(folder);
-    let Some(block) = m.prompt_block() else {
-        return (None, None);
+/// What a new chat is told at its start, and for claude the file holding it: the folder's notes
+/// (Settings → Chat: project memory) and one line on the pictures the chat draws (#309: Diagrams
+/// in answers). No file without notes: the line alone is short enough to be an argument.
+pub fn for_start(folder: &str, memory: bool, diagrams: bool) -> (Option<String>, Option<String>) {
+    let line = diagrams.then_some(beekumi_diagrams::TOLD);
+    let m = if memory {
+        load(folder)
+    } else {
+        ProjectMemory::new(folder)
     };
-    let file = memory::write_prompt_file(&current_user_data_dir(), &m, &home())
+    let Some(block) = m.prompt_block() else {
+        return (line.map(str::to_string), None);
+    };
+    let after = line.map(|l| format!("\n\n{l}")).unwrap_or_default();
+    let file = memory::write_prompt_file(&current_user_data_dir(), &m, &home(), &after)
         .ok()
         .flatten()
         .map(|p| p.to_string_lossy().into_owned());
-    (Some(block), file)
+    (Some(block + &after), file)
 }
 
 /// Today, `YYYY-MM-DD`, for a new note.

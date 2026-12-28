@@ -70,6 +70,7 @@ pub const PREFS: &[(&str, Pref)] = &[
     ("showTimes", Bool(false)),
     ("slashSkills", Bool(true)),
     ("projectMemory", Bool(true)),
+    ("diagrams", Bool(true)),
     ("announce", One(&["status", "messages", "everything"])),
     ("titleStatus", Bool(false)),
     ("switchOrder", One(&["list", "room"])),

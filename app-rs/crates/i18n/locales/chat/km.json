@@ -427,5 +427,19 @@
   "Note": "កំណត់ចំណាំ",
   "Tip": "គន្លឹះ",
   "Important": "សំខាន់",
-  "Caution": "ប្រយ័ត្ន"
+  "Caution": "ប្រយ័ត្ន",
+  "Flowchart": "គំនូសតាងលំហូរ",
+  "Sequence diagram": "ដ្យាក្រាមលំដាប់",
+  "State diagram": "ដ្យាក្រាមស្ថានភាព",
+  "Class diagram": "ដ្យាក្រាមថ្នាក់",
+  "Entity diagram": "ដ្យាក្រាមអង្គភាព",
+  "Mind map": "ផែនទីគំនិត",
+  "Timeline": "បន្ទាត់ពេលវេលា",
+  "Gantt chart": "តារាង Gantt",
+  "Diagram": "ដ្យាក្រាម",
+  "Copy source": "ចម្លងកូដដើម",
+  "Show source": "បង្ហាញកូដដើម",
+  "Show picture": "បង្ហាញរូបភាព",
+  "Too big to draw as a picture": "ធំពេកមិនអាចគូរជារូបភាពបាន",
+  "Couldn't be drawn as a picture": "មិនអាចគូរជារូបភាពបានទេ"
 }

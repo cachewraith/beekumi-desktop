@@ -17,7 +17,7 @@ markdown = "=1.0.0"
 regex = "=1.13.1"
 # Saved images are named by their content (#206); already in the lock.
 sha2 = "=0.10.9"
-serde = { version = "=1.0.229", features = ["derive"] }
+serde = { version = "=1.0.230", features = ["derive"] }
 serde_json.workspace = true
 # Chats run in the background host (ADR 0006).
 beekumi-core = { path = "../core" }

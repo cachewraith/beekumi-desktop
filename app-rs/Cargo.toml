@@ -14,9 +14,47 @@ publish = false
 anyhow = "1"
 regex = "1"
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "=1.0.154", features = ["preserve_order"] }
+serde_json = { version = "=1.0.157", features = ["preserve_order"] }
 
 [profile.release]
 lto = true
 codegen-units = 1
 strip = true
+
+# Mermaid's code is big and a diagram takes milliseconds either way: built small (#309).
+[profile.release.package.merman]
+opt-level = "s"
+[profile.release.package.merman-model]
+opt-level = "s"
+[profile.release.package.merman-core]
+opt-level = "s"
+[profile.release.package.merman-core-flow]
+opt-level = "s"
+[profile.release.package.merman-core-graph]
+opt-level = "s"
+[profile.release.package.merman-core-sequence]
+opt-level = "s"
+[profile.release.package.merman-core-structured]
+opt-level = "s"
+[profile.release.package.merman-core-preprocess]
+opt-level = "s"
+[profile.release.package.merman-markup]
+opt-level = "s"
+[profile.release.package.merman-theme-contract]
+opt-level = "s"
+[profile.release.package.merman-layout-shoal]
+opt-level = "s"
+[profile.release.package.merman-render]
+opt-level = "s"
+[profile.release.package.merman-render-core]
+opt-level = "s"
+[profile.release.package.merman-render-charts]
+opt-level = "s"
+[profile.release.package.merman-render-flow]
+opt-level = "s"
+[profile.release.package.merman-render-graph]
+opt-level = "s"
+[profile.release.package.merman-render-sequence]
+opt-level = "s"
+[profile.release.package.merman-render-structured]
+opt-level = "s"

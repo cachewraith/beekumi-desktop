@@ -100,25 +100,9 @@ fn decode(sent: &[u8]) -> Result<Pngs, ImportError> {
     Ok((picture, Some(inked).filter(|p| !p.is_empty())))
 }
 
-/// `program` as the child: the one argument, and only the variables that say where the fonts
-/// and libraries are.
+/// `program` as the child.
 pub(crate) fn command(program: &Path) -> Command {
-    let mut cmd = beekumi_process::background(program);
-    cmd.arg(CHILD_ARG).env_clear();
-    for name in [
-        "HOME",
-        "USERPROFILE",
-        "LOCALAPPDATA",
-        "SystemRoot",
-        "windir",
-        "XDG_DATA_HOME",
-        "LD_LIBRARY_PATH",
-    ] {
-        if let Some(value) = std::env::var_os(name) {
-            cmd.env(name, value);
-        }
-    }
-    cmd
+    beekumi_process::alone(program, CHILD_ARG)
 }
 
 /// Runs the child over `bytes`. One that is too slow, sends too much, crashes or sends what

@@ -41,6 +41,7 @@ mod mods_glue;
 mod mods_view;
 mod motion;
 mod page;
+mod pictures;
 mod plugin_panel;
 mod plugins_view;
 mod preview_view;
@@ -107,6 +108,13 @@ fn main() {
         .is_some_and(|a| a == beekumi_icons::CHILD_ARG)
     {
         std::process::exit(beekumi_icons::child_main());
+    }
+    // Drawing the diagrams of answers in a process of its own (#309), as above.
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|a| a == beekumi_diagrams::CHILD_ARG)
+    {
+        std::process::exit(beekumi_diagrams::child_main(&fonts::BUNDLED));
     }
     beekumi_home::adopt_old_env();
     runtime::force_gdk_x11();
@@ -192,6 +200,7 @@ fn main() {
         Theme::change(ThemeMode::Dark, None, cx);
         let mono = terminal::resolve_mono(store.get().settings.font_family.as_str(), cx);
         cx.set_global(terminal::MonoFont(mono));
+        pictures::start(cx);
         let app = AppState::new(store, host, router, blocked);
         let shell = cx.new(|_| Shell::new(app.clone(), beekumi_core::windows::MAIN));
         app.join(shell.clone(), cx);

@@ -448,5 +448,19 @@
   "Note": "Nota",
   "Tip": "Dica",
   "Important": "Importante",
-  "Caution": "Cuidado"
+  "Caution": "Cuidado",
+  "Flowchart": "Fluxograma",
+  "Sequence diagram": "Diagrama de sequência",
+  "State diagram": "Diagrama de estados",
+  "Class diagram": "Diagrama de classes",
+  "Entity diagram": "Diagrama de entidades",
+  "Mind map": "Mapa mental",
+  "Timeline": "Linha do tempo",
+  "Gantt chart": "Gráfico de Gantt",
+  "Diagram": "Diagrama",
+  "Copy source": "Copiar código-fonte",
+  "Show source": "Mostrar código-fonte",
+  "Show picture": "Mostrar imagem",
+  "Too big to draw as a picture": "Grande demais para desenhar como imagem",
+  "Couldn't be drawn as a picture": "Não foi possível desenhar como imagem"
 }

@@ -27,6 +27,8 @@ pub(super) struct ChatPrefs {
     pub code_size: f32,
     /// `projectMemory`: new chats start with the folder's project memory.
     pub project_memory: bool,
+    /// `diagrams`: diagrams in answers are drawn as pictures (#309), and chats are told so.
+    pub diagrams: bool,
     /// `whileWorking`: `steer` (a message joins the running turn) or `queue` (it waits).
     pub while_working: String,
     /// `effortDisplay`: `bars` shows the effort chip as its bars alone.
@@ -47,6 +49,7 @@ const DEFAULTS: ChatPrefs = ChatPrefs {
     clock: String::new(),
     code_size: 0.,
     project_memory: true,
+    diagrams: true,
     while_working: String::new(),
     effort_bars: false,
     announce: String::new(),
@@ -75,6 +78,7 @@ pub fn sync(prefs: &serde_json::Map<String, serde_json::Value>) {
         clock: text(prefs, "clock").to_string(),
         code_size: number(prefs, "codeTextSize") as f32,
         project_memory: flag(prefs, "projectMemory"),
+        diagrams: flag(prefs, "diagrams"),
         while_working: text(prefs, "whileWorking").to_string(),
         effort_bars: text(prefs, "effortDisplay") == "bars",
         announce: text(prefs, "announce").to_string(),
