@@ -445,5 +445,12 @@
   "Chart": "គំនូសតាង",
   "Pie chart": "គំនូសតាងរង្វង់",
   "Pyramid": "ពីរ៉ាមីត",
-  "Folder tree": "មែកធាងថត"
+  "Folder tree": "មែកធាងថត",
+  "Save as PNG": "រក្សាទុកជា PNG",
+  "Save as SVG": "រក្សាទុកជា SVG",
+  "Open large": "បើកធំ",
+  "Could not save the picture: {e}": "មិនអាចរក្សាទុករូបភាពបានទេ៖ {e}",
+  "Zoom out": "បង្រួម",
+  "Zoom in": "ពង្រីក",
+  "Fit the window": "ឱ្យសមនឹងបង្អួច"
 }

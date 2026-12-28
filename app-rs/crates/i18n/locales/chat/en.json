@@ -403,5 +403,12 @@
   "Chart": "Chat: name of a picture in an answer",
   "Pie chart": "Chat: name of a picture in an answer",
   "Pyramid": "Chat: name of a picture in an answer",
-  "Folder tree": "Chat: name of a picture in an answer"
+  "Folder tree": "Chat: name of a picture in an answer",
+  "Save as PNG": "Chat: button on a picture in an answer",
+  "Save as SVG": "Chat: button on a picture in an answer",
+  "Open large": "Chat: button on a picture in an answer",
+  "Could not save the picture: {e}": "Chat: a picture could not be saved",
+  "Zoom out": "Chat: button in the picture opened large",
+  "Zoom in": "Chat: button in the picture opened large",
+  "Fit the window": "Chat: button in the picture opened large"
 }

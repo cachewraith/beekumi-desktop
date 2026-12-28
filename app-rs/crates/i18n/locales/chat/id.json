@@ -445,5 +445,12 @@
   "Chart": "Grafik",
   "Pie chart": "Diagram lingkaran",
   "Pyramid": "Piramida",
-  "Folder tree": "Pohon folder"
+  "Folder tree": "Pohon folder",
+  "Save as PNG": "Simpan sebagai PNG",
+  "Save as SVG": "Simpan sebagai SVG",
+  "Open large": "Buka besar",
+  "Could not save the picture: {e}": "Tidak dapat menyimpan gambar: {e}",
+  "Zoom out": "Perkecil",
+  "Zoom in": "Perbesar",
+  "Fit the window": "Paskan ke jendela"
 }

@@ -17,6 +17,7 @@ use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use super::picture_bar::{bar, Of};
 use crate::a11y::A11y as _;
 use crate::pictures::{self, Key};
 use crate::tokens::cpx;
@@ -77,7 +78,12 @@ fn set_as_code(id: u64, why: Option<AsCode>) {
     CHANGES.fetch_add(1, Ordering::Relaxed);
 }
 
-fn refused(key: &Key, why: Refusal) {
+/// Show source: as code from now on, with a way back in its head.
+pub(super) fn show_source(kind: Kind, code: &str) {
+    set_as_code(id_of(kind, code), Some(AsCode::Asked));
+}
+
+pub(super) fn refused(key: &Key, why: Refusal) {
     set_as_code(id_of(key.kind, &key.code), Some(AsCode::Refused(why)));
 }
 
@@ -199,7 +205,12 @@ fn draw(node: &MarkdownNode, window: &mut Window, cx: &mut App) -> AnyElement {
     });
     let come = crate::motion::ease_out()(come);
     let label = said(&name, &frame.key(0), cx);
-    let bar = bar(&id, kind, &block.code, cx);
+    let of = Of {
+        kind,
+        code: block.code.clone(),
+        look: frame.look.clone(),
+    };
+    let bar = bar(&id, &of, cx);
     div()
         .group(id.clone())
         .relative()
@@ -224,7 +235,7 @@ fn draw(node: &MarkdownNode, window: &mut Window, cx: &mut App) -> AnyElement {
 }
 
 /// What a screen reader says of a picture: its kind, its words, and a chart's exact values.
-fn said(name: &str, key: &Key, cx: &App) -> String {
+pub(super) fn said(name: &str, key: &Key, cx: &App) -> String {
     let Some(shape) = pictures::shape(key, cx) else {
         return name.to_string();
     };
@@ -262,58 +273,6 @@ fn place(name: SharedString, frame: Option<Frame>, cx: &App) -> AnyElement {
         .child(name)
         .children(frame.map(|f| div().absolute().inset_0().child(f)))
         .into_any_element()
-}
-
-/// A picture's buttons, at its top right while it is pointed at.
-fn bar(group: &SharedString, kind: Kind, code: &Arc<str>, cx: &App) -> AnyElement {
-    let theme = cx.theme();
-    let (code, id) = (code.clone(), id_of(kind, code));
-    div()
-        .absolute()
-        .top(cpx(4.))
-        .right(cpx(4.))
-        .flex()
-        .items_center()
-        .p(cpx(2.))
-        .rounded(crate::tokens::r2())
-        .border_1()
-        .border_color(theme.border)
-        .bg(theme.popover)
-        .opacity(0.)
-        .group_hover(group.clone(), |d| d.opacity(1.))
-        .child(
-            button("pic-copy", "Copy", t!("Copy source"), cx).on_click(move |_, _, cx| {
-                cx.write_to_clipboard(ClipboardItem::new_string(code.to_string()));
-            }),
-        )
-        .child(
-            button("pic-source", "Eye", t!("Show source"), cx).on_click(move |_, window, _| {
-                set_as_code(id, Some(AsCode::Asked));
-                window.refresh();
-            }),
-        )
-        .into_any_element()
-}
-
-fn button(id: &'static str, icon: &str, label: &'static str, cx: &App) -> Stateful<Div> {
-    let theme = cx.theme();
-    div()
-        .id(id)
-        .a11y_button(label)
-        .flex_none()
-        .size(cpx(24.))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(crate::tokens::r1())
-        .cursor_pointer()
-        .child(crate::motion::glow(
-            None,
-            theme.secondary,
-            crate::tokens::r1(),
-        ))
-        .tooltip(move |window, cx| crate::tooltip::tip(label).build(window, cx))
-        .child(super::ic::ic(icon, 14., theme.muted_foreground))
 }
 
 /// In the head of a code block that could be a picture: why it isn't one, or the way back.
@@ -380,6 +339,7 @@ impl Frame {
             kind: self.kind,
             code: self.code.clone(),
             room,
+            large: false,
         }
     }
 }

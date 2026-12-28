@@ -5,6 +5,7 @@
 //! doesn't jump.
 
 use std::collections::HashMap;
+use std::future::Future;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -31,6 +32,8 @@ pub struct Key {
     pub kind: Kind,
     pub code: Arc<str>,
     pub room: u32,
+    /// The one opened large: it has pixels of its own, for it is on screen with the chat's.
+    pub large: bool,
 }
 
 /// The room a picture is laid out for, of the `width` CSS px there are: in steps, so that a
@@ -86,6 +89,50 @@ struct Seen {
 }
 
 impl Global for Pictures {}
+
+/// Draws one picture for a file or a document, apart from those on screen.
+pub fn draw_once(
+    painter: &Painter,
+    (kind, code, room): (Kind, String, u32),
+    look: &Look,
+    want: Want,
+) -> impl Future<Output = Result<Drawn, Refusal>> + use<> {
+    let request = Request {
+        kind,
+        code,
+        look: look.clone(),
+        room,
+        want,
+    };
+    let (send, drawn) = futures::channel::oneshot::channel();
+    painter.draw(request, move |drawn| {
+        let _ = send.send(drawn);
+    });
+    async move { drawn.await.unwrap_or(Err(Refusal::Stopped)) }
+}
+
+pub fn painter(cx: &App) -> Option<Painter> {
+    cx.try_global::<Pictures>()?.painter.clone()
+}
+
+/// How a picture looks on paper: dark on white, whatever theme the chat is in.
+pub fn paper() -> Look {
+    Look {
+        dark: false,
+        canvas: Rgb(0xffffff),
+        surface: Rgb(0xf4f4f5),
+        group: Rgb(0xfafafa),
+        strong: Rgb(0xe9e9ec),
+        border: Rgb(0xd0d0d5),
+        line: Rgb(0x8a8a92),
+        ink: Rgb(0x1a1a1c),
+        muted: Rgb(0x5c5c63),
+        accent: Rgb(SERIES_LIGHT[0]),
+        series: SERIES_LIGHT.map(Rgb).to_vec(),
+        text: 130,
+        radius: 6,
+    }
+}
 
 /// Called once at start.
 pub fn start(cx: &mut App) {
@@ -163,6 +210,7 @@ pub fn shape(key: &Key, cx: &App) -> Option<Shape> {
         let room = pictures.seen.get(&(key.kind, key.code.clone()))?.room;
         of(&Key {
             room,
+            large: false,
             ..key.clone()
         })
     })
@@ -188,6 +236,7 @@ pub fn pixels(
     let before = seen
         .map(|s| Key {
             room: s.room,
+            large: false,
             ..key.clone()
         })
         .filter(|k| k != key);
@@ -200,20 +249,11 @@ pub fn pixels(
         return image;
     }
     picture.asked = true;
-    let request = Request {
-        kind: key.kind,
-        code: key.code.to_string(),
-        look: (**look).clone(),
-        room: key.room,
-        want: Want::Pixels(scale),
-    };
-    let (send, drawn) = futures::channel::oneshot::channel();
-    painter.draw(request, move |drawn| {
-        let _ = send.send(drawn);
-    });
+    let source = (key.kind, key.code.to_string(), key.room);
+    let drawn = draw_once(&painter, source, look, Want::Pixels(scale));
     let key = key.clone();
     cx.spawn(async move |cx| {
-        let drawn = drawn.await.unwrap_or(Err(Refusal::Stopped));
+        let drawn = drawn.await;
         cx.update(|cx| came(key, sheet, drawn, refused, cx));
     })
     .detach();
@@ -233,13 +273,14 @@ fn came(
     let Pictures { known, seen, .. } = cx.global_mut::<Pictures>();
     match drawn.map(|d| (shape_of(&d), image_of(d))) {
         Ok((shape, Some((image, bytes)))) => {
-            let first = Seen {
-                since: now,
-                room: key.room,
-            };
-            seen.entry((key.kind, key.code.clone()))
-                .or_insert(first)
-                .room = key.room;
+            if !key.large {
+                let first = Seen {
+                    since: now,
+                    room: key.room,
+                };
+                let seen = seen.entry((key.kind, key.code.clone()));
+                seen.or_insert(first).room = key.room;
+            }
             let picture = known.entry(key).or_default();
             picture.asked = false;
             picture.shape = Some(shape);
@@ -260,17 +301,36 @@ fn came(
             refused(&key, why);
         }
     }
-    gone.extend(over_budget(known, PIXELS_MAX, now));
     if seen.len() > KNOWN_MAX * 2 {
         seen.retain(|(kind, code), s| {
             let (kind, code, room) = (*kind, code.clone(), s.room);
-            known.contains_key(&Key { kind, code, room })
+            known.contains_key(&Key {
+                kind,
+                code,
+                room,
+                large: false,
+            })
         });
     }
+    let full = known.values().map(|p| p.bytes).sum::<usize>() > PIXELS_MAX;
+    let full = full || known.len() > KNOWN_MAX;
     for old in gone {
         cx.drop_image(old, None);
     }
     cx.refresh_windows();
+    if full {
+        // After the windows were drawn again, so that what is on screen is known.
+        cx.spawn(async move |cx| {
+            cx.background_executor().timer(ON_SCREEN / 4).await;
+            cx.update(|cx| {
+                let known = &mut cx.global_mut::<Pictures>().known;
+                for old in over_budget(known, PIXELS_MAX, Instant::now()) {
+                    cx.drop_image(old, None);
+                }
+            });
+        })
+        .detach();
+    }
 }
 
 /// Drops the pixels longest not painted until the rest fits, but never what is on screen: that
@@ -368,6 +428,7 @@ mod tests {
             kind: Kind::Flowchart,
             code: "x".into(),
             room: n,
+            large: false,
         };
         let mut known = HashMap::new();
         for n in 0..4u32 {

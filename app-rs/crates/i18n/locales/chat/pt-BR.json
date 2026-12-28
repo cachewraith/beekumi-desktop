@@ -466,5 +466,12 @@
   "Chart": "Gráfico",
   "Pie chart": "Gráfico de pizza",
   "Pyramid": "Pirâmide",
-  "Folder tree": "Árvore de pastas"
+  "Folder tree": "Árvore de pastas",
+  "Save as PNG": "Salvar como PNG",
+  "Save as SVG": "Salvar como SVG",
+  "Open large": "Abrir ampliado",
+  "Could not save the picture: {e}": "Não foi possível salvar a imagem: {e}",
+  "Zoom out": "Diminuir zoom",
+  "Zoom in": "Aumentar zoom",
+  "Fit the window": "Ajustar à janela"
 }

@@ -112,6 +112,43 @@ back and each pane starts `claude` again, continuing its conversation if you had
 A plain shell closes when you leave it (`exit`, Ctrl+D), in its own tab or in a chat's terminal
 drawer. One that was stopped or couldn't start stays, and says why.
 
+### Pictures in answers
+
+Diagrams, charts, pyramids and folder trees in an answer show as pictures in the theme's own
+look, also in plans and side chats. Under the pointer a picture has **Copy source**, **PNG** and
+**SVG** (save it), **Show source** and **Open large** (the wheel zooms, a drag moves, `Esc`
+closes). A chart shows its exact values where you point. Copying or replying to an answer gives
+its Markdown as written, and a chat saved as PDF or Word has the pictures in it.
+
+These code blocks are drawn:
+
+- `mermaid`: `flowchart` (or `graph`), `sequenceDiagram`, `stateDiagram-v2`, `classDiagram`,
+  `erDiagram`, `mindmap`, `timeline`, `gantt`, and the charts `xychart-beta` (bars and lines) and
+  `pie`.
+- `pyramid`: one level per line, the top first; a note can follow a `|`.
+- A folder tree typed with `├──` and `└──`, in a block with no language or `text`.
+
+````markdown
+```mermaid
+xychart-beta
+  title "Requests"
+  x-axis [Mon, Tue, Wed]
+  line "claude" [820, 932, 901]
+  line "codex" [620, 432, 501]
+```
+
+```pyramid
+End to end | few and slow
+Integration
+Unit tests | many and fast
+```
+````
+
+A block that is wrong or very large (over 20,000 characters or 600 lines) stays code, with a line
+that says so. Colours, styles, links and settings inside a diagram are left out. Chats are told in
+one short line which blocks are drawn; **Settings → Chat → Diagrams in answers** turns both off.
+A chat in the CLI's own screen and the web app show the source.
+
 **Agents that keep running.** Panes run in a small background process (`beekumi-host`), not
 in the window. The first time you close the window with agents running, Beekumi asks:
 
@@ -305,6 +342,9 @@ rest:
 - **Mods go through claude.** The Mods screen runs each account's own `claude plugin` command
   to list, install and switch mods and to add a marketplace; Beekumi does not open the plugin files. A pane's program can put
   text on the clipboard but can never read it back.
+- **Diagrams are drawn apart.** A diagram in an answer is drawn on this computer by a second
+  Beekumi process that does nothing else and is ended when it takes too long. Nothing in a
+  diagram can run, open a link or load a file or a web address.
 - **Previews stay local.** A preview pane only loads addresses on this computer (localhost),
   in its own sandboxed session with no access to the app; other links open in your browser.
 - **Pasted images stay local.** They are written to your temp folder (owner-only permissions)
