@@ -2,6 +2,8 @@
 
 ## 2026-12-28
 
+- [packaging] Homebrew, winget and AUR files point at 2.23.0 (files: packaging/*, docs/TODO.md)
+- [test] The git-lfs trap works with older gits; a drawing process that cannot start is tested on every system (files: git/tests/inside_rewind.rs, diagrams/src/child.rs)
 - [release] 2.23.0: #304–#310 (files: app/Cargo.toml, Cargo.lock, docs/{WHATS-NEW,CONTEXT,TODO}.md)
 - [packaging] The packages carry the notices in `docs/licenses` (files: app-rs/packaging/{linux/stage,windows/package,macos/package}.sh)
 - [chat] Mermaid diagrams, charts, pyramids and folder trees are drawn in answers, plans and side chats, with Open large, PNG/SVG and exports; calmer tables, notes and task lists (#309) (files: crates/diagrams, app/src/pictures.rs, chat_view/{pictures,picture_bar,picture_large}.rs, chat/src/tables.rs, docs/GUIDE.md)

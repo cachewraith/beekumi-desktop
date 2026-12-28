@@ -4,7 +4,7 @@
 # and a push to ssh://aur@aur.archlinux.org/beekumi-bin.git.
 pkgname=beekumi-bin
 _pkgname=beekumi
-pkgver=2.22.0
+pkgver=2.23.0
 pkgrel=1
 pkgdesc='Run many agent CLI sessions side by side, each with its own account and project folder'
 arch=('x86_64')
@@ -18,7 +18,7 @@ replaces=('wraithgrid-bin')
 options=('!strip' '!debug')
 source=("$url/releases/download/v$pkgver/$_pkgname-$pkgver-x64.pacman")
 noextract=("$_pkgname-$pkgver-x64.pacman")
-sha256sums=('a1edeccce1a9b74d380cfe34b2481407b2c494aee2ebadf74a2647d8ac3a756b')
+sha256sums=('4466a472e87de8aa724131c32241161bb3d17f2e3f342e826f4867abca71b803')
 
 package() {
   bsdtar -xf "$srcdir/$_pkgname-$pkgver-x64.pacman" -C "$pkgdir" \
