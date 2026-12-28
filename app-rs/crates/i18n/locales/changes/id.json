@@ -211,9 +211,7 @@
   "Send all {n} to agent": "Kirim semua {n} ke agen",
   "Hide resolved": "Sembunyikan yang selesai",
   "Show {resolved} resolved": "Tampilkan {resolved} yang selesai",
-  "{more_threads} more threads are on GitHub.": "{more_threads} utas lagi ada di GitHub.",
   "· Not submitted": "· Belum dikirim",
-  "{more} more comments are on GitHub.": "{more} komentar lagi ada di GitHub.",
   "Replying…": "Membalas…",
   "Resolving…": "Menyelesaikan…",
   "Unresolve": "Batalkan selesai",
@@ -289,7 +287,6 @@
   "Commit, and push {branch} to its remote?": "Commit, lalu push {branch} ke remote-nya?",
   "Committed, not pushed: {e}": "Sudah di-commit, belum di-push: {e}",
   "Commit and push": "Commit dan push",
-  "GitHub has no “In progress”": "GitHub tidak punya “Dikerjakan”",
   "Its issues are only open or done. Linear and Jira have it.": "Issue di sana hanya terbuka atau selesai. Linear dan Jira punya.",
   "No issue here matches “{text}”.": "Tidak ada issue di sini yang cocok dengan “{text}”.",
   "No matches": "Tidak ada yang cocok",
@@ -324,5 +321,13 @@
   "In a git worktree, on {branch}": "Di git worktree, pada {branch}",
   "{done} of {all} done": "{done} dari {all} selesai",
   "This repository has issues turned off on GitHub.": "Issue dimatikan untuk repositori ini di GitHub.",
-  "No chat yet": "Belum ada chat"
+  "No chat yet": "Belum ada chat",
+  "This Gitea server isn’t connected, so this opens its compare page instead. Connect it in Settings → Integrations to make pull requests here.": "Server Gitea ini belum terhubung, jadi ini membuka halaman perbandingannya. Hubungkan di Pengaturan → Integrasi untuk membuat pull request di sini.",
+  "This repository is on a Gitea server that isn’t connected. Connect it in Settings → Integrations to see {issues} here.": "Repositori ini ada di server Gitea yang belum terhubung. Hubungkan di Pengaturan → Integrasi untuk melihat {issues} di sini.",
+  "This repository isn’t on GitHub or a connected server. If its server is a Gitea, connect it in Settings → Integrations to see {issues} here.": "Repositori ini tidak ada di GitHub atau server yang terhubung. Jika servernya Gitea, hubungkan di Pengaturan → Integrasi untuk melihat {issues} di sini.",
+  "Asking {name}…": "Menanyakan ke {name}…",
+  "Asking {name} about threads and merging…": "Menanyakan utas dan merge ke {name}…",
+  "{label} has no “In progress”": "{label} tidak punya “Dikerjakan”",
+  "{more_threads} more threads are on {label}.": "{more_threads} utas lagi ada di {label}.",
+  "{more} more comments are on {label}.": "{more} komentar lagi ada di {label}."
 }

@@ -565,9 +565,6 @@
   "browser pair relay remote phone": "browser pasangkan relay jarak jauh ponsel",
   "Unpair browsers not seen for": "Lepas browser yang tidak terlihat selama",
   "Counted from when this computer last saw the browser.": "Dihitung sejak komputer ini terakhir melihat browser itu.",
-  "Issue trackers for the Tasks list in the Changes panel.": "Pelacak issue untuk daftar Tugas di panel Perubahan.",
-  "Issue trackers": "Pelacak issue",
-  "linear jira atlassian issues tasks tickets token api key": "linear jira atlassian issue tugas tiket token kunci api",
   "Reach your agents from Telegram or Slack.": "Hubungi agen Anda dari Telegram atau Slack.",
   "Messengers": "Aplikasi pesan",
   "telegram slack bot token messenger phone message allow list": "telegram slack bot token aplikasi pesan ponsel daftar izin",
@@ -647,7 +644,6 @@
   "Agents in chats can ask to see and control another app on this computer: read its window, click, type and scroll. You allow each app by name, for one chat; access ends with the chat or a switch of account. Password managers, system settings, permission prompts, terminals, browsers and Beekumi itself are never allowed. A sign shows on the screen meanwhile, moving the mouse or typing interrupts it, and Ctrl+Alt+Esc stops it.": "Agen di chat bisa meminta melihat dan mengendalikan aplikasi lain di komputer ini: membaca jendelanya, mengeklik, mengetik, dan menggulir. Anda mengizinkan setiap aplikasi menurut namanya, untuk satu chat; akses berakhir bersama chat atau saat akun diganti. Pengelola kata sandi, pengaturan sistem, permintaan izin, terminal, browser, dan Beekumi sendiri tidak pernah diizinkan. Sebuah tanda tampil di layar selama itu, menggerakkan mouse atau mengetik menyelanya, dan Ctrl+Alt+Esc menghentikannya.",
   "Let agents ask to use other apps": "Izinkan agen meminta memakai aplikasi lain",
   "Works with apps that describe their elements (AT-SPI), as GTK apps do. Chats started from now on have it.": "Berfungsi dengan aplikasi yang mendeskripsikan elemennya (AT-SPI), seperti aplikasi GTK. Chat yang dimulai mulai sekarang memilikinya.",
-  "GitHub issues need nothing here: they are read through gh. Linear and Jira need a token you make there. It goes to your system keyring, or where there is none, to a file only your user account can read. It is sent only to that tracker, never to Beekumi's server, and is left out of exported settings.": "Issue GitHub tidak butuh apa pun di sini: dibaca lewat gh. Linear dan Jira butuh token yang Anda buat di sana. Token disimpan di keyring sistem, atau jika tidak ada, di file yang hanya bisa dibaca akun pengguna Anda. Token hanya dikirim ke pelacak itu, tidak pernah ke server Beekumi, dan tidak ikut dalam pengaturan yang diekspor.",
   "Write to a bot of your own, and a chat here works on it and answers there. Each conversation is one chat in the sidebar; when it is done, fails or waits for you, the bot says so, also when you went on with the chat here. This works while Beekumi runs, in the tray too. Messages, answers and files pass through the messenger's servers, where the company can read them: they are not end-to-end encrypted.": "Tulis ke bot milik Anda, dan sebuah chat di sini mengerjakannya lalu menjawab di sana. Setiap percakapan adalah satu chat di bilah sisi; saat selesai, gagal, atau menunggu Anda, bot memberi tahu, juga ketika Anda melanjutkan chat itu di sini. Ini berfungsi selama Beekumi berjalan, juga di tray. Pesan, jawaban, dan file melewati server aplikasi pesan itu, dan perusahaannya bisa membacanya: tidak dienkripsi ujung ke ujung.",
   "Run a workspace's panes on another computer over ssh: right-click the workspace, then Run on. Its agents keep running there when you disconnect or quit. The other computer needs Beekumi installed (beekumi on PATH) and ssh with a key or agent.": "Jalankan panel sebuah workspace di komputer lain lewat ssh: klik kanan workspace, lalu Jalankan di. Agennya terus berjalan di sana saat Anda memutus koneksi atau keluar. Komputer itu perlu Beekumi terpasang (beekumi di PATH) dan ssh dengan key atau agent.",
   "Saved.": "Tersimpan.",
@@ -749,5 +745,12 @@
   "FIXED": "DIPERBAIKI",
   "Kept in ~/.beekumi/shared/<provider>, first copied from that provider's own home (~/.claude, ~/.codex…), which is left as it is. claude: CLAUDE.md, settings, skills, plugins, agents, commands. codex: AGENTS.md, skills, prompts. Files an account already had are kept as backups.": "Disimpan di ~/.beekumi/shared/<provider>, awalnya disalin dari folder penyedia itu sendiri (~/.claude, ~/.codex…), yang dibiarkan apa adanya. claude: CLAUDE.md, settings, skills, plugins, agents, commands. codex: AGENTS.md, skills, prompts. File yang sudah dimiliki akun disimpan sebagai cadangan.",
   "Run beekumi help for details.": "Jalankan beekumi help untuk detailnya.",
-  "recording": "merekam"
+  "recording": "merekam",
+  "Issue trackers and Gitea servers for the Changes panel.": "Pelacak issue dan server Gitea untuk panel Perubahan.",
+  "Issue trackers and Gitea": "Pelacak issue dan Gitea",
+  "GitHub needs nothing here: it is read through gh. Linear, Jira and Gitea need a token you make there. It goes to your system keyring, or where there is none, to a file only your user account can read. It is sent only to that service, never to Beekumi's server, and is left out of exported settings.": "GitHub tidak butuh apa pun di sini: dibaca lewat gh. Linear, Jira, dan Gitea butuh token yang Anda buat di sana. Token disimpan di keyring sistem, atau jika tidak ada, di file yang hanya bisa dibaca akun pengguna Anda. Token hanya dikirim ke layanan itu, tidak pernah ke server Beekumi, dan tidak ikut dalam pengaturan yang diekspor.",
+  "Access token": "Token akses",
+  "Make a token on your server: your picture → Settings → Applications, with access to all repositories and these permissions: issue: Read and Write, repository: Read and Write, user: Read.": "Buat token di server Anda: foto Anda → Settings → Applications, dengan akses ke semua repositori dan izin ini: issue: Read and Write, repository: Read and Write, user: Read.",
+  "Connect another server": "Hubungkan server lain",
+  "linear jira atlassian gitea server issues pull requests tasks tickets token api key": "linear jira atlassian gitea server issue pull request tugas tiket token kunci api"
 }

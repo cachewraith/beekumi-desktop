@@ -35,23 +35,31 @@ pub(super) struct Shown {
     busy: bool,
 }
 
-/// Whether GitHub's part of a list with others in it may just be missing: this folder has no
-/// repository there. Anything else (gh isn't signed in) is worth a line.
+/// Whether the repository's part of a list with others in it may just be missing: this folder has no
+/// repository on GitHub or a connected server. Anything else (gh isn't signed in) is worth a line.
 fn nothing_on_github(e: &str) -> bool {
     // As `Fail::say` starts it.
     let e = e.strip_prefix("GitHub: ").unwrap_or(e);
     gh_note(GhState::NotGithub) == Some(e)
+        || gh_note(GhState::OtherHost) == Some(e)
         || e == t!("This repository has no remote.")
         || e.starts_with("fatal: not a git repository")
 }
 
-/// Why the list is empty: a title and a line.
-fn none_text(filter: Filter, mine: bool, typed: &str, github_only: bool) -> (String, String) {
+/// Why the list is empty: a title and a line. `only`: it is of a repository's issues alone.
+fn none_text(
+    filter: Filter,
+    mine: bool,
+    typed: &str,
+    only: Option<TaskSource>,
+) -> (String, String) {
+    if let (Filter::Doing, Some(s)) = (filter, only) {
+        return (
+            t!("{label} has no “In progress”", label = s.label()),
+            t!("Its issues are only open or done. Linear and Jira have it.").into(),
+        );
+    }
     let (title, line) = match filter {
-        Filter::Doing if github_only => (
-            t!("GitHub has no \u{201c}In progress\u{201d}"),
-            t!("Its issues are only open or done. Linear and Jira have it."),
-        ),
         _ if !typed.is_empty() => {
             let line = t!("No issue here matches “{text}”.", text = typed);
             return (t!("No matches").into(), line);
@@ -107,8 +115,7 @@ impl Tasks {
                     lists.push(matching(rows.clone(), &typed))
                 }
                 Some(Ok(rows)) => lists.push(rows.clone()),
-                Some(Err(e)) if several && source == TaskSource::Github && nothing_on_github(e) => {
-                }
+                Some(Err(e)) if several && super::of_folder(source) && nothing_on_github(e) => {}
                 Some(Err(e)) => errors.push((source, e.clone())),
                 None => {}
             }
@@ -283,7 +290,7 @@ impl ChangesPanel {
 
     /// The Linear team or Jira project, once that source is picked; this project remembers it.
     fn scope_pick(&mut self, p: &Pal, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let source = self.tasks.source.filter(|s| *s != TaskSource::Github)?;
+        let source = self.tasks.source.filter(|s| !super::of_folder(*s))?;
         self.pane.as_ref()?;
         let (what, all) = if source == TaskSource::Linear {
             (t!("Team"), t!("All teams"))
@@ -342,9 +349,9 @@ impl ChangesPanel {
                 );
             } else if shown.errors.is_empty() {
                 let typed = self.tasks.query.read(cx).value().trim().to_string();
-                let github_only = sources == [TaskSource::Github];
-                let (title, line) =
-                    none_text(self.tasks.filter, self.tasks.mine, &typed, github_only);
+                let only = (sources.first().copied())
+                    .filter(|s| sources.len() == 1 && super::of_folder(*s));
+                let (title, line) = none_text(self.tasks.filter, self.tasks.mine, &typed, only);
                 out.push(nothing(title, line, p).into_any_element());
             }
             self.tasks.row_focus.clear();
@@ -714,6 +721,7 @@ mod tests {
     fn a_folder_off_github_is_silent_only_beside_other_sources() {
         let said = |s: &str| nothing_on_github(&Fail::Said(s.into()).say(TaskSource::Github));
         assert!(said(gh_note(GhState::NotGithub).unwrap()));
+        assert!(nothing_on_github(gh_note(GhState::OtherHost).unwrap()));
         assert!(said("This repository has no remote."));
         assert!(!said(gh_note(GhState::SignedOut).unwrap()));
         assert!(!said("HTTP 502"));
@@ -721,7 +729,9 @@ mod tests {
 
     #[test]
     fn an_empty_list_says_what_is_empty() {
-        let title = |f, mine, typed: &str, github| none_text(f, mine, typed, github).0;
+        let title = |f, mine, typed: &str, github: bool| {
+            none_text(f, mine, typed, github.then_some(TaskSource::Github)).0
+        };
         assert_eq!(title(Filter::Open, false, "", true), "No open issues");
         assert_eq!(
             title(Filter::Doing, false, "", false),
@@ -736,7 +746,7 @@ mod tests {
         for (mine, typed) in [(false, ""), (true, ""), (false, "x")] {
             assert!(title(Filter::Doing, mine, typed, true).contains("GitHub has no"));
         }
-        let (t, line) = none_text(Filter::Done, true, "log in", false);
+        let (t, line) = none_text(Filter::Done, true, "log in", None);
         assert_eq!(t, "No matches");
         assert!(line.contains("log in"));
     }

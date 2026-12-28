@@ -211,9 +211,7 @@
   "Send all {n} to agent": "ផ្ញើទាំង {n} ទៅ agent",
   "Hide resolved": "លាក់ដែលបានដោះស្រាយ",
   "Show {resolved} resolved": "បង្ហាញ {resolved} ដែលបានដោះស្រាយ",
-  "{more_threads} more threads are on GitHub.": "មានការពិភាក្សា {more_threads} ទៀតនៅលើ GitHub។",
   "· Not submitted": "· មិនទាន់ដាក់ស្នើ",
-  "{more} more comments are on GitHub.": "មានមតិ {more} ទៀតនៅលើ GitHub។",
   "Replying…": "កំពុងឆ្លើយតប…",
   "Resolving…": "កំពុងដោះស្រាយ…",
   "Unresolve": "ដាក់ថាមិនទាន់ដោះស្រាយ",
@@ -289,7 +287,6 @@
   "Commit, and push {branch} to its remote?": "Commit រួច push {branch} ទៅ remote របស់វាឬ?",
   "Committed, not pushed: {e}": "បាន commit តែមិនបាន push៖ {e}",
   "Commit and push": "Commit និង push",
-  "GitHub has no “In progress”": "GitHub គ្មាន “កំពុងធ្វើ” ទេ",
   "Its issues are only open or done. Linear and Jira have it.": "issue របស់វាមានតែបើក ឬរួចរាល់ប៉ុណ្ណោះ។ Linear និង Jira មានវា។",
   "No issue here matches “{text}”.": "គ្មាន issue នៅទីនេះត្រូវនឹង “{text}” ទេ។",
   "No matches": "រកមិនឃើញ",
@@ -324,5 +321,13 @@
   "In a git worktree, on {branch}": "ក្នុង git worktree លើ {branch}",
   "{done} of {all} done": "រួច {done} ក្នុង {all}",
   "This repository has issues turned off on GitHub.": "ឃ្លាំងនេះបានបិទ issue នៅលើ GitHub។",
-  "No chat yet": "មិនទាន់មានការជជែក"
+  "No chat yet": "មិនទាន់មានការជជែក",
+  "This Gitea server isn’t connected, so this opens its compare page instead. Connect it in Settings → Integrations to make pull requests here.": "server Gitea នេះមិនទាន់ភ្ជាប់ទេ ដូច្នេះវាបើកទំព័រប្រៀបធៀបជំនួស។ ភ្ជាប់វាក្នុង «ការកំណត់» → «សមាហរណកម្ម» ដើម្បីបង្កើត pull request នៅទីនេះ។",
+  "This repository is on a Gitea server that isn’t connected. Connect it in Settings → Integrations to see {issues} here.": "repository នេះនៅលើ server Gitea ដែលមិនទាន់ភ្ជាប់។ ភ្ជាប់វាក្នុង «ការកំណត់» → «សមាហរណកម្ម» ដើម្បីមើល {issues} នៅទីនេះ។",
+  "This repository isn’t on GitHub or a connected server. If its server is a Gitea, connect it in Settings → Integrations to see {issues} here.": "repository នេះមិននៅលើ GitHub ឬ server ដែលបានភ្ជាប់ទេ។ បើ server របស់វាជា Gitea ភ្ជាប់វាក្នុង «ការកំណត់» → «សមាហរណកម្ម» ដើម្បីមើល {issues} នៅទីនេះ។",
+  "Asking {name}…": "កំពុងសួរ {name}…",
+  "Asking {name} about threads and merging…": "កំពុងសួរ {name} អំពីការពិភាក្សា និងការ merge…",
+  "{label} has no “In progress”": "{label} គ្មាន “កំពុងធ្វើ” ទេ",
+  "{more_threads} more threads are on {label}.": "មានការពិភាក្សា {more_threads} ទៀតនៅលើ {label}។",
+  "{more} more comments are on {label}.": "មានមតិ {more} ទៀតនៅលើ {label}។"
 }

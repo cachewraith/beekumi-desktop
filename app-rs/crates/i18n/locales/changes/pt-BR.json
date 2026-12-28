@@ -215,9 +215,7 @@
   "Send all {n} to agent": "Enviar as {n} ao agente",
   "Hide resolved": "Ocultar resolvidas",
   "Show {resolved} resolved": "Mostrar {resolved} resolvidas",
-  "{more_threads} more threads are on GitHub.": "Há mais {more_threads} conversas no GitHub.",
   "· Not submitted": "· Não enviado",
-  "{more} more comments are on GitHub.": "Há mais {more} comentários no GitHub.",
   "Replying…": "Respondendo…",
   "Resolving…": "Resolvendo…",
   "Unresolve": "Reabrir conversa",
@@ -293,7 +291,6 @@
   "Commit, and push {branch} to its remote?": "Fazer commit e push de {branch} para o remoto?",
   "Committed, not pushed: {e}": "Commit feito, mas sem push: {e}",
   "Commit and push": "Commit e push",
-  "GitHub has no “In progress”": "O GitHub não tem “Em andamento”",
   "Its issues are only open or done. Linear and Jira have it.": "As issues dele só ficam abertas ou concluídas. O Linear e o Jira têm.",
   "No issue here matches “{text}”.": "Nenhuma issue aqui corresponde a “{text}”.",
   "No matches": "Nada encontrado",
@@ -331,5 +328,13 @@
   "In a git worktree, on {branch}": "Em um git worktree, em {branch}",
   "{done} of {all} done": "{done} de {all} concluídos",
   "This repository has issues turned off on GitHub.": "As issues deste repositório estão desativadas no GitHub.",
-  "No chat yet": "Ainda sem chat"
+  "No chat yet": "Ainda sem chat",
+  "This Gitea server isn’t connected, so this opens its compare page instead. Connect it in Settings → Integrations to make pull requests here.": "Este servidor Gitea não está conectado, então isto abre a página de comparação dele. Conecte-o em Configurações → Integrações para criar pull requests aqui.",
+  "This repository is on a Gitea server that isn’t connected. Connect it in Settings → Integrations to see {issues} here.": "Este repositório está em um servidor Gitea que não está conectado. Conecte-o em Configurações → Integrações para ver {issues} aqui.",
+  "This repository isn’t on GitHub or a connected server. If its server is a Gitea, connect it in Settings → Integrations to see {issues} here.": "Este repositório não está no GitHub nem em um servidor conectado. Se o servidor dele é um Gitea, conecte-o em Configurações → Integrações para ver {issues} aqui.",
+  "Asking {name}…": "Consultando {name}…",
+  "Asking {name} about threads and merging…": "Consultando {name} sobre conversas e merge…",
+  "{label} has no “In progress”": "{label} não tem “Em andamento”",
+  "{more_threads} more threads are on {label}.": "Há mais {more_threads} conversas em {label}.",
+  "{more} more comments are on {label}.": "Há mais {more} comentários em {label}."
 }

@@ -551,9 +551,9 @@ pub(crate) const PAGES: &[Page] = &[
     },
     Page {
         id: PageId::Integrations, group: "Connections", label: "Integrations", icon: PageIcon::List, cloud: false, view: false,
-        desc: mark!("Issue trackers for the Tasks list in the Changes panel."),
+        desc: mark!("Issue trackers and Gitea servers for the Changes panel."),
         sections: &[sec(None, &[
-            hand(mark!("Issue trackers"), Hand::Integrations, mark!("linear jira atlassian issues tasks tickets token api key")),
+            hand(mark!("Issue trackers and Gitea"), Hand::Integrations, mark!("linear jira atlassian gitea server issues pull requests tasks tickets token api key")),
         ])],
     },
     Page {

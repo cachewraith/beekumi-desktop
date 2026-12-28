@@ -34,6 +34,11 @@ fn place(source: TaskSource, url: &str) -> Option<String> {
     match source {
         TaskSource::Github => two(url.strip_prefix("https://github.com/")?, 2, "issues"),
         TaskSource::Linear => two(url.strip_prefix("https://linear.app/")?, 1, "issue"),
+        // The whole server, owner and name: a path or port of its own is part of the place.
+        TaskSource::Gitea => {
+            let (repo, _) = url.rsplit_once("/issues/")?;
+            Some(repo.to_ascii_lowercase())
+        }
         TaskSource::JiraCloud | TaskSource::JiraServer => {
             url.rsplit_once("/browse/").map(|(base, _)| base.into())
         }

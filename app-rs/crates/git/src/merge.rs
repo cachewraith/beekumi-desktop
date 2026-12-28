@@ -21,6 +21,8 @@ pub enum MergeMethod {
     Merge,
     Squash,
     Rebase,
+    /// One a server doesn't name, of a merge that waits for its checks. Never offered.
+    Chosen,
 }
 
 impl MergeMethod {
@@ -30,12 +32,13 @@ impl MergeMethod {
             MergeMethod::Merge => t!("a merge commit"),
             MergeMethod::Squash => t!("a squash (one commit)"),
             MergeMethod::Rebase => "a rebase",
+            MergeMethod::Chosen => t!("the method chosen for it"),
         }
     }
 
     fn flag(self) -> &'static str {
         match self {
-            MergeMethod::Merge => "--merge",
+            MergeMethod::Merge | MergeMethod::Chosen => "--merge",
             MergeMethod::Squash => "--squash",
             MergeMethod::Rebase => "--rebase",
         }
@@ -50,6 +53,10 @@ impl MergeMethod {
         }
     }
 }
+
+/// [`MergeFacts::status`] of a server that says no more than "not now": conflicts, or a check
+/// for them that hasn't ended (Gitea). `checking` is set with it.
+pub const NOT_MERGEABLE: &str = "NOT_MERGEABLE";
 
 /// What decides whether and how the pull request can be merged.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -288,6 +295,11 @@ pub fn merge_block(f: &MergeFacts, unresolved: usize) -> Option<String> {
         Some(t!("It is a draft. Mark it ready for review first.").into())
     } else if f.conflicts {
         Some(t!("It has conflicts with {base}.", base = base))
+    } else if f.checking && f.status == NOT_MERGEABLE {
+        Some(t!(
+            "It has conflicts with {base}, or the server is still checking it.",
+            base = base
+        ))
     } else if f.checking {
         Some(t!("GitHub is still checking whether it can be merged.").into())
     } else if !clear && !f.required_failed.is_empty() {
@@ -363,6 +375,32 @@ pub struct MergeAsk {
     pub head_commit: String,
 }
 
+impl MergeAsk {
+    /// The commit the user was shown must be one.
+    pub fn check_commit(&self) -> Result<(), String> {
+        let c = &self.head_commit;
+        if !(c.len() == 40 || c.len() == 64) || !c.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(
+                t!("The pull request\u{2019}s commit isn\u{2019}t known. Refresh first.").into(),
+            );
+        }
+        Ok(())
+    }
+
+    /// The base can move (its own base merged and was deleted), and the user agreed to one
+    /// branch. `now`: where the pull request goes at this moment.
+    pub fn check_base(&self, now: &str) -> Result<(), String> {
+        if now != self.base {
+            return Err(t!(
+                "It now goes into {now}, not {base}. Nothing was merged.",
+                now = now,
+                base = self.base
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// The question before a merge: it names the branches and the method.
 pub fn merge_question(a: &MergeAsk, later: bool) -> String {
     let (head, base, how) = (&a.head, &a.base, a.method.words());
@@ -431,8 +469,8 @@ fn step_error(e: &GitError) -> String {
     }
 }
 
-/// Makes the change. A merge first asks GitHub where the pull request goes now: the base can
-/// move (its own base merged and was deleted), and the user agreed to one branch.
+/// Makes the change. A merge first asks GitHub where the pull request goes now
+/// ([`MergeAsk::check_base`]).
 pub fn pr_step(
     gh: &dyn GitRunner,
     cwd: &Path,
@@ -445,12 +483,7 @@ pub fn pr_step(
         return Err(t!("Not a pull request number.").into());
     }
     if let PrStep::Merge(a) | PrStep::MergeLater(a) = step {
-        let c = &a.head_commit;
-        if !(c.len() == 40 || c.len() == 64) || !c.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Err(
-                t!("The pull request\u{2019}s commit isn\u{2019}t known. Refresh first.").into(),
-            );
-        }
+        a.check_commit()?;
         let n = number.to_string();
         let r = format!("--repo={repo}");
         let out = gh
@@ -458,14 +491,7 @@ pub fn pr_step(
             .map_err(|e| step_error(&e))?;
         let v: Value =
             serde_json::from_str(&out).map_err(|_| t!("gh's answer could not be read."))?;
-        let now = line(text(&v, "baseRefName"), NAME_MAX);
-        if now != a.base {
-            return Err(t!(
-                "It now goes into {now}, not {base}. Nothing was merged.",
-                now = now,
-                base = a.base
-            ));
-        }
+        a.check_base(&line(text(&v, "baseRefName"), NAME_MAX))?;
     }
     let args = step_args(repo, number, step);
     let argv: Vec<&str> = args.iter().map(String::as_str).collect();

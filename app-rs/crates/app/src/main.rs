@@ -24,6 +24,7 @@ mod file_icons;
 mod files_view;
 mod folder_picker;
 mod fonts;
+mod forge;
 mod icons;
 mod icons_svg;
 mod integrations_row;

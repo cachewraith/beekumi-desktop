@@ -565,9 +565,6 @@
   "browser pair relay remote phone": "Settings",
   "Unpair browsers not seen for": "Settings",
   "Counted from when this computer last saw the browser.": "Settings",
-  "Issue trackers for the Tasks list in the Changes panel.": "Settings",
-  "Issue trackers": "Settings",
-  "linear jira atlassian issues tasks tickets token api key": "Settings",
   "Reach your agents from Telegram or Slack.": "Settings",
   "Messengers": "Settings",
   "telegram slack bot token messenger phone message allow list": "Settings",
@@ -647,7 +644,6 @@
   "Agents in chats can ask to see and control another app on this computer: read its window, click, type and scroll. You allow each app by name, for one chat; access ends with the chat or a switch of account. Password managers, system settings, permission prompts, terminals, browsers and Beekumi itself are never allowed. A sign shows on the screen meanwhile, moving the mouse or typing interrupts it, and Ctrl+Alt+Esc stops it.": "Settings",
   "Let agents ask to use other apps": "Settings",
   "Works with apps that describe their elements (AT-SPI), as GTK apps do. Chats started from now on have it.": "Settings: explanation",
-  "GitHub issues need nothing here: they are read through gh. Linear and Jira need a token you make there. It goes to your system keyring, or where there is none, to a file only your user account can read. It is sent only to that tracker, never to Beekumi's server, and is left out of exported settings.": "Settings",
   "Write to a bot of your own, and a chat here works on it and answers there. Each conversation is one chat in the sidebar; when it is done, fails or waits for you, the bot says so, also when you went on with the chat here. This works while Beekumi runs, in the tray too. Messages, answers and files pass through the messenger's servers, where the company can read them: they are not end-to-end encrypted.": "Settings",
   "Run a workspace's panes on another computer over ssh: right-click the workspace, then Run on. Its agents keep running there when you disconnect or quit. The other computer needs Beekumi installed (beekumi on PATH) and ssh with a key or agent.": "Settings",
   "Saved.": "Settings",
@@ -747,5 +743,12 @@
   "FIXED": "About: heading or label",
   "Kept in ~/.beekumi/shared/<provider>, first copied from that provider's own home (~/.claude, ~/.codex…), which is left as it is. claude: CLAUDE.md, settings, skills, plugins, agents, commands. codex: AGENTS.md, skills, prompts. Files an account already had are kept as backups.": "Settings: explanation",
   "Run beekumi help for details.": "Settings",
-  "recording": "Settings"
+  "recording": "Settings",
+  "Issue trackers and Gitea servers for the Changes panel.": "Under the title of Settings → Integrations",
+  "Issue trackers and Gitea": "A setting’s name",
+  "GitHub needs nothing here: it is read through gh. Linear, Jira and Gitea need a token you make there. It goes to your system keyring, or where there is none, to a file only your user account can read. It is sent only to that service, never to Beekumi's server, and is left out of exported settings.": "Under “Issue trackers and Gitea”",
+  "Access token": "A field’s label, for a Gitea server",
+  "Make a token on your server: your picture → Settings → Applications, with access to all repositories and these permissions: issue: Read and Write, repository: Read and Write, user: Read.": "How to make a Gitea token. Its pages and permissions keep their English names",
+  "Connect another server": "In a row under the connected Gitea servers, beside a Connect button",
+  "linear jira atlassian gitea server issues pull requests tasks tickets token api key": "Settings"
 }

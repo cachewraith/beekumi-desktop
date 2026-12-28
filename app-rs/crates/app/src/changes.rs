@@ -22,6 +22,7 @@ mod footer;
 pub(crate) use footer::known_pr;
 mod history;
 mod merge;
+mod place;
 mod review;
 pub(crate) use review::gh;
 pub(crate) mod rows;
