@@ -11,6 +11,8 @@
 [Build from source](docs/BUILDING.md) &nbsp;·&nbsp;
 [Changelog](docs/WHATS-NEW.md)
 
+[![As seen on Open Source Alternatives](https://www.opensourcealternatives.to/badge-osa.svg)](https://www.opensourcealternatives.to)
+
 </div>
 
 Beekumi is a desktop app for running several coding agents at once. Every chat or terminal has its
